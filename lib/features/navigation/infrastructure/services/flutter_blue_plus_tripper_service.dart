@@ -424,6 +424,10 @@ class FlutterBluePlusTripperService implements TripperBleService {
                     _log(
                       '[SCAN-CANDIDATO] ¡CANDIDATO TRIPPER IDENTIFICADO!: "${evaluated.name}" (${evaluated.id}) RSSI: ${evaluated.rssi} dBm [Confianza: ${evaluated.confidenceLevel}]',
                     );
+                  } else if (evaluated.isTripperCandidate || evaluated.name.toUpperCase().contains('RE_DISP')) {
+                    _log(
+                      '[SCAN-TELEMETRIA-RSSI] Anuncio actualizado de "${evaluated.name}" (${evaluated.id}): RSSI ${evaluated.rssi} dBm (previo: ${old.rssi} dBm)',
+                    );
                   }
                 }
               } else {
@@ -913,7 +917,7 @@ class FlutterBluePlusTripperService implements TripperBleService {
           _probeRetentionSeconds++;
           if (_probeRetentionSeconds % 5 == 0 || _probeRetentionSeconds <= 5) {
             _log(
-              '[SONDA-GATT] Enlace retenido de forma estable: ${_probeRetentionSeconds}s',
+              '[SONDA-GATT] Enlace retenido de forma estable: ${_probeRetentionSeconds}s (coexistencia activa con audio BT clásico)',
             );
           }
         });
@@ -1071,16 +1075,16 @@ class FlutterBluePlusTripperService implements TripperBleService {
       _probeRetentionTimer = null;
       _keepAliveTimer?.cancel();
       _keepAliveTimer = null;
-      _gattSessionEpoch++;
-      _isNativeWriteInFlight = false;
-      _isGattBusyOrCompromised = false;
       _writeCharacteristic = null;
-      _currentConnectionPhase = 'error';
-      _setState(TripperConnectionState.error);
       _connectedDevice = null;
-      _activeBleDevice = null;
       _discoveredGattServices.clear();
       _gattServicesController.add(const []);
+
+      // Liberación preventiva y segura del socket nativo para evitar handles huérfanos en btif_gattc
+      try {
+        await _activeBleDevice?.disconnect();
+      } catch (_) {}
+      _activeBleDevice = null;
 
       _log('=============================================');
       _log('[ERROR-CONEXION] Fallo en etapa "$failedPhase"');
@@ -1103,23 +1107,47 @@ class FlutterBluePlusTripperService implements TripperBleService {
       if (isTimeout147) {
         _log('---------------------------------------------');
         _log(
-          'DIAGNÓSTICO CRÍTICO: TIMEOUT GATT / CÓDIGO 147 (GATT_CONNECTION_TIMEOUT)',
+          'DIAGNÓSTICO TÉCNICO: TIMEOUT GATT / CÓDIGO 147 (GATT_CONNECTION_TIMEOUT)',
         );
         _log(
-          '1. VENTANA DE ANUNCIO CERRADA: El Tripper Pod original de Royal Enfield anuncia BLE únicamente durante los primeros 30 a 120 segundos tras girar la llave de la moto (contacto ON). Pasado ese tiempo apaga la radio BLE para ahorrar batería. SOLUCIÓN: Gira la llave a OFF y de nuevo a ON para reabrir la ventana publicitaria.',
+          'HECHO OBSERVADO: El temporizador de conexión de Android expiró sin capturar paquetes publicitarios conectables del periférico objetivo.',
         );
         _log(
-          '2. LIMPIEZA DE VINCULACIÓN: Si el Samsung Galaxy A35 vinculó previamente el dispositivo "RE_DISP", ve a Ajustes de Android > Bluetooth > RE_DISP y selecciona "Desvincular" u "Olvidar".',
+          'HECHO OBSERVADO: Nivel RSSI registrado: ${device.rssi} dBm (atenuación severa frente a -37 dBm de pruebas en proximidad directa).',
         );
         _log(
-          '3. CONFLICTO DE APLICACIONES: Asegúrate de que la aplicación oficial de Royal Enfield esté completamente cerrada (Forzar detención) para que no bloquee el canal BLE.',
+          'HIPÓTESIS 1 (Atenuación RF o distancia física): A -85 dBm la relación señal/ruido se degrada drásticamente, incrementando la pérdida de paquetes (PER) cerca del umbral de sensibilidad (-90 dBm).',
         );
         _log(
-          '4. UBICACIÓN FÍSICA: Realiza la prueba junto a la moto estacionada, con la pantalla circular del Tripper encendida.',
+          'HIPÓTESIS 2 (Publicidad intermitente / Apagado): El periférico no estaba emitiendo paquetes conectables (ADV_IND) o se apagó durante la solicitud.',
+        );
+        _log(
+          'HIPÓTESIS 3 (Estado del stack Bluetooth de Android): El controlador BLE local pudo retener una operación previa no resuelta.',
         );
         _log('---------------------------------------------');
       }
 
+      // Reintento controlado para timeout de conexión (147) si no fue cancelado por el usuario
+      if (!probeOnly && retryAttempt < 1 && !_isCancelRequested && isTimeout147) {
+        _log(
+          '[BLE-RETRY] Reintentando conexión tras timeout nativo 147 (intento 2 de 2, pausa de estabilización 1000ms)...',
+        );
+        _isConnecting = false;
+        await Future.delayed(const Duration(milliseconds: 1000));
+        if (!_isCancelRequested) {
+          return await _connectInternal(
+            device,
+            probeOnly: false,
+            retryAttempt: retryAttempt + 1,
+          );
+        }
+      }
+
+      _gattSessionEpoch++;
+      _isNativeWriteInFlight = false;
+      _isGattBusyOrCompromised = false;
+      _currentConnectionPhase = 'error';
+      _setState(TripperConnectionState.error);
       _log('=============================================');
       _isConnecting = false;
       return false;

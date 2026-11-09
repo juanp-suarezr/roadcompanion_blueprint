@@ -355,5 +355,110 @@ void main() {
         );
       },
     );
+
+    // 11. Manejo de error nativo 147 (GATT_CONNECTION_TIMEOUT) con liberación de recursos y diagnóstico
+    test(
+      '11. Error nativo 147 (GATT_CONNECTION_TIMEOUT) registra diagnóstico objetivo sin suposiciones especulativas',
+      () async {
+        final weakSignalTripper = TripperDevice.evaluate(
+          id: '00:60:37:C8:F3:AD',
+          name: 'RE_DISP',
+          rssi: -85,
+        );
+
+        int connectCalls = 0;
+        service.testDeviceConnector = (bleDevice) async {
+          connectCalls++;
+          throw FlutterBluePlusException(
+            ErrorPlatform.fbp,
+            'connect',
+            147,
+            'GATT_CONNECTION_TIMEOUT',
+          );
+        };
+
+        final ok = await service.connect(weakSignalTripper);
+
+        expect(ok, isFalse);
+        expect(connectCalls, 2, reason: 'Debe reintentar 1 vez tras timeout 147');
+        expect(service.currentState, TripperConnectionState.error);
+        expect(service.isConnecting, isFalse);
+        expect(
+          service.diagnosticLogs.any((l) => l.contains('GATT_CONNECTION_TIMEOUT')),
+          isTrue,
+        );
+        expect(
+          service.diagnosticLogs.any((l) => l.contains('HECHO OBSERVADO')),
+          isTrue,
+        );
+        expect(
+          service.diagnosticLogs.any((l) => l.contains('HIPÓTESIS 1')),
+          isTrue,
+        );
+        // Verificar que NO contiene afirmaciones especulativas no verificadas
+        expect(
+          service.diagnosticLogs.any((l) => l.contains('VENTANA DE ANUNCIO CERRADA')),
+          isFalse,
+        );
+      },
+    );
+
+    // 12. Reintento automático tras timeout 147 tiene éxito en el segundo intento
+    test(
+      '12. Reintento automático tras timeout 147 tiene éxito en el segundo intento',
+      () async {
+        int attempt = 0;
+        service.testDeviceConnector = (bleDevice) async {
+          attempt++;
+          if (attempt == 1) {
+            throw FlutterBluePlusException(
+              ErrorPlatform.fbp,
+              'connect',
+              147,
+              'GATT_CONNECTION_TIMEOUT',
+            );
+          }
+        };
+
+        service.testIsConnectedOverride = (bleDevice) => attempt >= 2;
+
+        final mockService = createMockTripperService(testTripper.id);
+        service.testServicesDiscoverer = (bleDevice, device) async => [mockService];
+
+        final result = await service.connect(testTripper);
+
+        expect(attempt, 2);
+        expect(result, isTrue);
+        expect(service.currentState, TripperConnectionState.connected);
+        expect(
+          service.diagnosticLogs.any((l) => l.contains('[BLE-RETRY] Reintentando conexión tras timeout nativo 147')),
+          isTrue,
+        );
+      },
+    );
+
+    // 13. Cancelación voluntaria del usuario aborta la conexión inmediatamente
+    test(
+      '13. Cancelación voluntaria del usuario (cancelPendingConnection) aborta el enlace y regresa a idle',
+      () async {
+        service.testDeviceConnector = (bleDevice) async {
+          await Future.delayed(const Duration(milliseconds: 300));
+        };
+
+        final futureConnect = service.connect(testTripper);
+        expect(service.isConnecting, isTrue);
+
+        await service.cancelPendingConnection();
+
+        final result = await futureConnect;
+        expect(result, isFalse);
+        expect(service.currentState, TripperConnectionState.idle);
+        expect(service.isConnecting, isFalse);
+        expect(
+          service.diagnosticLogs.any((l) => l.contains('Cancelación de conexión solicitada expresamente')),
+          isTrue,
+        );
+      },
+    );
   });
 }
