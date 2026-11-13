@@ -71,6 +71,7 @@ class FlutterBluePlusTripperService implements TripperBleService {
   bool _isNativeWriteInFlight = false;
   bool _isGattBusyOrCompromised = false;
   int _gattSessionEpoch = 0;
+  int _connectionAttemptId = 0;
   Uint8List? _activeNavPacket;
   String? _activeNavDescription;
   bool _isNavScreenActive = false;
@@ -254,7 +255,8 @@ class FlutterBluePlusTripperService implements TripperBleService {
   }
 
   void _log(String message) {
-    final timestamp = DateTime.now().toIso8601String().substring(11, 19);
+    final now = DateTime.now();
+    final timestamp = now.toIso8601String().substring(11, 23);
     final entry = '[$timestamp] $message';
     _diagnosticLogs.add(entry);
     if (_diagnosticLogs.length > 500) {
@@ -548,8 +550,11 @@ class FlutterBluePlusTripperService implements TripperBleService {
   Future<void> cancelPendingConnection() async {
     if (!_isConnecting) return;
     _isCancelRequested = true;
+    _gattSessionEpoch++;
     _currentConnectionPhase = 'cancelado';
-    _log('Cancelación de conexión solicitada expresamente por el usuario.');
+    _log(
+      '[CONEXION-CANCEL] Cancelación de conexión solicitada expresamente por el usuario (epoch avanzado a $_gattSessionEpoch).',
+    );
     try {
       await _activeBleDevice?.disconnect();
     } catch (_) {}
@@ -570,6 +575,8 @@ class FlutterBluePlusTripperService implements TripperBleService {
   void _handleDeviceDisconnection({
     required bool wasLocal,
     DisconnectReason? reason,
+    String? contextPhase,
+    bool hadActiveNavigation = false,
   }) {
     final now = DateTime.now();
     final msSinceLastTx = _lastPacketSentTime != null
@@ -606,26 +613,37 @@ class FlutterBluePlusTripperService implements TripperBleService {
     _currentConnectionPhase = 'desconectado';
     _setState(TripperConnectionState.disconnected);
 
+    final reasonStr = reason != null
+        ? ' [Código nativo: ${reason.code} - ${reason.description}]'
+        : '';
+
     if (wasLocal) {
       _log(
         '[BLE-DISCONNECT-EVENT: LOCAL_REQUESTED] Desconexión completada tras solicitud local. '
+        'Fase previa: ${contextPhase ?? "desconocida"} | '
         'Desconexión acumulada #$_disconnectCount | '
         'Tiempo desde último TX: ${msSinceLastTx >= 0 ? "${msSinceLastTx}ms" : "N/A"} | '
         'Tiempo desde último RX: ${msSinceLastRx >= 0 ? "${msSinceLastRx}ms" : "N/A"}',
       );
-    } else {
-      final reasonStr = reason != null
-          ? ' [Código nativo: ${reason.code} - ${reason.description}]'
-          : '';
+    } else if (hadActiveNavigation) {
+      final isWatchdog = msSinceLastNav >= 4000;
       _log(
-        '[BLE-DISCONNECT-EVENT: REMOTE_PEER_OR_STACK]$reasonStr El enlace BLE fue terminado por el periférico o la pila nativa. '
+        '[BLE-DISCONNECT-EVENT: REMOTE_PEER_DURING_NAV]$reasonStr El enlace BLE fue terminado durante navegación activa. '
+        'Fase previa: ${contextPhase ?? "navegacion"} | '
+        'Desconexión acumulada #$_disconnectCount | '
+        'Tiempo desde última trama navegación (0x10 0x11): ${msSinceLastNav >= 0 ? "${msSinceLastNav}ms" : "N/A"} | '
+        'Tiempo desde último keepalive (PING_FW): ${msSinceLastKeepAlive >= 0 ? "${msSinceLastKeepAlive}ms" : "N/A"} | '
+        'Última trama enviada: ${_lastPacketSentHex ?? "ninguna"}'
+        '${isWatchdog ? " | DIAGNÓSTICO: Posible expiración de watchdog de pantalla del firmware del Tripper Pod (cesaron tramas de navegación hace ${msSinceLastNav}ms)." : ""}',
+      );
+    } else {
+      _log(
+        '[BLE-DISCONNECT-EVENT: REMOTE_PEER_OR_STACK]$reasonStr El enlace BLE fue terminado por el periférico o la pila nativa fuera de navegación activa. '
+        'Fase previa: ${contextPhase ?? "reposo"} | '
         'Desconexión acumulada #$_disconnectCount | '
         'Tiempo desde último TX: ${msSinceLastTx >= 0 ? "${msSinceLastTx}ms" : "N/A"} | '
         'Tiempo desde último RX: ${msSinceLastRx >= 0 ? "${msSinceLastRx}ms" : "N/A"} | '
-        'Tiempo desde última trama navegación (0x10 0x11): ${msSinceLastNav >= 0 ? "${msSinceLastNav}ms" : "N/A"} | '
-        'Tiempo desde último keepalive (PING_FW): ${msSinceLastKeepAlive >= 0 ? "${msSinceLastKeepAlive}ms" : "N/A"} | '
-        'Última trama enviada: ${_lastPacketSentHex ?? "ninguna"} | '
-        'DIAGNÓSTICO: Si la desconexión ocurrió ~5s después de detener la navegación, corresponde al watchdog de pantalla nativo del firmware del Tripper Pod al cesar el envío de tramas 0x10 0x11.',
+        'Última trama enviada: ${_lastPacketSentHex ?? "ninguna"}',
       );
     }
     _isLocalDisconnectRequested = false;
@@ -643,6 +661,8 @@ class FlutterBluePlusTripperService implements TripperBleService {
 
     _isConnecting = true;
     _isCancelRequested = false;
+    _connectionAttemptId++;
+    final attemptId = _connectionAttemptId;
     _gattSessionEpoch++;
     final sessionEpoch = _gattSessionEpoch;
     _isNativeWriteInFlight = false;
@@ -651,7 +671,7 @@ class FlutterBluePlusTripperService implements TripperBleService {
 
     final nowIso = DateTime.now().toIso8601String();
     _log(
-      '=== INTENTO DE CONEXIÓN BLE (Intento ${retryAttempt + 1}) ${probeOnly ? "(MODO SONDA GATT AISLADA)" : "(PROTOCOLO COMPLETO)"} ===',
+      '=== INTENTO DE CONEXIÓN BLE #$attemptId (Reintento: $retryAttempt, Epoch: $sessionEpoch) ${probeOnly ? "(MODO SONDA GATT AISLADA)" : "(PROTOCOLO COMPLETO)"} ===',
     );
     _log(
       'Hora: $nowIso | Dispositivo: "${device.name}" | ID: ${device.id} | RSSI: ${device.rssi} dBm',
@@ -696,8 +716,18 @@ class FlutterBluePlusTripperService implements TripperBleService {
       // Holgura imprescindible para Samsung Galaxy / Android 16 antes de iniciar conexión directa
       await Future.delayed(const Duration(milliseconds: 350));
 
-      if (_isCancelRequested || sessionEpoch != _gattSessionEpoch) {
-        _log('Conexión cancelada antes de iniciar el enlace.');
+      if (_isCancelRequested) {
+        _log('[CONEXION-ABORTADA] Conexión cancelada por el usuario antes de iniciar el enlace.');
+        _currentConnectionPhase = 'cancelado';
+        _isConnecting = false;
+        _setState(TripperConnectionState.idle);
+        return false;
+      }
+
+      if (sessionEpoch != _gattSessionEpoch) {
+        _log(
+          '[CONEXION-ABORTADA] Sesión invalidada antes de iniciar el enlace (epoch inicial: $sessionEpoch vs actual: $_gattSessionEpoch).',
+        );
         _currentConnectionPhase = 'cancelado';
         _isConnecting = false;
         _setState(TripperConnectionState.idle);
@@ -708,7 +738,7 @@ class FlutterBluePlusTripperService implements TripperBleService {
       _currentConnectionPhase = 'solicitando_enlace';
       _setState(TripperConnectionState.connecting);
       _log(
-        'Fase 2/6: Solicitando enlace GATT con ${device.id} (autoConnect: false, Timeout 30s)...',
+        'Fase 2/6: Solicitando enlace GATT con ${device.id} (autoConnect: false, Timeout 30s) [Intento #$attemptId, Epoch: $sessionEpoch]...',
       );
 
       final bleDevice = BluetoothDevice.fromId(device.id);
@@ -720,32 +750,69 @@ class FlutterBluePlusTripperService implements TripperBleService {
           (testDeviceConnector != null
               ? const Stream<BluetoothConnectionState>.empty()
               : bleDevice.connectionState);
+
+      bool hasConnectedAtLeastOnce = false;
+
       _deviceStateSubscription = connStateStream.listen((state) {
+        final currentEpoch = _gattSessionEpoch;
+        final isEpochValid = (sessionEpoch == currentEpoch);
+        DisconnectReason? reason;
+        try {
+          reason = bleDevice.disconnectReason;
+        } catch (_) {}
+        final reasonCode = reason?.code;
+        final reasonDesc = reason?.description;
+
         _log(
-          '[REstelar:BLE] [GATT_CONNECTION_STATE] Evento connectionState nativo: ${state.name} (epoch sesión: $sessionEpoch, actual: $_gattSessionEpoch)',
+          '[REstelar:BLE] [GATT_CONNECTION_STATE] Intento: #$attemptId | '
+          'Estado máquina: ${_currentState.name} | '
+          'Estado nativo: ${state.name} | '
+          'Epoch callback: $sessionEpoch | Epoch actual: $currentEpoch | '
+          'Razón nativa: ${reasonCode != null ? "$reasonCode ($reasonDesc)" : "ninguna"} | '
+          '${isEpochValid ? "ACEPTADO" : "DESCARTADO (epoch obsoleto)"}',
         );
 
-        if (sessionEpoch != _gattSessionEpoch) {
+        if (!isEpochValid) {
           _log(
-            '[REstelar:BLE] [SESSION-GUARD] Evento connectionState (${state.name}) descartado por pertenecer a sesión obsoleta (epoch $sessionEpoch vs $_gattSessionEpoch).',
+            '[REstelar:BLE] [SESSION-GUARD] Callback nativo ${state.name} descartado por pertenecer a sesión obsoleta (epoch $sessionEpoch vs actual $currentEpoch).',
           );
           return;
         }
 
-        if (state == BluetoothConnectionState.disconnected &&
-            (_currentState.isReadyForNavigation ||
-                _currentState == TripperConnectionState.gattConnected ||
-                _currentState == TripperConnectionState.servicesDiscovered ||
-                _currentState == TripperConnectionState.characteristicIdentified ||
-                _currentState == TripperConnectionState.authPending ||
-                _currentState == TripperConnectionState.connecting ||
-                _currentState == TripperConnectionState.disconnecting)) {
-          final wasLocal = _isLocalDisconnectRequested;
-          DisconnectReason? reason;
-          try {
-            reason = bleDevice.disconnectReason;
-          } catch (_) {}
-          _handleDeviceDisconnection(wasLocal: wasLocal, reason: reason);
+        if (state == BluetoothConnectionState.connected) {
+          hasConnectedAtLeastOnce = true;
+          _log(
+            '[REstelar:BLE] [SESSION-EVENT] Enlace físico establecido para intento #$attemptId (epoch $sessionEpoch).',
+          );
+        } else if (state == BluetoothConnectionState.disconnected) {
+          // Si estamos en proceso de conexión y NUNCA se ha confirmado un estado connected previo:
+          if (!hasConnectedAtLeastOnce &&
+              (_currentState == TripperConnectionState.connecting ||
+               _currentConnectionPhase == 'solicitando_enlace' ||
+               _currentConnectionPhase == 'esperando_confirmacion_gatt')) {
+            _log(
+              '[REstelar:BLE] [SESSION-EVENT] Estado inicial/transitorio "disconnected" recibido durante fase de enlace (#$attemptId). '
+              'Ignorando evento preliminar para no invalidar prematuramente la sesión antes de completar connect().',
+            );
+            return;
+          }
+
+          // Si ya hubo una conexión activa previa o el estado indica que el enlace estaba establecido:
+          if (hasConnectedAtLeastOnce ||
+              _currentState.isReadyForNavigation ||
+              _currentState == TripperConnectionState.gattConnected ||
+              _currentState == TripperConnectionState.servicesDiscovered ||
+              _currentState == TripperConnectionState.characteristicIdentified ||
+              _currentState == TripperConnectionState.authPending ||
+              _currentState == TripperConnectionState.disconnecting) {
+            final wasLocal = _isLocalDisconnectRequested;
+            _handleDeviceDisconnection(
+              wasLocal: wasLocal,
+              reason: reason,
+              contextPhase: _currentConnectionPhase,
+              hadActiveNavigation: (_isNavScreenActive || _activeNavPacket != null),
+            );
+          }
         }
       });
 
@@ -770,8 +837,22 @@ class FlutterBluePlusTripperService implements TripperBleService {
         );
       }
 
-      if (_isCancelRequested || sessionEpoch != _gattSessionEpoch) {
-        _log('Conexión cancelada tras enlace.');
+      if (_isCancelRequested) {
+        _log('[CONEXION-ABORTADA] Conexión cancelada expresamente por el usuario tras enlace.');
+        try {
+          await bleDevice.disconnect();
+        } catch (_) {}
+        _currentConnectionPhase = 'cancelado';
+        _isConnecting = false;
+        _setState(TripperConnectionState.idle);
+        return false;
+      }
+
+      if (sessionEpoch != _gattSessionEpoch) {
+        _log(
+          '[CONEXION-ABORTADA] Sesión invalidada tras enlace por cambio de epoch (epoch inicial: $sessionEpoch vs actual: $_gattSessionEpoch). '
+          'Origen: desconexión terminal confirmada o sustitución de sesión.',
+        );
         try {
           await bleDevice.disconnect();
         } catch (_) {}
@@ -1835,6 +1916,7 @@ class FlutterBluePlusTripperService implements TripperBleService {
     _isNativeWriteInFlight = false;
     _isGattBusyOrCompromised = false;
     _clearQueue(reason: 'Simulación de desconexión en pruebas');
+    _setState(TripperConnectionState.disconnected);
   }
 
   @visibleForTesting

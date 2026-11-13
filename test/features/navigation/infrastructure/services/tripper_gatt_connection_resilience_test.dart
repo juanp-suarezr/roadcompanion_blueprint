@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 import 'package:flutter_blue_plus_platform_interface/flutter_blue_plus_platform_interface.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -458,6 +460,215 @@ void main() {
           service.diagnosticLogs.any((l) => l.contains('Cancelación de conexión solicitada expresamente')),
           isTrue,
         );
+      },
+    );
+
+    // =========================================================================
+    // PRUEBAS OBLIGATORIAS DEL CICLO DE VIDA DE SESIONES Y SESSION-GUARD
+    // =========================================================================
+
+    // Caso A: connecting -> disconnected inicial -> connected -> discoverServices -> connected estable
+    test(
+      'Caso A: connecting -> disconnected inicial -> connected -> discoverServices -> connected estable',
+      () async {
+        final streamController = StreamController<BluetoothConnectionState>.broadcast();
+        service.testConnectionStateStream = streamController.stream;
+
+        bool discovererInvoked = false;
+        service.testDeviceConnector = (bleDevice) async {
+          // 1. Emite disconnected inicial (semilla de la suscripción al stream nativo de FlutterBluePlus)
+          streamController.add(BluetoothConnectionState.disconnected);
+          await Future.delayed(const Duration(milliseconds: 50));
+          // 2. Emite connected (enlace físico establecido por Android)
+          streamController.add(BluetoothConnectionState.connected);
+        };
+
+        service.testIsConnectedOverride = (bleDevice) => true;
+
+        final mockService = createMockTripperService(testTripper.id);
+        service.testServicesDiscoverer = (bleDevice, device) async {
+          discovererInvoked = true;
+          return [mockService];
+        };
+
+        final result = await service.connect(testTripper);
+
+        expect(result, isTrue, reason: 'El disconnected inicial NO debe invalidar la sesión');
+        expect(discovererInvoked, isTrue, reason: 'discoverServices debe ejecutarse tras el connected');
+        expect(service.currentState, TripperConnectionState.connected);
+        expect(
+          service.diagnosticLogs.any((l) => l.contains('Estado inicial/transitorio "disconnected" recibido durante fase de enlace')),
+          isTrue,
+        );
+        expect(
+          service.diagnosticLogs.any((l) => l.contains('Enlace físico establecido para intento')),
+          isTrue,
+        );
+        expect(
+          service.diagnosticLogs.any((l) => l.contains('Conexión cancelada tras enlace')),
+          isFalse,
+        );
+
+        await streamController.close();
+      },
+    );
+
+    // Caso B: connecting -> disconnected terminal -> connected tardío de sesión anterior
+    test(
+      'Caso B: connecting -> disconnected terminal -> connected tardío de sesión anterior',
+      () async {
+        service.testDeviceConnector = (bleDevice) async {
+          throw FlutterBluePlusException(
+            ErrorPlatform.fbp,
+            'connect',
+            133,
+            'GATT_ERROR',
+          );
+        };
+
+        final initialEpoch = service.gattSessionEpoch;
+        final result = await service.connect(testTripper);
+        expect(result, isFalse);
+        expect(service.currentState, TripperConnectionState.error);
+
+        final failedEpoch = service.gattSessionEpoch;
+        expect(failedEpoch, greaterThan(initialEpoch));
+
+        // Llega un connected tardío con el epoch previo de la sesión fallida
+        service.simulateLateNativeCallbackForTesting(initialEpoch);
+
+        // Permanece en error y SESSION-GUARD descarta el evento tardío
+        expect(service.currentState, TripperConnectionState.error);
+        expect(
+          service.diagnosticLogs.any((l) => l.contains('[SESSION-GUARD] Callback nativo tardío de sesión previa')),
+          isTrue,
+        );
+      },
+    );
+
+    // Caso C: connecting sesión 1 -> cancelación explícita -> connecting sesión 2 -> callback tardío de sesión 1 -> connected sesión 2
+    test(
+      'Caso C: connecting sesión 1 -> cancelación explícita -> connecting sesión 2 -> callback tardío de sesión 1 -> connected sesión 2',
+      () async {
+        final streamController1 = StreamController<BluetoothConnectionState>.broadcast();
+        final streamController2 = StreamController<BluetoothConnectionState>.broadcast();
+
+        service.testConnectionStateStream = streamController1.stream;
+        service.testDeviceConnector = (bleDevice) async {
+          await Future.delayed(const Duration(milliseconds: 300));
+        };
+
+        // Inicia sesión 1
+        final future1 = service.connect(testTripper);
+        expect(service.isConnecting, isTrue);
+        final epochSession1 = service.gattSessionEpoch;
+
+        // Cancelación explícita de sesión 1
+        await service.cancelPendingConnection();
+        final result1 = await future1;
+        expect(result1, isFalse);
+        expect(service.currentState, TripperConnectionState.idle);
+
+        // Inicia sesión 2
+        service.testConnectionStateStream = streamController2.stream;
+        service.testDeviceConnector = (bleDevice) async {
+          // Llega callback tardío de sesión 1 con su epoch anterior
+          service.simulateLateNativeCallbackForTesting(epochSession1);
+          await Future.delayed(const Duration(milliseconds: 50));
+          // Luego llega connected legítimo de sesión 2
+          streamController2.add(BluetoothConnectionState.connected);
+        };
+
+        service.testIsConnectedOverride = (bleDevice) => true;
+        final mockService = createMockTripperService(testTripper.id);
+        service.testServicesDiscoverer = (bleDevice, device) async => [mockService];
+
+        final result2 = await service.connect(testTripper);
+        expect(result2, isTrue);
+        expect(service.currentState, TripperConnectionState.connected);
+        expect(
+          service.diagnosticLogs.any((l) => l.contains('[SESSION-GUARD] Callback nativo tardío de sesión previa')),
+          isTrue,
+        );
+
+        await streamController1.close();
+        await streamController2.close();
+      },
+    );
+
+    // Caso D: connecting -> timeout -> reintento -> connected del nuevo intento
+    test(
+      'Caso D: connecting -> timeout -> reintento -> connected del nuevo intento',
+      () async {
+        int attempt = 0;
+        service.testDeviceConnector = (bleDevice) async {
+          attempt++;
+          if (attempt == 1) {
+            throw FlutterBluePlusException(
+              ErrorPlatform.fbp,
+              'connect',
+              147,
+              'GATT_CONNECTION_TIMEOUT',
+            );
+          }
+        };
+
+        service.testIsConnectedOverride = (bleDevice) => attempt >= 2;
+        final mockService = createMockTripperService(testTripper.id);
+        service.testServicesDiscoverer = (bleDevice, device) async => [mockService];
+
+        final result = await service.connect(testTripper);
+
+        expect(attempt, 2, reason: 'Debe haber reintentado tras timeout 147');
+        expect(result, isTrue);
+        expect(service.currentState, TripperConnectionState.connected);
+        expect(
+          service.diagnosticLogs.any((l) => l.contains('[BLE-RETRY] Reintentando conexión tras timeout nativo 147')),
+          isTrue,
+        );
+      },
+    );
+
+    // Caso E: connecting -> connected -> disconnect real -> reconexión
+    test(
+      'Caso E: connecting -> connected -> disconnect real -> reconexión',
+      () async {
+        final streamController = StreamController<BluetoothConnectionState>.broadcast();
+        service.testConnectionStateStream = streamController.stream;
+
+        bool isPhysicallyConnected = true;
+        service.testDeviceConnector = (bleDevice) async {
+          streamController.add(BluetoothConnectionState.connected);
+        };
+        service.testIsConnectedOverride = (bleDevice) => isPhysicallyConnected;
+        final mockService = createMockTripperService(testTripper.id);
+        service.testServicesDiscoverer = (bleDevice, device) async => [mockService];
+
+        // 1. Conexión inicial exitosa
+        final ok1 = await service.connect(testTripper);
+        expect(ok1, isTrue);
+        expect(service.currentState, TripperConnectionState.connected);
+        final epoch1 = service.gattSessionEpoch;
+
+        // 2. Disconnect real
+        isPhysicallyConnected = false;
+        streamController.add(BluetoothConnectionState.disconnected);
+        await Future.delayed(const Duration(milliseconds: 50));
+
+        expect(service.currentState, TripperConnectionState.disconnected);
+        expect(service.gattSessionEpoch, greaterThan(epoch1));
+        expect(
+          service.diagnosticLogs.any((l) => l.contains('[BLE-DISCONNECT-EVENT: REMOTE_PEER_OR_STACK]')),
+          isTrue,
+        );
+
+        // 3. Reconexión exitosa
+        isPhysicallyConnected = true;
+        final ok2 = await service.connect(testTripper);
+        expect(ok2, isTrue);
+        expect(service.currentState, TripperConnectionState.connected);
+
+        await streamController.close();
       },
     );
   });
