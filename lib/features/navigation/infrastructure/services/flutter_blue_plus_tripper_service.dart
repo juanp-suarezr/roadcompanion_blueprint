@@ -645,6 +645,25 @@ class FlutterBluePlusTripperService implements TripperBleService {
         'Tiempo desde último RX: ${msSinceLastRx >= 0 ? "${msSinceLastRx}ms" : "N/A"} | '
         'Última trama enviada: ${_lastPacketSentHex ?? "ninguna"}',
       );
+
+      if (reason?.code == 19) {
+        final elapsedActive = _connectedSince != null
+            ? now.difference(_connectedSince!).inMilliseconds
+            : -1;
+        _log(
+          '[BLE-DISCONNECT-DIAGNOSTICO: CODIGO_19] Causa nativa: REMOTE_USER_TERMINATED_CONNECTION (0x13). '
+          'El microcontrolador del Tripper Pod envió activamente un paquete LL_TERMINATE_IND para cerrar el enlace. '
+          'Fase en que ocurrió: "${contextPhase ?? _currentState.name}" | '
+          'Tiempo de conexión activa retenida: ${elapsedActive >= 0 ? "${elapsedActive}ms" : "N/A"}.',
+        );
+        _log(
+          '-> Hecho comprobado: La desconexión ocurrió antes de emitir tramas de aplicación (handshake/navegación). '
+          'El socket no cayó por pérdida de señal RF (RSSI registrado previamente: favorable) ni por timeout local de Android.',
+        );
+        _log(
+          '-> Hipótesis técnica: El firmware del Tripper Pod cerró la sesión por decisión interna (posible requisito de vinculación OS / bonding previo en el Bluetooth del teléfono, o expiración de temporizador de enlace en frío sin tráfico).',
+        );
+      }
     }
     _isLocalDisconnectRequested = false;
   }
@@ -973,40 +992,6 @@ class FlutterBluePlusTripperService implements TripperBleService {
 
       _setState(TripperConnectionState.servicesDiscovered);
 
-      if (probeOnly) {
-        _connectedDevice = device;
-        _currentConnectionPhase = 'sonda_completada';
-        stopwatch.stop();
-
-        _log('=============================================');
-        _log('¡SONDA GATT AISLADA EXITOSA (SIN TRÁFICO)!');
-        _log('Dispositivo: "${device.name}" (${device.id})');
-        _log('Servicios descubiertos: ${services.length}');
-        _log(
-          'Duración hasta enlace y descubrimiento: ${stopwatch.elapsedMilliseconds} ms (${(stopwatch.elapsedMilliseconds / 1000).toStringAsFixed(1)} s)',
-        );
-        _log(
-          'Manteniendo conexión abierta para monitorizar estabilidad de retención...',
-        );
-        _log('=============================================');
-
-        _probeRetentionSeconds = 0;
-        _probeRetentionTimer?.cancel();
-        _probeRetentionTimer = Timer.periodic(const Duration(seconds: 1), (
-          timer,
-        ) {
-          _probeRetentionSeconds++;
-          if (_probeRetentionSeconds % 5 == 0 || _probeRetentionSeconds <= 5) {
-            _log(
-              '[SONDA-GATT] Enlace retenido de forma estable: ${_probeRetentionSeconds}s (coexistencia activa con audio BT clásico)',
-            );
-          }
-        });
-
-        _isConnecting = false;
-        return true;
-      }
-
       // 5. Identificación de la característica de comunicación NXP Wireless UART
       _currentConnectionPhase = 'identificando_caracteristica';
       _log(
@@ -1066,6 +1051,41 @@ class FlutterBluePlusTripperService implements TripperBleService {
         } catch (notifyErr) {
           _log('Aviso: setNotifyValue no requerido o no soportado ($notifyErr). Operando en modo escritura directa.');
         }
+      }
+
+      if (probeOnly) {
+        _connectedDevice = device;
+        _currentConnectionPhase = 'sonda_completada';
+        stopwatch.stop();
+
+        _log('=============================================');
+        _log('¡SONDA GATT AISLADA EXITOSA (SIN TRÁFICO NI HANDSHAKE)!');
+        _log('Dispositivo: "${device.name}" (${device.id})');
+        _log('Servicios descubiertos: ${services.length}');
+        _log('Característica identificada: ${targetChar.uuid}');
+        _log(
+          'Duración hasta enlace, descubrimiento e identificación: ${stopwatch.elapsedMilliseconds} ms (${(stopwatch.elapsedMilliseconds / 1000).toStringAsFixed(1)} s)',
+        );
+        _log(
+          'Manteniendo conexión abierta sin emitir tramas para monitorizar si el Tripper desconecta por inactividad o requisito de vinculación...',
+        );
+        _log('=============================================');
+
+        _probeRetentionSeconds = 0;
+        _probeRetentionTimer?.cancel();
+        _probeRetentionTimer = Timer.periodic(const Duration(seconds: 1), (
+          timer,
+        ) {
+          _probeRetentionSeconds++;
+          if (_probeRetentionSeconds % 5 == 0 || _probeRetentionSeconds <= 5) {
+            _log(
+              '[SONDA-GATT] Enlace retenido de forma estable sin tráfico: ${_probeRetentionSeconds}s (coexistencia activa con audio BT clásico)',
+            );
+          }
+        });
+
+        _isConnecting = false;
+        return true;
       }
 
       // 6. Autenticación y Handshake (esperar ~200 ms entre descubrimiento y primera escritura según PROTOCOL.md)

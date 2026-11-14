@@ -671,5 +671,71 @@ void main() {
         await streamController.close();
       },
     );
+
+    // =========================================================================
+    // PRUEBAS DE TRANSICIÓN POST-DISCOVERY Y CÓDIGO 19 (REMOTE_USER_TERMINATED)
+    // =========================================================================
+
+    // 14. Transición post-discovery captura desconexión remota código 19 sin crasheos
+    test(
+      '14. Transición post-discovery captura desconexión remota con código 19 (REMOTE_USER_TERMINATED_CONNECTION)',
+      () async {
+        final streamController = StreamController<BluetoothConnectionState>.broadcast();
+        service.testConnectionStateStream = streamController.stream;
+
+        bool isConnected = true;
+        service.testDeviceConnector = (bleDevice) async {
+          streamController.add(BluetoothConnectionState.connected);
+        };
+        service.testIsConnectedOverride = (bleDevice) => isConnected;
+
+        final mockService = createMockTripperService(testTripper.id);
+        service.testServicesDiscoverer = (bleDevice, device) async {
+          // Inmediatamente después del descubrimiento de servicios, el periférico termina la conexión (código 19)
+          Future.delayed(const Duration(milliseconds: 30), () {
+            isConnected = false;
+            streamController.add(BluetoothConnectionState.disconnected);
+          });
+          return [mockService];
+        };
+
+        final ok = await service.connect(testTripper);
+
+        expect(ok, isFalse, reason: 'La desconexión antes del handshake debe reportar false');
+        expect(service.currentState, TripperConnectionState.disconnected);
+        expect(service.isConnecting, isFalse);
+        expect(
+          service.diagnosticLogs.any((l) => l.contains('descubriendo_servicios') || l.contains('identificando_caracteristica') || l.contains('autenticacion')),
+          isTrue,
+        );
+      },
+    );
+
+    // 15. Flujo de prueba mínima aislada (probeGattOnly) descubre e identifica característica sin emitir tráfico
+    test(
+      '15. Prueba mínima aislada (probeGattOnly) identifica característica NXP sin emitir tramas de protocolo',
+      () async {
+        service.testDeviceConnector = (bleDevice) async {};
+        service.testIsConnectedOverride = (bleDevice) => true;
+
+        final mockService = createMockTripperService(testTripper.id);
+        service.testServicesDiscoverer = (bleDevice, device) async => [mockService];
+
+        final ok = await service.probeGattOnly(testTripper);
+
+        expect(ok, isTrue);
+        expect(service.currentState, TripperConnectionState.characteristicIdentified);
+        expect(service.discoveredGattServices.isNotEmpty, isTrue);
+        expect(
+          service.diagnosticLogs.any((l) => l.contains('SONDA GATT AISLADA EXITOSA (SIN TRÁFICO NI HANDSHAKE)')),
+          isTrue,
+        );
+        expect(
+          service.diagnosticLogs.any((l) => l.contains('HANDSHAKE_RESUME')),
+          isFalse,
+          reason: 'En modo sonda aislada NO debe enviarse ninguna trama de handshake',
+        );
+      },
+    );
   });
 }
