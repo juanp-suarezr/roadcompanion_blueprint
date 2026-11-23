@@ -9,6 +9,7 @@ import '../../domain/entities/tripper_connection_state.dart';
 import '../../domain/entities/tripper_device.dart';
 import '../../domain/entities/tripper_gatt_info.dart';
 import '../../domain/entities/tripper_maneuver_payload.dart';
+import '../../domain/services/navigation_diagnostic_logger.dart';
 import '../../domain/services/tripper_ble_service.dart';
 import '../../domain/services/tripper_protocol.dart';
 
@@ -46,6 +47,7 @@ class FlutterBluePlusTripperService implements TripperBleService {
   final List<String> _diagnosticLogs = [];
   final List<TripperDevice> _discoveredDevices = [];
   final List<TripperGattService> _discoveredGattServices = [];
+  final List<TripperGattService> _lastDiscoveredGattServices = [];
   TripperConnectionState _currentState = TripperConnectionState.idle;
   TripperDevice? _connectedDevice;
   BluetoothDevice? _activeBleDevice;
@@ -104,6 +106,9 @@ class FlutterBluePlusTripperService implements TripperBleService {
   Future<void> Function(BluetoothDevice bleDevice)? testDeviceConnector;
 
   @visibleForTesting
+  Future<void> Function(BluetoothDevice bleDevice)? testDeviceDisconnector;
+
+  @visibleForTesting
   Future<List<BluetoothService>> Function(
     BluetoothDevice bleDevice,
     TripperDevice device,
@@ -119,6 +124,12 @@ class FlutterBluePlusTripperService implements TripperBleService {
   @visibleForTesting
   Future<void> Function(List<int> bytes, {required bool withoutResponse})?
   testCharacteristicWriter;
+
+  @visibleForTesting
+  BluetoothBondState Function(BluetoothDevice bleDevice)? testBondStateOverride;
+
+  @visibleForTesting
+  Stream<BluetoothBondState>? testBondStateStream;
 
   Future<void> startLocalGattServer() async {
     await _ensureLocalGattServerStarted();
@@ -202,7 +213,9 @@ class FlutterBluePlusTripperService implements TripperBleService {
 
   @override
   List<TripperGattService> get discoveredGattServices =>
-      List.unmodifiable(_discoveredGattServices);
+      _discoveredGattServices.isNotEmpty
+          ? List.unmodifiable(_discoveredGattServices)
+          : List.unmodifiable(_lastDiscoveredGattServices);
 
   @override
   Stream<String> get diagnosticLogStream => _logController.stream;
@@ -704,6 +717,8 @@ class FlutterBluePlusTripperService implements TripperBleService {
       );
     }
 
+    StreamSubscription<BluetoothBondState>? bondSubscription;
+
     try {
       // 0. Servidor GATT local: aislado del cliente GATT para evitar colisiones nativas en Android 16
       if (isLocalGattServerEnabled) {
@@ -763,6 +778,39 @@ class FlutterBluePlusTripperService implements TripperBleService {
       final bleDevice = BluetoothDevice.fromId(device.id);
       _activeBleDevice = bleDevice;
 
+      try {
+        final bStream = testBondStateStream ??
+            (!kIsWeb && Platform.isAndroid ? bleDevice.bondState : null);
+        if (bStream != null) {
+          bondSubscription = bStream.listen((bState) {
+            _log(
+              '[+${stopwatch.elapsedMilliseconds}ms] [BLE-TELEMETRY: SECURITY_EVENT] Evento de bonding/seguridad: ${bState.name}',
+            );
+          });
+        }
+      } catch (e) {
+        _log('[+${stopwatch.elapsedMilliseconds}ms] [BLE-TELEMETRY: SECURITY_EVENT] No fue posible suscribir al stream de bonding: $e');
+      }
+
+      Future<void> safeDisconnect(String context) async {
+        try {
+          await _deviceStateSubscription?.cancel();
+          _deviceStateSubscription = null;
+          await bondSubscription?.cancel();
+          bondSubscription = null;
+          if (testDeviceDisconnector != null) {
+            await testDeviceDisconnector!(bleDevice);
+          } else {
+            await bleDevice.disconnect();
+          }
+          _log('[+${stopwatch.elapsedMilliseconds}ms] [BLE-CLEANUP] Handle GATT nativo liberado formalmente tras $context.');
+        } catch (e) {
+          _log('[+${stopwatch.elapsedMilliseconds}ms] [BLE-CLEANUP] Handle GATT nativo liberado formalmente tras $context (excepción contenida: $e).');
+        } finally {
+          _activeBleDevice = null;
+        }
+      }
+
       await _deviceStateSubscription?.cancel();
       final connStateStream =
           testConnectionStateStream ??
@@ -783,7 +831,7 @@ class FlutterBluePlusTripperService implements TripperBleService {
         final reasonDesc = reason?.description;
 
         _log(
-          '[REstelar:BLE] [GATT_CONNECTION_STATE] Intento: #$attemptId | '
+          '[+${stopwatch.elapsedMilliseconds}ms] [REstelar:BLE] [GATT_CONNECTION_STATE] Intento: #$attemptId | '
           'Estado máquina: ${_currentState.name} | '
           'Estado nativo: ${state.name} | '
           'Epoch callback: $sessionEpoch | Epoch actual: $currentEpoch | '
@@ -804,6 +852,12 @@ class FlutterBluePlusTripperService implements TripperBleService {
             '[REstelar:BLE] [SESSION-EVENT] Enlace físico establecido para intento #$attemptId (epoch $sessionEpoch).',
           );
         } else if (state == BluetoothConnectionState.disconnected) {
+          _log(
+            '[+${stopwatch.elapsedMilliseconds}ms] [BLE-TELEMETRY: DISCONNECTED] Desconexión nativa recibida | '
+            'Código: ${reasonCode ?? "no informado"} (${reasonDesc ?? "ninguna"}) | '
+            'Fase en curso: $_currentConnectionPhase | Epoch: $sessionEpoch',
+          );
+
           // Si estamos en proceso de conexión y NUNCA se ha confirmado un estado connected previo:
           if (!hasConnectedAtLeastOnce &&
               (_currentState == TripperConnectionState.connecting ||
@@ -856,11 +910,25 @@ class FlutterBluePlusTripperService implements TripperBleService {
         );
       }
 
+      // Telemetría 4: Estado de bonding del dispositivo en el SO
+      BluetoothBondState currentBond = BluetoothBondState.none;
+      try {
+        if (testBondStateOverride != null) {
+          currentBond = testBondStateOverride!(bleDevice);
+        } else if (!kIsWeb && Platform.isAndroid) {
+          final prev = bleDevice.prevBondState;
+          if (prev != null) {
+            currentBond = prev;
+          }
+        }
+      } catch (_) {}
+      _log(
+        '[+${stopwatch.elapsedMilliseconds}ms] [BLE-TELEMETRY: BOND_STATE] Estado de emparejamiento SO: ${currentBond.name}',
+      );
+
       if (_isCancelRequested) {
         _log('[CONEXION-ABORTADA] Conexión cancelada expresamente por el usuario tras enlace.');
-        try {
-          await bleDevice.disconnect();
-        } catch (_) {}
+        await safeDisconnect('cancelación de usuario tras enlace');
         _currentConnectionPhase = 'cancelado';
         _isConnecting = false;
         _setState(TripperConnectionState.idle);
@@ -872,9 +940,7 @@ class FlutterBluePlusTripperService implements TripperBleService {
           '[CONEXION-ABORTADA] Sesión invalidada tras enlace por cambio de epoch (epoch inicial: $sessionEpoch vs actual: $_gattSessionEpoch). '
           'Origen: desconexión terminal confirmada o sustitución de sesión.',
         );
-        try {
-          await bleDevice.disconnect();
-        } catch (_) {}
+        await safeDisconnect('cambio de epoch tras enlace');
         _currentConnectionPhase = 'cancelado';
         _isConnecting = false;
         _setState(TripperConnectionState.idle);
@@ -889,15 +955,16 @@ class FlutterBluePlusTripperService implements TripperBleService {
       if (!isDevConnected ||
           _currentState == TripperConnectionState.disconnected) {
         _log(
-          '[BLE-CONNECT-EARLY-FAIL] bleDevice.connect() finalizó pero el socket nativo no está conectado.',
+          '[+${stopwatch.elapsedMilliseconds}ms] [BLE-CONNECT-EARLY-FAIL] bleDevice.connect() finalizó pero el socket nativo no está conectado.',
         );
+        await safeDisconnect('fallo temprano');
         _activeBleDevice = null;
         _isConnecting = false;
         _setState(TripperConnectionState.disconnected);
 
         if (!probeOnly && retryAttempt < 1 && !_isCancelRequested) {
           _log(
-            '[BLE-RETRY] Reconexión limpia inmediata tras desconexión rápida (intento 2 de 2)...',
+            '[+${stopwatch.elapsedMilliseconds}ms] [BLE-RETRY] Reconexión limpia inmediata tras desconexión rápida (intento 2 de 2)...',
           );
           await Future.delayed(const Duration(milliseconds: 600));
           if (!_isCancelRequested) {
@@ -913,10 +980,17 @@ class FlutterBluePlusTripperService implements TripperBleService {
 
       _connectedSince = DateTime.now();
       _setState(TripperConnectionState.gattConnected);
-      _log('¡Enlace GATT establecido físicamente!');
+      _log('[+${stopwatch.elapsedMilliseconds}ms] [BLE-TELEMETRY: GATT_CONNECTED] Enlace GATT físico establecido con ${device.id} (duración: ${stopwatch.elapsedMilliseconds} ms)');
+      _log('[+${stopwatch.elapsedMilliseconds}ms] ¡Enlace GATT establecido físicamente!');
 
-      // Pausa preventiva para permitir que Android 16 (Samsung Galaxy A35) estabilice el socket GATT
-      await Future.delayed(const Duration(milliseconds: 350));
+      // Pausa preventiva reducida a 50 ms (Prueba BLE B: estabilización mínima rápida para anticipar watchdog)
+      _log(
+        '[+${stopwatch.elapsedMilliseconds}ms] [BLE-TELEMETRY: STABILIZATION_WAIT_START] Iniciando espera de estabilización de socket GATT (50 ms)...',
+      );
+      await Future.delayed(const Duration(milliseconds: 50));
+      _log(
+        '[+${stopwatch.elapsedMilliseconds}ms] [BLE-TELEMETRY: STABILIZATION_WAIT_END] Espera de estabilización de socket GATT finalizada.',
+      );
 
       // Verificación ESTRICTA post-pausa: evitar llamar a discoverServices si ya se desconectó
       final isStillConnected = testIsConnectedOverride != null
@@ -933,9 +1007,15 @@ class FlutterBluePlusTripperService implements TripperBleService {
           reason = bleDevice.disconnectReason;
         } catch (_) {}
         _log(
-          '[BLE-CONNECT-EARLY-DISCONNECT] El enlace GATT se desconectó durante la estabilización inicial (antes de descubrir servicios). '
+          '[+${stopwatch.elapsedMilliseconds}ms] [BLE-CONNECT-EARLY-DISCONNECT] El enlace GATT se desconectó durante la estabilización inicial (antes de descubrir servicios). '
           'Razón nativa: ${reason != null ? "${reason.code} - ${reason.description}" : "no informada"}. Abortando descubrimiento para evitar excepción.',
         );
+
+        // OBLIGATORIO: Liberar explícitamente el handle GATT nativo en Android (Fluoride / btif_gattc)
+        // antes de cualquier retraso o reintento. Sin esta llamada, el stack nativo de Android retiene
+        // el registro del cliente GATT y el segundo intento culmina en GATT_CONNECTION_TIMEOUT (código 147).
+        await safeDisconnect('desconexión temprana');
+
         _activeBleDevice = null;
         _isConnecting = false;
         if (_currentState != TripperConnectionState.disconnected) {
@@ -944,7 +1024,7 @@ class FlutterBluePlusTripperService implements TripperBleService {
 
         if (!probeOnly && retryAttempt < 1 && !_isCancelRequested) {
           _log(
-            '[BLE-RETRY] Intentando reconexión limpia en 600ms (intento ${retryAttempt + 2} de 2)...',
+            '[+${stopwatch.elapsedMilliseconds}ms] [BLE-RETRY] Intentando reconexión limpia en 600ms (intento ${retryAttempt + 2} de 2)...',
           );
           await Future.delayed(const Duration(milliseconds: 600));
           if (!_isCancelRequested) {
@@ -962,14 +1042,21 @@ class FlutterBluePlusTripperService implements TripperBleService {
       // IMPORTANTE: subscribeToServicesChanged: false evita la excepción PlatformException(setNotifyValue)
       _currentConnectionPhase = 'descubriendo_servicios';
       _log(
-        'Fase 4/6: Enlace GATT confirmado y estable. Descubriendo servicios y características...',
+        '[+${stopwatch.elapsedMilliseconds}ms] Fase 4/6: Enlace GATT confirmado y estable. Descubriendo servicios y características...',
+      );
+      _log(
+        '[+${stopwatch.elapsedMilliseconds}ms] [BLE-TELEMETRY: DISCOVERY_START] Iniciando discoverServices() en ${device.id}...',
       );
 
       List<BluetoothService> services;
       try {
         services = await _discoverAndRecordServices(bleDevice, device);
+        _log(
+          '[+${stopwatch.elapsedMilliseconds}ms] [BLE-TELEMETRY: DISCOVERY_END] discoverServices() finalizado (${services.length} servicios).',
+        );
       } catch (discErr) {
-        _log('[GATT-DISCOVERY-ERROR] Excepción durante discoverServices: $discErr');
+        _log('[+${stopwatch.elapsedMilliseconds}ms] [GATT-DISCOVERY-ERROR] Excepción durante discoverServices: $discErr');
+        await safeDisconnect('error en discoverServices');
         _activeBleDevice = null;
         _isConnecting = false;
         _setState(TripperConnectionState.error);
@@ -983,7 +1070,8 @@ class FlutterBluePlusTripperService implements TripperBleService {
           _isCancelRequested ||
           !isConnAfterDiscovery ||
           _currentState == TripperConnectionState.disconnected) {
-        _log('[GATT-DISCOVERY-ABORT] Dispositivo desconectado tras descubrir servicios.');
+        _log('[+${stopwatch.elapsedMilliseconds}ms] [GATT-DISCOVERY-ABORT] Dispositivo desconectado tras descubrir servicios.');
+        await safeDisconnect('abort en descubrimiento');
         _activeBleDevice = null;
         _isConnecting = false;
         _setState(TripperConnectionState.disconnected);
@@ -991,6 +1079,25 @@ class FlutterBluePlusTripperService implements TripperBleService {
       }
 
       _setState(TripperConnectionState.servicesDiscovered);
+      _log(
+        '[+${stopwatch.elapsedMilliseconds}ms] [BLE-TELEMETRY: SERVICES_DISCOVERED] Servicios descubiertos (${services.length}): ${services.map((s) => s.uuid.toString()).join(", ")}',
+      );
+
+      // Telemetría: Estado de bonding tras descubrimiento de servicios
+      BluetoothBondState postDiscBond = BluetoothBondState.none;
+      try {
+        if (testBondStateOverride != null) {
+          postDiscBond = testBondStateOverride!(bleDevice);
+        } else if (!kIsWeb && Platform.isAndroid) {
+          final prev = bleDevice.prevBondState;
+          if (prev != null) {
+            postDiscBond = prev;
+          }
+        }
+      } catch (_) {}
+      _log(
+        '[+${stopwatch.elapsedMilliseconds}ms] [BLE-TELEMETRY: BOND_STATE_POST_DISCOVERY] Estado de emparejamiento SO (post-discovery): ${postDiscBond.name}',
+      );
 
       // 5. Identificación de la característica de comunicación NXP Wireless UART
       _currentConnectionPhase = 'identificando_caracteristica';
@@ -1040,16 +1147,16 @@ class FlutterBluePlusTripperService implements TripperBleService {
       _writeCharacteristic = targetChar;
       _setState(TripperConnectionState.characteristicIdentified);
       _log(
-        'Característica de comunicación identificada: ${targetChar.uuid} (Write: ${targetChar.properties.write}, WriteNoResp: ${targetChar.properties.writeWithoutResponse})',
+        '[+${stopwatch.elapsedMilliseconds}ms] [BLE-TELEMETRY: CHAR_IDENTIFIED] Característica de comunicación identificada: ${targetChar.uuid} (Write: ${targetChar.properties.write}, WriteNoResp: ${targetChar.properties.writeWithoutResponse})',
       );
 
       // Configurar notificaciones si la característica lo soporta (sin abortar si falla)
       if (targetChar.properties.notify) {
         try {
           await targetChar.setNotifyValue(true);
-          _log('Suscripción a notificaciones configurada con éxito en ${targetChar.uuid}');
+          _log('[+${stopwatch.elapsedMilliseconds}ms] Suscripción a notificaciones configurada con éxito en ${targetChar.uuid}');
         } catch (notifyErr) {
-          _log('Aviso: setNotifyValue no requerido o no soportado ($notifyErr). Operando en modo escritura directa.');
+          _log('[+${stopwatch.elapsedMilliseconds}ms] Aviso: setNotifyValue no requerido o no soportado ($notifyErr). Operando en modo escritura directa.');
         }
       }
 
@@ -1088,13 +1195,9 @@ class FlutterBluePlusTripperService implements TripperBleService {
         return true;
       }
 
-      // 6. Autenticación y Handshake (esperar ~200 ms entre descubrimiento y primera escritura según PROTOCOL.md)
+      // 6. Autenticación y Handshake inmediato (Prueba BLE B: sin espera de 200 ms para anticipar el watchdog)
       _currentConnectionPhase = 'autenticacion';
       _setState(TripperConnectionState.authPending);
-      _log(
-        'Fase 6/6: Esperando 200 ms de estabilización antes del handshake de protocolo...',
-      );
-      await Future.delayed(const Duration(milliseconds: 200));
 
       final isConnBeforeHandshake = testIsConnectedOverride != null
           ? testIsConnectedOverride!(bleDevice)
@@ -1103,29 +1206,30 @@ class FlutterBluePlusTripperService implements TripperBleService {
       if (_isCancelRequested ||
           sessionEpoch != _gattSessionEpoch ||
           !isConnBeforeHandshake ||
-          _currentState == TripperConnectionState.disconnected) {
-        _log('Conexión cancelada o perdida antes del handshake.');
-        try {
-          await bleDevice.disconnect();
-        } catch (_) {}
+          _currentState == TripperConnectionState.disconnected ||
+          _writeCharacteristic == null) {
+        _log('[+${stopwatch.elapsedMilliseconds}ms] Conexión cancelada, desconectada o característica no disponible antes del handshake.');
+        await safeDisconnect('fallo previo al handshake');
         _currentConnectionPhase = 'cancelado';
         _isConnecting = false;
         _setState(TripperConnectionState.disconnected);
         return false;
       }
 
-      // Transmitir HANDSHAKE_RESUME (0x21 00 ... 40 45)
-      _log('Transmitiendo paquete HANDSHAKE_RESUME (20 bytes)...');
+      // Transmitir HANDSHAKE_RESUME (0x21 00 ... 40 45) inmediatamente tras identificación
+      _log(
+        '[+${stopwatch.elapsedMilliseconds}ms] [BLE-TELEMETRY: FIRST_PACKET_TX] Transmitiendo primer paquete (HANDSHAKE_RESUME 20 bytes)...',
+      );
       final handshakeOk = await _enqueuePacket(
         TripperProtocol.packetHandshakeResume,
         description: 'HANDSHAKE_RESUME',
       );
 
       if (!handshakeOk) {
-        _log('Aviso: Fallo al transmitir handshake inicial.');
+        _log('[+${stopwatch.elapsedMilliseconds}ms] Aviso: Fallo al transmitir handshake inicial.');
       } else {
         _setState(TripperConnectionState.authenticated);
-        _log('¡Sesión autenticada mediante protocolo Tripper Pod!');
+        _log('[+${stopwatch.elapsedMilliseconds}ms] ¡Sesión autenticada mediante protocolo Tripper Pod!');
       }
 
       // Esperar 150 ms antes de enviar la sincronización de hora
@@ -1182,6 +1286,10 @@ class FlutterBluePlusTripperService implements TripperBleService {
       _gattServicesController.add(const []);
 
       // Liberación preventiva y segura del socket nativo para evitar handles huérfanos en btif_gattc
+      try {
+        await bondSubscription?.cancel();
+        bondSubscription = null;
+      } catch (_) {}
       try {
         await _activeBleDevice?.disconnect();
       } catch (_) {}
@@ -1374,18 +1482,28 @@ class FlutterBluePlusTripperService implements TripperBleService {
         final currentEpoch = _gattSessionEpoch;
 
         if (_isGattBusyOrCompromised) {
-          _clearQueue(
-            reason:
-                'Canal GATT comprometido o bloqueado por timeout nativo previo',
-          );
-          break;
+          if (!_isNativeWriteInFlight) {
+            _isGattBusyOrCompromised = false;
+            _log(
+              '[REstelar:BLE] [GATT-RECOVERY] No hay operaciones nativas en vuelo. Canal GATT descomprometido.',
+            );
+          } else {
+            _clearQueue(
+              reason:
+                  'Canal GATT comprometido o bloqueado por timeout nativo previo',
+            );
+            break;
+          }
         }
 
         final item = _packetQueue.removeAt(0);
         final char = _writeCharacteristic;
-        if (char == null) {
+        if (char == null ||
+            _currentState == TripperConnectionState.disconnected ||
+            _activeBleDevice == null ||
+            _gattSessionEpoch != currentEpoch) {
           final msg =
-              'Fallo de transmisión: No hay característica GATT activa.';
+              'Fallo de transmisión: Característica GATT inactiva, dispositivo desconectado o cambio de sesión (epoch $currentEpoch vs $_gattSessionEpoch).';
           _lastTransmissionResult = msg;
           _log('[REstelar:BLE] [TX-ERROR] ${item.description} | $msg');
           item.completer.complete(false);
@@ -1403,6 +1521,13 @@ class FlutterBluePlusTripperService implements TripperBleService {
             item.bytes[1] == 0x00;
 
         if (isNav) {
+          NavigationDiagnosticLogger.logCorrelatedEvent(
+            step: CorrelatedBridgeTraceStep.navPacketDequeued,
+            eventId: 'ble_nav@${DateTime.now().millisecondsSinceEpoch}',
+            source: 'TripperBleService',
+            availableContent: hex,
+            result: 'dequeued_for_tx',
+          );
           _log(
             '[REstelar:BLE] [NAV_PACKET_TX_START] ${item.description} | Trama: $hex',
           );
@@ -1416,6 +1541,18 @@ class FlutterBluePlusTripperService implements TripperBleService {
           _lastPacketSentHex = hex;
           final withoutResponse = char.properties.writeWithoutResponse;
           _isNativeWriteInFlight = true;
+          if (isNav) {
+            NavigationDiagnosticLogger.logCorrelatedEvent(
+              step: CorrelatedBridgeTraceStep.navWriteInvoked,
+              eventId: 'ble_nav@${DateTime.now().millisecondsSinceEpoch}',
+              source: 'TripperBleService',
+              availableContent: hex,
+              result: 'char_write_invoked',
+            );
+          }
+          _log(
+            '[+${sw.elapsedMilliseconds}ms] [BLE-TELEMETRY: WRITE_CHAR_INVOKED] Transmitiendo trama a característica ${char.uuid} | withoutResponse: $withoutResponse | Bytes: $hex',
+          );
           final writeFuture = testCharacteristicWriter != null
               ? testCharacteristicWriter!(item.bytes, withoutResponse: withoutResponse)
               : char.write(
@@ -1426,6 +1563,13 @@ class FlutterBluePlusTripperService implements TripperBleService {
               .then((_) {
                 if (_gattSessionEpoch == currentEpoch) {
                   _isNativeWriteInFlight = false;
+                  if (_isGattBusyOrCompromised) {
+                    _isGattBusyOrCompromised = false;
+                    _log(
+                      '[REstelar:BLE] [GATT-RECOVERY] Escritura nativa completada tras timeout previo. Canal GATT recuperado.',
+                    );
+                    _pumpQueue();
+                  }
                 } else {
                   _log(
                     '[REstelar:BLE] [SESSION-GUARD] Callback nativo tardío de sesión previa (epoch $currentEpoch vs actual $_gattSessionEpoch) ignorado.',
@@ -1435,12 +1579,21 @@ class FlutterBluePlusTripperService implements TripperBleService {
               .catchError((_) {
                 if (_gattSessionEpoch == currentEpoch) {
                   _isNativeWriteInFlight = false;
+                  if (_isGattBusyOrCompromised) {
+                    _isGattBusyOrCompromised = false;
+                    _log(
+                      '[REstelar:BLE] [GATT-RECOVERY] Escritura nativa liberada tras timeout previo con error. Canal GATT descomprometido.',
+                    );
+                  }
                 }
               });
 
-          // Timeout estricto de 2000 ms: previene bloqueo permanente si Android demora el callback
-          await writeFuture.timeout(const Duration(milliseconds: 2000));
+          // Timeout de 3000 ms: otorga margen frente al scheduling de audio ACL en Android sin bloquear el pipeline
+          await writeFuture.timeout(const Duration(milliseconds: 3000));
           sw.stop();
+          _log(
+            '[+${sw.elapsedMilliseconds}ms] [BLE-TELEMETRY: WRITE_CHAR_SUCCESS] Trama transmitida exitosamente a ${char.uuid} (duración: ${sw.elapsedMilliseconds} ms)',
+          );
           if (_gattSessionEpoch == currentEpoch) {
             _isNativeWriteInFlight = false;
           }
@@ -1449,6 +1602,13 @@ class FlutterBluePlusTripperService implements TripperBleService {
           if (isNav) {
             _lastNavPacketSentTime = _lastPacketSentTime;
             _lastNavPacketSentHex = hex;
+            NavigationDiagnosticLogger.logCorrelatedEvent(
+              step: CorrelatedBridgeTraceStep.navWriteSuccess,
+              eventId: 'ble_nav@${_lastPacketSentTime!.millisecondsSinceEpoch}',
+              source: 'TripperBleService',
+              availableContent: hex,
+              result: 'write_success',
+            );
             _log(
               '[REstelar:BLE] [NAV_PACKET_TX_COMPLETE] ${item.description} | Resultado: OK | Duración: ${sw.elapsedMilliseconds} ms | Trama: $hex',
             );
@@ -1467,9 +1627,19 @@ class FlutterBluePlusTripperService implements TripperBleService {
         } on TimeoutException {
           sw.stop();
           final errMsg =
-              'Timeout (2000 ms) en escritura GATT para ${item.description} (operación nativa en vuelo: $_isNativeWriteInFlight)';
+              'Timeout (3000 ms) en escritura GATT para ${item.description} (operación nativa en vuelo: $_isNativeWriteInFlight)';
           _lastTransmissionResult = errMsg;
           _log('[REstelar:BLE] [KEEPALIVE_TX_ERROR] [TX-TIMEOUT] $errMsg');
+          if (isNav) {
+            NavigationDiagnosticLogger.logCorrelatedEvent(
+              step: CorrelatedBridgeTraceStep.navPacketRejected,
+              eventId: 'ble_nav@${DateTime.now().millisecondsSinceEpoch}',
+              source: 'TripperBleService',
+              availableContent: hex,
+              result: 'write_timeout',
+              rejectionReason: errMsg,
+            );
+          }
           item.completer.complete(false);
 
           if (_gattSessionEpoch == currentEpoch && _isNativeWriteInFlight) {
@@ -1495,6 +1665,16 @@ class FlutterBluePlusTripperService implements TripperBleService {
           _log(
             '[REstelar:BLE] [KEEPALIVE_TX_ERROR] [TX-ERROR] ${item.description} | Resultado: FALLO ($e) | Duración: ${sw.elapsedMilliseconds} ms',
           );
+          if (isNav) {
+            NavigationDiagnosticLogger.logCorrelatedEvent(
+              step: CorrelatedBridgeTraceStep.navPacketRejected,
+              eventId: 'ble_nav@${DateTime.now().millisecondsSinceEpoch}',
+              source: 'TripperBleService',
+              availableContent: hex,
+              result: 'write_exception',
+              rejectionReason: e.toString(),
+            );
+          }
           item.completer.complete(false);
         }
       }
@@ -1517,6 +1697,14 @@ class FlutterBluePlusTripperService implements TripperBleService {
       _activeNavPacket = Uint8List.fromList(bytes);
       _activeNavDescription = 'TRAMA_CRUDA_PANTALLA (0x10 0x11)';
       _isNavScreenActive = true;
+
+      NavigationDiagnosticLogger.logCorrelatedEvent(
+        step: CorrelatedBridgeTraceStep.navPacketEnqueued,
+        eventId: 'ble_nav@${now.millisecondsSinceEpoch}',
+        source: 'TripperBleService',
+        availableContent: incomingHex,
+        result: 'enqueued_to_ble_queue',
+      );
 
       // Deduplicación de ráfaga: si dos controladores (ej. Bridge y Diagnóstico) o notificaciones
       // redundantes solicitan escribir exactamente la misma trama 0x10 0x11 con menos de 400 ms de
@@ -1728,6 +1916,8 @@ class FlutterBluePlusTripperService implements TripperBleService {
           ),
         );
       }
+      _lastDiscoveredGattServices.clear();
+      _lastDiscoveredGattServices.addAll(_discoveredGattServices);
       _gattServicesController.add(List.unmodifiable(_discoveredGattServices));
       return services;
     }
@@ -1780,6 +1970,8 @@ class FlutterBluePlusTripperService implements TripperBleService {
         ),
       );
     }
+    _lastDiscoveredGattServices.clear();
+    _lastDiscoveredGattServices.addAll(_discoveredGattServices);
     _gattServicesController.add(List.unmodifiable(_discoveredGattServices));
     return services;
   }
@@ -1884,10 +2076,13 @@ class FlutterBluePlusTripperService implements TripperBleService {
         ' - "${d.name}" | ID: ${d.id} | RSSI: ${d.rssi} dBm | Candidato: ${d.isTripperCandidate} (${d.confidenceLevel})',
       );
     }
+    final services = _discoveredGattServices.isNotEmpty
+        ? _discoveredGattServices
+        : _lastDiscoveredGattServices;
     buffer.writeln(
-      'Servicios GATT descubiertos (${_discoveredGattServices.length}):',
+      'Servicios GATT descubiertos (${services.length}):',
     );
-    for (final s in _discoveredGattServices) {
+    for (final s in services) {
       buffer.writeln(' [Servicio] ${s.uuid}');
       for (final c in s.characteristics) {
         buffer.writeln(
@@ -1962,6 +2157,8 @@ class FlutterBluePlusTripperService implements TripperBleService {
   }) {
     _discoveredGattServices.clear();
     _discoveredGattServices.addAll(services);
+    _lastDiscoveredGattServices.clear();
+    _lastDiscoveredGattServices.addAll(services);
     _gattServicesController.add(List.unmodifiable(_discoveredGattServices));
     _setState(TripperConnectionState.servicesDiscovered);
   }

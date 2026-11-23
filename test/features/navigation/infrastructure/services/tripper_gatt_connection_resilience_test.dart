@@ -692,10 +692,8 @@ void main() {
         final mockService = createMockTripperService(testTripper.id);
         service.testServicesDiscoverer = (bleDevice, device) async {
           // Inmediatamente después del descubrimiento de servicios, el periférico termina la conexión (código 19)
-          Future.delayed(const Duration(milliseconds: 30), () {
-            isConnected = false;
-            streamController.add(BluetoothConnectionState.disconnected);
-          });
+          isConnected = false;
+          streamController.add(BluetoothConnectionState.disconnected);
           return [mockService];
         };
 
@@ -735,6 +733,215 @@ void main() {
           isFalse,
           reason: 'En modo sonda aislada NO debe enviarse ninguna trama de handshake',
         );
+      },
+    );
+
+    // 16. Desconexión temprana durante pausa de estabilización (350ms) libera el handle GATT nativo antes del reintento
+    test(
+      '16. Desconexión temprana durante pausa de estabilización (350ms) libera el handle GATT nativo antes del reintento',
+      () async {
+        int attempt = 0;
+        final streamController = StreamController<BluetoothConnectionState>.broadcast();
+        service.testConnectionStateStream = streamController.stream;
+
+        service.testDeviceConnector = (bleDevice) async {
+          attempt++;
+          streamController.add(BluetoothConnectionState.connected);
+        };
+
+        // En el intento 1:
+        // - Primer chequeo (inmediato tras connect): true (enlace físico establecido)
+        // - Segundo chequeo (tras pausa de 350ms): false (desconexión temprana código 19)
+        // En el intento 2: permanece conectado
+        int isConnectedCheckCount = 0;
+        service.testIsConnectedOverride = (bleDevice) {
+          isConnectedCheckCount++;
+          if (attempt == 1) {
+            if (isConnectedCheckCount == 1) return true;
+            return false;
+          }
+          return true;
+        };
+
+        final mockService = createMockTripperService(testTripper.id);
+        service.testServicesDiscoverer = (bleDevice, device) async => [mockService];
+
+        final ok = await service.connect(testTripper);
+
+        expect(attempt, 2, reason: 'Debe haber ejecutado un reintento limpio tras la desconexión temprana');
+        expect(ok, isTrue);
+        expect(service.currentState, TripperConnectionState.connected);
+        expect(
+          service.diagnosticLogs.any((l) => l.contains('[BLE-CLEANUP] Handle GATT nativo liberado formalmente tras desconexión temprana')),
+          isTrue,
+          reason: 'Debe liberar explícitamente el handle GATT nativo de Fluoride antes de reintentar para prevenir código 147',
+        );
+        expect(
+          service.diagnosticLogs.any((l) => l.contains('[BLE-RETRY] Intentando reconexión limpia en 600ms')),
+          isTrue,
+        );
+
+        await streamController.close();
+      },
+    );
+
+    // 17. Telemetría de conexión y observación de estado de bonding/seguridad
+    test(
+      '17. Telemetría de conexión BLE y observación de eventos de bonding sin forzar emparejamiento',
+      () async {
+        final streamController = StreamController<BluetoothConnectionState>.broadcast();
+        final bondStreamController = StreamController<BluetoothBondState>.broadcast();
+        service.testConnectionStateStream = streamController.stream;
+        service.testBondStateStream = bondStreamController.stream;
+        service.testBondStateOverride = (bleDevice) => BluetoothBondState.none;
+
+        service.testDeviceConnector = (bleDevice) async {
+          streamController.add(BluetoothConnectionState.connected);
+          bondStreamController.add(BluetoothBondState.bonding);
+        };
+        service.testIsConnectedOverride = (bleDevice) => true;
+
+        final mockService = createMockTripperService(testTripper.id);
+        service.testServicesDiscoverer = (bleDevice, device) async => [mockService];
+
+        final ok = await service.connect(testTripper);
+
+        expect(ok, isTrue);
+        expect(service.currentState, TripperConnectionState.connected);
+
+        // Verificar telemetría requerida durante el ciclo de vida de conexión:
+        // 1. Conexión GATT establecida y tiempos de espera de estabilización
+        expect(
+          service.diagnosticLogs.any((l) => l.contains('[BLE-TELEMETRY: GATT_CONNECTED]')),
+          isTrue,
+          reason: 'Debe emitir marcador de telemetría GATT_CONNECTED',
+        );
+        expect(
+          service.diagnosticLogs.any((l) => l.contains('[BLE-TELEMETRY: STABILIZATION_WAIT_START]')),
+          isTrue,
+          reason: 'Debe emitir marcador de inicio de espera de estabilización',
+        );
+        expect(
+          service.diagnosticLogs.any((l) => l.contains('[BLE-TELEMETRY: STABILIZATION_WAIT_END]')),
+          isTrue,
+          reason: 'Debe emitir marcador de fin de espera de estabilización',
+        );
+        // 2. Descubrimiento de servicios (inicio y fin)
+        expect(
+          service.diagnosticLogs.any((l) => l.contains('[BLE-TELEMETRY: DISCOVERY_START]')),
+          isTrue,
+          reason: 'Debe emitir marcador de inicio de descubrimiento',
+        );
+        expect(
+          service.diagnosticLogs.any((l) => l.contains('[BLE-TELEMETRY: DISCOVERY_END]')),
+          isTrue,
+          reason: 'Debe emitir marcador de fin de descubrimiento',
+        );
+        expect(
+          service.diagnosticLogs.any((l) => l.contains('[BLE-TELEMETRY: SERVICES_DISCOVERED]')),
+          isTrue,
+          reason: 'Debe emitir marcador de telemetría SERVICES_DISCOVERED',
+        );
+        // 3. Identificación de característica
+        expect(
+          service.diagnosticLogs.any((l) => l.contains('[BLE-TELEMETRY: CHAR_IDENTIFIED]')),
+          isTrue,
+          reason: 'Debe emitir marcador de telemetría CHAR_IDENTIFIED',
+        );
+        // 4. Estado de bonding pre y post-discovery
+        expect(
+          service.diagnosticLogs.any((l) => l.contains('[BLE-TELEMETRY: BOND_STATE]')),
+          isTrue,
+          reason: 'Debe emitir marcador de telemetría BOND_STATE',
+        );
+        expect(
+          service.diagnosticLogs.any((l) => l.contains('[BLE-TELEMETRY: BOND_STATE_POST_DISCOVERY]')),
+          isTrue,
+          reason: 'Debe emitir marcador de telemetría BOND_STATE_POST_DISCOVERY',
+        );
+        // 5. Solicitudes de seguridad / eventos
+        expect(
+          service.diagnosticLogs.any((l) => l.contains('[BLE-TELEMETRY: SECURITY_EVENT]')),
+          isTrue,
+          reason: 'Debe emitir marcador de telemetría SECURITY_EVENT',
+        );
+        // 6. Primer paquete transmitido de inmediato tras identificar característica (Prueba BLE B)
+        expect(
+          service.diagnosticLogs.any((l) => l.contains('[BLE-TELEMETRY: FIRST_PACKET_TX]')),
+          isTrue,
+          reason: 'Debe emitir marcador de telemetría FIRST_PACKET_TX',
+        );
+        expect(
+          service.diagnosticLogs.any((l) => l.contains('[BLE-TELEMETRY: WRITE_CHAR_INVOKED]')),
+          isTrue,
+          reason: 'Debe emitir marcador de invocación de escritura en la característica',
+        );
+        expect(
+          service.diagnosticLogs.any((l) => l.contains('[BLE-TELEMETRY: WRITE_CHAR_SUCCESS]')),
+          isTrue,
+          reason: 'Debe emitir marcador de éxito en la escritura de la característica',
+        );
+
+        // Desconexión para verificar telemetría de desconexión nativa
+        streamController.add(BluetoothConnectionState.disconnected);
+        await Future.delayed(const Duration(milliseconds: 50));
+
+        // 7. Desconexión nativa y código de estado
+        expect(
+          service.diagnosticLogs.any((l) => l.contains('[BLE-TELEMETRY: DISCONNECTED]')),
+          isTrue,
+          reason: 'Debe emitir marcador de telemetría DISCONNECTED',
+        );
+
+        await streamController.close();
+        await bondStreamController.close();
+      },
+    );
+
+    // 18. Prueba BLE B: Desconexión posterior a la identificación de característica aborta handshake sin escrituras huérfanas
+    test(
+      '18. Prueba BLE B: Desconexión tras identificar característica aborta transmisión del handshake de forma segura',
+      () async {
+        final streamController = StreamController<BluetoothConnectionState>.broadcast();
+        service.testConnectionStateStream = streamController.stream;
+
+        bool isConnected = true;
+        service.testDeviceConnector = (bleDevice) async {
+          streamController.add(BluetoothConnectionState.connected);
+        };
+        service.testIsConnectedOverride = (bleDevice) => isConnected;
+
+        List<int>? capturedBytes;
+        bool? capturedWithoutResponse;
+        service.testCharacteristicWriter = (bytes, {required withoutResponse}) async {
+          capturedBytes = bytes;
+          capturedWithoutResponse = withoutResponse;
+        };
+
+        final mockService = createMockTripperService(testTripper.id);
+        service.testServicesDiscoverer = (bleDevice, device) async {
+          // Desconectar inmediatamente después del descubrimiento
+          isConnected = false;
+          streamController.add(BluetoothConnectionState.disconnected);
+          return [mockService];
+        };
+
+        final ok = await service.connect(testTripper);
+
+        expect(ok, isFalse);
+        expect(service.currentState, TripperConnectionState.disconnected);
+        expect(
+          capturedBytes,
+          isNull,
+          reason: 'No debe transmitirse ninguna trama si el enlace se pierde tras identificar servicios',
+        );
+        expect(capturedWithoutResponse, isNull);
+        expect(
+          service.diagnosticLogs.any((l) => l.contains('fallo previo al handshake') || l.contains('abort en descubrimiento')),
+          isTrue,
+        );
+
+        await streamController.close();
       },
     );
   });

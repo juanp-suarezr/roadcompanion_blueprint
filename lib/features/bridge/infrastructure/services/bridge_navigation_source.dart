@@ -166,6 +166,15 @@ class BridgeNavigationSource {
         : event.source.displayName;
 
     NavigationDiagnosticLogger.logCorrelatedEvent(
+      step: CorrelatedBridgeTraceStep.externalInstructionReceived,
+      eventId: eventId,
+      source: srcLabel,
+      availableContent:
+          'key=${event.notificationKey ?? "n/a"}, cat=${event.notificationCategory ?? "n/a"}, removed=${event.isRemoved}, extras=${event.availableExtras}',
+      result: event.isRemoved ? 'removed' : 'posted',
+      timestamp: event.timestamp,
+    );
+    NavigationDiagnosticLogger.logCorrelatedEvent(
       step: CorrelatedBridgeTraceStep.notificationReceived,
       eventId: eventId,
       source: srcLabel,
@@ -177,14 +186,24 @@ class BridgeNavigationSource {
 
     // 0. Si la captura externa está deshabilitada (navegación interna activa), rechazar.
     if (!_externalEnabled) {
+      final rejectMsg =
+          'Modo interno activo: ignorando notificación externa de ${event.source.displayName}';
+      NavigationDiagnosticLogger.logCorrelatedEvent(
+        step: CorrelatedBridgeTraceStep.navPacketRejected,
+        eventId: eventId,
+        source: srcLabel,
+        availableContent: 'title="${event.title ?? ""}"',
+        result: 'filtered_out_internal_active',
+        rejectionReason: rejectMsg,
+        timestamp: event.timestamp,
+      );
       NavigationDiagnosticLogger.logCorrelatedEvent(
         step: CorrelatedBridgeTraceStep.instructionRejected,
         eventId: eventId,
         source: srcLabel,
         availableContent: 'title="${event.title ?? ""}"',
         result: 'filtered_out',
-        rejectionReason:
-            'Modo interno activo: ignorando notificación externa de ${event.source.displayName}',
+        rejectionReason: rejectMsg,
         timestamp: event.timestamp,
       );
       NavigationDiagnosticLogger.logPipeline(
@@ -338,6 +357,16 @@ class BridgeNavigationSource {
     };
 
     NavigationDiagnosticLogger.logCorrelatedEvent(
+      step: CorrelatedBridgeTraceStep.externalInstructionParsed,
+      eventId: eventId,
+      source: srcLabel,
+      availableContent: 'raw="${instruction.rawText}"',
+      result:
+          'status=${instruction.status.name}, maneuver=${instruction.maneuverType.name}, dist=${instruction.distanceMeters ?? "null"}',
+      rejectionReason: instruction.discardReason,
+      timestamp: instruction.receivedAt,
+    );
+    NavigationDiagnosticLogger.logCorrelatedEvent(
       step: CorrelatedBridgeTraceStep.instructionParsed,
       eventId: eventId,
       source: srcLabel,
@@ -362,10 +391,26 @@ class BridgeNavigationSource {
       }
 
       if (arbiterResult.shouldTransmitToBle) {
+        NavigationDiagnosticLogger.logCorrelatedEvent(
+          step: CorrelatedBridgeTraceStep.sourceArbiterSelected,
+          eventId: eventId,
+          source: srcLabel,
+          availableContent: 'raw="${instruction.rawText}"',
+          result: 'selected_${arbiterResult.action.name}',
+          timestamp: event.timestamp,
+        );
         _lastInstruction = arbiterResult.instruction;
         _lastEventTimestamp = event.timestamp;
         _scheduleStalenessExpiration(arbiterResult.instruction!);
         if (!_instructionController.isClosed) {
+          NavigationDiagnosticLogger.logCorrelatedEvent(
+            step: CorrelatedBridgeTraceStep.navigationInstructionPublished,
+            eventId: eventId,
+            source: srcLabel,
+            availableContent: 'raw="${instruction.rawText}"',
+            result: 'published_to_stream',
+            timestamp: event.timestamp,
+          );
           _instructionController.add(arbiterResult.instruction!);
         }
         return;
@@ -381,6 +426,17 @@ class BridgeNavigationSource {
         }
         return;
       }
+
+      // Descarte por árbitro AUTO
+      NavigationDiagnosticLogger.logCorrelatedEvent(
+        step: CorrelatedBridgeTraceStep.navPacketRejected,
+        eventId: eventId,
+        source: srcLabel,
+        availableContent: 'raw="${instruction.rawText}"',
+        result: 'arbiter_action_${arbiterResult.action.name}',
+        rejectionReason: arbiterResult.reason,
+        timestamp: event.timestamp,
+      );
 
       return;
     }
@@ -414,6 +470,14 @@ class BridgeNavigationSource {
 
     if (instruction.isCompatibleWithTripper) {
       NavigationDiagnosticLogger.logCorrelatedEvent(
+        step: CorrelatedBridgeTraceStep.sourceArbiterSelected,
+        eventId: eventId,
+        source: srcLabel,
+        availableContent: 'raw="${instruction.rawText}"',
+        result: 'manual_source_selected',
+        timestamp: instruction.receivedAt,
+      );
+      NavigationDiagnosticLogger.logCorrelatedEvent(
         step: CorrelatedBridgeTraceStep.instructionAccepted,
         eventId: eventId,
         source: srcLabel,
@@ -423,6 +487,16 @@ class BridgeNavigationSource {
         timestamp: instruction.receivedAt,
       );
     } else {
+      NavigationDiagnosticLogger.logCorrelatedEvent(
+        step: CorrelatedBridgeTraceStep.navPacketRejected,
+        eventId: eventId,
+        source: srcLabel,
+        availableContent: 'raw="${instruction.rawText}"',
+        result: instruction.status.name,
+        rejectionReason:
+            instruction.discardReason ?? 'Sin maniobra giro a giro válida',
+        timestamp: instruction.receivedAt,
+      );
       NavigationDiagnosticLogger.logCorrelatedEvent(
         step: CorrelatedBridgeTraceStep.instructionRejected,
         eventId: eventId,
@@ -461,6 +535,14 @@ class BridgeNavigationSource {
 
     _scheduleStalenessExpiration(instruction);
     if (!_instructionController.isClosed) {
+      NavigationDiagnosticLogger.logCorrelatedEvent(
+        step: CorrelatedBridgeTraceStep.navigationInstructionPublished,
+        eventId: eventId,
+        source: srcLabel,
+        availableContent: 'raw="${instruction.rawText}"',
+        result: 'published_to_stream',
+        timestamp: event.timestamp,
+      );
       _instructionController.add(instruction);
     }
   }

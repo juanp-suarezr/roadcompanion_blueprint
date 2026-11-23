@@ -794,7 +794,7 @@ void main() {
 
         // Al inicio no hay error 147
         expect(
-          find.text('DIAGNÓSTICO: Timeout de Conexión GATT (Código 147)'),
+          find.text('DIAGNÓSTICO TÉCNICO: Timeout de Conexión GATT (Código 147)'),
           findsNothing,
         );
 
@@ -805,16 +805,16 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(
-          find.text('DIAGNÓSTICO: Timeout de Conexión GATT (Código 147)'),
+          find.text('DIAGNÓSTICO TÉCNICO: Timeout de Conexión GATT (Código 147)'),
           findsOneWidget,
         );
         expect(
-          find.textContaining('anuncios BLE durante 30 a 120 segundos'),
+          find.textContaining('stack Bluetooth del sistema operativo'),
           findsOneWidget,
         );
         expect(
           find.textContaining(
-            'Gira la llave de la moto a OFF y espera 3 segundos',
+            'Verifica que el Tripper Pod esté encendido',
           ),
           findsOneWidget,
         );

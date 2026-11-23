@@ -34,6 +34,20 @@ enum DiagnosticPipelineStage {
 
 /// Etapas de trazabilidad correlacionada por evento para auditoría de notificaciones y BLE.
 enum CorrelatedBridgeTraceStep {
+  // 11 Etapas canónicas de trazabilidad extremo a extremo: Google Maps/Waze -> Tripper BLE
+  externalInstructionReceived('EXTERNAL_INSTRUCTION_RECEIVED'),
+  externalInstructionParsed('EXTERNAL_INSTRUCTION_PARSED'),
+  sourceArbiterSelected('SOURCE_ARBITER_SELECTED'),
+  navigationInstructionPublished('NAVIGATION_INSTRUCTION_PUBLISHED'),
+  tripperMappingStarted('TRIPPER_MAPPING_STARTED'),
+  tripperPacketBuilt('TRIPPER_PACKET_BUILT'),
+  navPacketEnqueued('NAV_PACKET_ENQUEUED'),
+  navPacketDequeued('NAV_PACKET_DEQUEUED'),
+  navWriteInvoked('NAV_WRITE_INVOKED'),
+  navWriteSuccess('NAV_WRITE_SUCCESS'),
+  navPacketRejected('NAV_PACKET_REJECTED'),
+
+  // Compatibilidad con trazas previas
   notificationReceived('notification_received'),
   notificationExtracted('notification_extracted'),
   notificationTextEmpty('notification_text_empty'),

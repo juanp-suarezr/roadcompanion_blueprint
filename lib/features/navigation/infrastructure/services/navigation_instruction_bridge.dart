@@ -47,6 +47,7 @@ class NavigationInstructionBridge {
   final TripperBleService _bleService;
 
   StreamSubscription<BridgeNavigationInstruction>? _sourceSubscription;
+  StreamSubscription? _bleStateSubscription;
   final StreamController<NavigationBridgeEvent> _eventsController =
       StreamController<NavigationBridgeEvent>.broadcast();
 
@@ -76,7 +77,7 @@ class NavigationInstructionBridge {
   bool get isActive => _isActive;
   bool get isListening => _isActive;
 
-  /// Inicia la escucha reactiva del flujo de instrucciones externas.
+  /// Inicia la escucha reactiva del flujo de instrucciones externas y supervisión de estado BLE.
   void start() {
     if (_isActive) return;
     _isActive = true;
@@ -88,6 +89,21 @@ class NavigationInstructionBridge {
         // Fallos del canal no bloquean el puente
       },
     );
+
+    // Reactividad ante conexión BLE: si se recibe una maniobra antes de completar
+    // el handshake, retransmitir en cuanto BLE alcance estado listo.
+    _bleStateSubscription?.cancel();
+    _bleStateSubscription = _bleService.stateStream.listen((state) {
+      if (state.isReadyForNavigation) {
+        final pending = _navigationSource.lastInstruction;
+        if (pending != null &&
+            !pending.isStale &&
+            pending.isCompatibleWithTripper &&
+            (_lastEvent == null || !_lastEvent!.transmittedToTripper)) {
+          _processIncomingInstruction(pending);
+        }
+      }
+    });
   }
 
   /// Detiene la escucha y libera suscripciones activas.
@@ -95,6 +111,8 @@ class NavigationInstructionBridge {
     _isActive = false;
     _sourceSubscription?.cancel();
     _sourceSubscription = null;
+    _bleStateSubscription?.cancel();
+    _bleStateSubscription = null;
   }
 
   void dispose() {
@@ -111,6 +129,15 @@ class NavigationInstructionBridge {
     final srcLabel = instruction.source.packageName.isNotEmpty
         ? instruction.source.packageName
         : instruction.source.displayName;
+
+    NavigationDiagnosticLogger.logCorrelatedEvent(
+      step: CorrelatedBridgeTraceStep.tripperMappingStarted,
+      eventId: eventId,
+      source: srcLabel,
+      availableContent: instruction.rawText,
+      result: 'mapping_started',
+      timestamp: instruction.receivedAt,
+    );
 
     // Regla 3 de la máquina de estados: si la notificación se elimina o caduca,
     // cancelar la instrucción activa en el servicio BLE para no repetir maniobras obsoletas.
@@ -137,6 +164,15 @@ class NavigationInstructionBridge {
     );
 
     if (!adaptation.isSupported || adaptation.packet == null) {
+      NavigationDiagnosticLogger.logCorrelatedEvent(
+        step: CorrelatedBridgeTraceStep.navPacketRejected,
+        eventId: eventId,
+        source: srcLabel,
+        availableContent: instruction.rawText,
+        result: 'mapping_incompatible',
+        rejectionReason: adaptation.description,
+        timestamp: instruction.receivedAt,
+      );
       final event = NavigationBridgeEvent(
         instruction: instruction,
         adaptationResult: adaptation,
@@ -151,6 +187,14 @@ class NavigationInstructionBridge {
     }
 
     NavigationDiagnosticLogger.logCorrelatedEvent(
+      step: CorrelatedBridgeTraceStep.tripperPacketBuilt,
+      eventId: eventId,
+      source: srcLabel,
+      availableContent: adaptation.description,
+      result: 'hex=${adaptation.hexString ?? "n/a"}',
+      timestamp: instruction.receivedAt,
+    );
+    NavigationDiagnosticLogger.logCorrelatedEvent(
       step: CorrelatedBridgeTraceStep.instructionMapped,
       eventId: eventId,
       source: srcLabel,
@@ -162,14 +206,23 @@ class NavigationInstructionBridge {
     // Verificar si el Tripper Pod está en un estado BLE apto para recibir paquetes
     final isReady = _bleService.currentState.isReadyForNavigation;
     if (!isReady) {
+      final rejectReason =
+          'Tripper Pod no está en estado autenticado/listo (${_bleService.currentState.name})';
+      NavigationDiagnosticLogger.logCorrelatedEvent(
+        step: CorrelatedBridgeTraceStep.navPacketRejected,
+        eventId: eventId,
+        source: srcLabel,
+        availableContent: 'hex=${adaptation.hexString ?? "n/a"}',
+        result: 'ble_not_ready',
+        rejectionReason: rejectReason,
+      );
       NavigationDiagnosticLogger.logCorrelatedEvent(
         step: CorrelatedBridgeTraceStep.bleWriteFailed,
         eventId: eventId,
         source: srcLabel,
         availableContent: 'hex=${adaptation.hexString ?? "n/a"}',
         result: 'ble_not_ready',
-        rejectionReason:
-            'Tripper Pod no está en estado autenticado/listo (${_bleService.currentState.name})',
+        rejectionReason: rejectReason,
       );
       final event = NavigationBridgeEvent(
         instruction: instruction,
@@ -202,6 +255,14 @@ class NavigationInstructionBridge {
           result: 'txSuccess=true',
         );
       } else {
+        NavigationDiagnosticLogger.logCorrelatedEvent(
+          step: CorrelatedBridgeTraceStep.navPacketRejected,
+          eventId: eventId,
+          source: srcLabel,
+          availableContent: 'hex=${adaptation.hexString ?? "n/a"}',
+          result: 'ble_tx_failed',
+          rejectionReason: 'Fallo en escritura GATT nativa',
+        );
         NavigationDiagnosticLogger.logCorrelatedEvent(
           step: CorrelatedBridgeTraceStep.bleWriteFailed,
           eventId: eventId,
@@ -236,6 +297,14 @@ class NavigationInstructionBridge {
         _eventsController.add(event);
       }
     } catch (e) {
+      NavigationDiagnosticLogger.logCorrelatedEvent(
+        step: CorrelatedBridgeTraceStep.navPacketRejected,
+        eventId: eventId,
+        source: srcLabel,
+        availableContent: 'hex=${adaptation.hexString ?? "n/a"}',
+        result: 'exception',
+        rejectionReason: e.toString(),
+      );
       NavigationDiagnosticLogger.logCorrelatedEvent(
         step: CorrelatedBridgeTraceStep.bleWriteFailed,
         eventId: eventId,

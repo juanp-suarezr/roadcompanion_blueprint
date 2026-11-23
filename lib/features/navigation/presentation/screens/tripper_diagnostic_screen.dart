@@ -844,7 +844,7 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
               SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  'DIAGNÓSTICO: Timeout de Conexión GATT (Código 147)',
+                  'DIAGNÓSTICO TÉCNICO: Timeout de Conexión GATT (Código 147)',
                   style: TextStyle(
                     color: Colors.orangeAccent,
                     fontSize: 13,
@@ -856,7 +856,7 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
           ),
           const SizedBox(height: 8),
           const Text(
-            'Causa confirmada en hardware: El Tripper Pod original de Royal Enfield únicamente emite anuncios BLE durante 30 a 120 segundos tras girar la llave a ON. Pasado ese tiempo, cualquier conexión finaliza en timeout 147.',
+            'Significado técnico (Android / Fluoride BLE): El stack Bluetooth del sistema operativo agotó el tiempo de espera intentando establecer el enlace físico con el dispositivo periférico (GATT_CONNECTION_TIMEOUT). Ocurre cuando el dispositivo no responde a las solicitudes de conexión, o cuando un enlace previo no se cerró limpiamente en el controlador de radio.',
             style: TextStyle(
               color: Colors.white70,
               fontSize: 11.5,
@@ -865,7 +865,7 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
           ),
           const SizedBox(height: 10),
           const Text(
-            'Pasos de recuperación inmediata:',
+            'Pasos de verificación técnica:',
             style: TextStyle(
               color: AppColors.primaryGold,
               fontSize: 11.5,
@@ -875,23 +875,23 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
           const SizedBox(height: 6),
           _buildStepRow(
             '1',
-            'Gira la llave de la moto a OFF y espera 3 segundos.',
+            'Verifica que el Tripper Pod esté encendido (llave en ON y display iluminado).',
           ),
           _buildStepRow(
             '2',
-            'Gira la llave a ON nuevamente hasta ver la pantalla circular encendida.',
+            'Comprueba la proximidad física entre el teléfono y el Tripper (señal RSSI adecuada).',
           ),
           _buildStepRow(
             '3',
-            'Si RE_DISP quedó enlazado a medias, ve a Ajustes > Bluetooth de Android y toca "Desvincular / Olvidar".',
+            'Revisa en Ajustes > Bluetooth de Android si "RE_DISP" aparece emparejado o con enlace residual.',
           ),
           _buildStepRow(
             '4',
-            'Fuerza el cierre de la app oficial de Royal Enfield (para evitar conflicto de exclusividad BLE).',
+            'Si hubo un intento fallido previo, apaga y vuelve a encender el Bluetooth del teléfono para reiniciar el stack de radio de Android.',
           ),
           _buildStepRow(
             '5',
-            'Toca "Buscar Tripper" en REStelar y pulsa "Conectar" inmediatamente.',
+            'Reintenta la conexión desde RoadCompanion Blue.',
           ),
         ],
       ),
