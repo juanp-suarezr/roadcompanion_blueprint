@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 
+import '../../../../domain/entities/maneuver_type.dart';
 import '../../../bridge/domain/entities/bridge_instruction_status.dart';
 import '../../../bridge/domain/entities/bridge_navigation_instruction.dart';
 import '../../../bridge/domain/entities/bridge_source_type.dart';
@@ -244,6 +245,33 @@ class AutoNavigationSourceArbiter {
         );
       }
 
+      // Si la notificación que se elimina es una notificación auxiliar secundaria
+      // (su clave difiere de la clave que generó la última instrucción de navegación válida),
+      // ignorar para no interrumpir la navegación activa.
+      if (notificationKey != null &&
+          sourceState.lastNotificationKey != null &&
+          notificationKey != sourceState.lastNotificationKey) {
+        final reason =
+            'Eliminación de notificación secundaria ($notificationKey) no afecta la maniobra activa (${sourceState.lastNotificationKey})';
+        NavigationDiagnosticLogger.logCorrelatedEvent(
+          step: CorrelatedBridgeTraceStep.sourceInstructionIgnored,
+          eventId: correlationId,
+          source: eventSource.packageName,
+          availableContent: 'isRemoved=true (clave secundaria ignorada)',
+          result: 'ignored_auxiliary_removal',
+          transitionReason: reason,
+          rejectionReason: reason,
+          timestamp: instruction.receivedAt,
+        );
+        return AutoArbitrationResult(
+          action: AutoArbitrationAction.ignored,
+          reason: reason,
+          traceStep: CorrelatedBridgeTraceStep.sourceInstructionIgnored,
+          previousSource: _activeSource,
+          newSource: _activeSource,
+        );
+      }
+
       // Finalizar la ruta de esta fuente específica
       sourceState.clear();
       NavigationDiagnosticLogger.logCorrelatedEvent(
@@ -397,6 +425,38 @@ class AutoNavigationSourceArbiter {
         previousSource: _activeSource,
         newSource: _activeSource,
         instruction: instruction,
+      );
+    }
+
+    // Protección contra instrucciones anómalas de 0m que no correspondan a llegada ni giro inmediato
+    final lowerRaw = instruction.rawText.toLowerCase();
+    final isImmediateTurn = lowerRaw.contains('ahora') ||
+        lowerRaw.contains('now') ||
+        lowerRaw.contains('ya');
+    if (instruction.distanceMeters == 0 &&
+        instruction.maneuverType != ManeuverType.arrive &&
+        !isImmediateTurn &&
+        _currentActiveInstruction != null &&
+        (_currentActiveInstruction!.distanceMeters ?? 0) > 0) {
+      final reason =
+          'Instrucción anómala de 0m descartada frente a maniobra activa con distancia positiva (${_currentActiveInstruction!.distanceMeters}m)';
+      NavigationDiagnosticLogger.logCorrelatedEvent(
+        step: CorrelatedBridgeTraceStep.sourceInstructionIgnored,
+        eventId: correlationId,
+        source: eventSource.packageName,
+        availableContent: instruction.rawText,
+        result: 'ignored_anomalous_zero_distance',
+        transitionReason: reason,
+        rejectionReason: reason,
+        timestamp: instruction.receivedAt,
+      );
+      return AutoArbitrationResult(
+        action: AutoArbitrationAction.ignored,
+        reason: reason,
+        traceStep: CorrelatedBridgeTraceStep.sourceInstructionIgnored,
+        previousSource: _activeSource,
+        newSource: _activeSource,
+        instruction: _currentActiveInstruction,
       );
     }
 

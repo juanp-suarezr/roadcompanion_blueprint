@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter/services.dart';
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 import 'package:flutter_blue_plus_platform_interface/flutter_blue_plus_platform_interface.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -12,6 +13,7 @@ import 'package:road_companion/features/navigation/domain/services/navigation_di
 import 'package:road_companion/features/navigation/domain/services/tripper_protocol.dart';
 import 'package:road_companion/features/navigation/infrastructure/services/flutter_blue_plus_tripper_service.dart';
 import 'package:road_companion/features/navigation/infrastructure/services/navigation_instruction_bridge.dart';
+import 'package:road_companion/features/bridge/presentation/state/bridge_diagnostic_controller.dart';
 
 BluetoothService createMockTripperService(String deviceId) {
   final bmChar = BmBluetoothCharacteristic(
@@ -43,6 +45,17 @@ BluetoothService createMockTripperService(String deviceId) {
   );
 
   return BluetoothService.fromProto(bmService);
+}
+
+class _MockEventChannel extends EventChannel {
+  final Stream<dynamic> _stream;
+
+  const _MockEventChannel(this._stream) : super('mock_event_channel_audit');
+
+  @override
+  Stream<dynamic> receiveBroadcastStream([dynamic arguments]) {
+    return _stream;
+  }
 }
 
 void main() {
@@ -79,6 +92,7 @@ void main() {
         eventChannel: null,
       );
 
+      FlutterBluePlusTripperService.resetInstance();
       bleService = FlutterBluePlusTripperService();
       bleService.clearDiscoveredDevices();
       bleService.clearDiagnosticLogs();
@@ -211,6 +225,29 @@ void main() {
           isTrue,
           reason: 'Debe emitir NAV_WRITE_SUCCESS',
         );
+
+        // Verificación estricta de correlación: todos los 10 pasos comparten el mismo eventId / correlationId
+        final expectedEventId = event.correlationId;
+        final steps1to10 = [
+          CorrelatedBridgeTraceStep.externalInstructionReceived,
+          CorrelatedBridgeTraceStep.externalInstructionParsed,
+          CorrelatedBridgeTraceStep.sourceArbiterSelected,
+          CorrelatedBridgeTraceStep.navigationInstructionPublished,
+          CorrelatedBridgeTraceStep.tripperMappingStarted,
+          CorrelatedBridgeTraceStep.tripperPacketBuilt,
+          CorrelatedBridgeTraceStep.navPacketEnqueued,
+          CorrelatedBridgeTraceStep.navPacketDequeued,
+          CorrelatedBridgeTraceStep.navWriteInvoked,
+          CorrelatedBridgeTraceStep.navWriteSuccess,
+        ];
+        for (final step in steps1to10) {
+          final match = entries.firstWhere((e) => e.step == step);
+          expect(
+            match.eventId,
+            equals(expectedEventId),
+            reason: 'El paso ${step.code} debe mantener correlationId=$expectedEventId',
+          );
+        }
 
         // Verificar trama física de 20 bytes transmitida
         expect(writtenBytes, isNotNull);
@@ -350,6 +387,263 @@ void main() {
         );
 
         await streamController.close();
+      },
+    );
+
+    test(
+      'BridgeDiagnosticController: Emite los 10 pasos canónicos con id correlacionado idéntico al procesar Google Maps',
+      () async {
+        final streamController = StreamController<BluetoothConnectionState>.broadcast();
+        bleService.testConnectionStateStream = streamController.stream;
+        bleService.testDeviceConnector = (bleDevice) async {
+          streamController.add(BluetoothConnectionState.connected);
+        };
+        bleService.testIsConnectedOverride = (bleDevice) => true;
+
+        List<int>? writtenBytes;
+        bleService.testCharacteristicWriter = (bytes, {required withoutResponse}) async {
+          writtenBytes = bytes;
+        };
+
+        final mockService = createMockTripperService(testDevice.id);
+        bleService.testServicesDiscoverer = (bleDevice, device) async => [mockService];
+
+        final connected = await bleService.connect(testDevice);
+        expect(connected, isTrue);
+
+        final eventController = StreamController<Map<dynamic, dynamic>>.broadcast();
+        final mockChannel = _MockEventChannel(eventController.stream);
+        final controllerNativeChannel = BridgeNativeChannel(eventChannel: mockChannel);
+        final controller = BridgeDiagnosticController(
+          nativeChannel: controllerNativeChannel,
+          bleService: bleService,
+          arbiter: arbiter,
+        );
+
+        controller.startListening();
+
+        final now = DateTime.now();
+        final eventMap = {
+          'packageName': 'com.google.android.apps.maps',
+          'title': '550 m · Turn right',
+          'text': 'hacia Calle 100',
+          'timestamp': now.millisecondsSinceEpoch,
+          'notificationKey': '0|com.google.android.apps.maps|200',
+        };
+
+        eventController.add(eventMap);
+        await Future.delayed(const Duration(milliseconds: 100));
+
+        final entries = NavigationDiagnosticLogger.getCorrelatedEntries();
+        final expectedEventId = '0|com.google.android.apps.maps|200@${now.millisecondsSinceEpoch}';
+
+        final stepsToVerify = [
+          CorrelatedBridgeTraceStep.externalInstructionReceived,
+          CorrelatedBridgeTraceStep.externalInstructionParsed,
+          CorrelatedBridgeTraceStep.sourceArbiterSelected,
+          CorrelatedBridgeTraceStep.navigationInstructionPublished,
+          CorrelatedBridgeTraceStep.tripperMappingStarted,
+          CorrelatedBridgeTraceStep.tripperPacketBuilt,
+          CorrelatedBridgeTraceStep.navPacketEnqueued,
+          CorrelatedBridgeTraceStep.navPacketDequeued,
+          CorrelatedBridgeTraceStep.navWriteInvoked,
+          CorrelatedBridgeTraceStep.navWriteSuccess,
+        ];
+
+        for (final step in stepsToVerify) {
+          final match = entries.firstWhere(
+            (e) => e.step == step,
+            orElse: () => throw Exception('Paso no encontrado: ${step.code}'),
+          );
+          expect(
+            match.eventId,
+            equals(expectedEventId),
+            reason: 'El paso ${step.code} en BridgeDiagnosticController debe conservar correlationId=$expectedEventId',
+          );
+        }
+
+        expect(writtenBytes, isNotNull);
+        expect(writtenBytes![0], 0x10);
+        expect(writtenBytes![1], 0x11);
+        expect(writtenBytes![2], TripperProtocol.maneuverTurnRight); // 0x15
+
+        controller.dispose();
+        await eventController.close();
+        await streamController.close();
+      },
+    );
+
+    test(
+      'Escenario 1 y 2: Instrucción recibida antes de que BLE esté listo se transmite al pasar isReadyForNavigation=true',
+      () async {
+        final writtenPackets = <List<int>>[];
+        bleService.testCharacteristicWriter = (bytes, {required withoutResponse}) async {
+          writtenPackets.add(bytes);
+        };
+
+        // BLE inicialmente desconectado / idle (isReadyForNavigation == false)
+        expect(bleService.currentState.isReadyForNavigation, isFalse);
+        bridge.start();
+
+        final now = DateTime.now();
+        final event = BridgeNotificationEvent(
+          source: BridgeSourceType.googleMaps,
+          title: '300 m · Turn left',
+          text: 'hacia Carrera 15',
+          timestamp: now,
+          notificationKey: '0|com.google.android.apps.maps|301',
+        );
+
+        navSource.processNotificationEvent(event);
+        await Future.delayed(const Duration(milliseconds: 50));
+
+        // En este punto, no debe haberse escrito nada a hardware todavía
+        expect(writtenPackets.isEmpty, isTrue, reason: 'No debe escribir a hardware si BLE no está listo');
+        expect(
+          NavigationDiagnosticLogger.getCorrelatedEntries().any(
+            (e) => e.step == CorrelatedBridgeTraceStep.navPacketRejected && e.result == 'ble_not_ready',
+          ),
+          isTrue,
+        );
+
+        // Ahora BLE completa handshake y pasa al estado connected
+        final mockService = createMockTripperService(testDevice.id);
+        bleService.testServicesDiscoverer = (bleDevice, device) async => [mockService];
+        final streamController = StreamController<BluetoothConnectionState>.broadcast();
+        bleService.testConnectionStateStream = streamController.stream;
+        bleService.testDeviceConnector = (bleDevice) async {
+          streamController.add(BluetoothConnectionState.connected);
+        };
+        bleService.testIsConnectedOverride = (bleDevice) => true;
+
+        await bleService.connect(testDevice);
+        expect(bleService.currentState.isReadyForNavigation, isTrue);
+
+        await Future.delayed(const Duration(milliseconds: 150));
+
+        // La instrucción retenida debió ser transmitida automáticamente (trama 0x10 0x11 con giro a la izquierda 0x14)
+        final navPacket = writtenPackets.firstWhere(
+          (p) => p.length == 20 && p[0] == 0x10 && p[1] == 0x11,
+          orElse: () => throw Exception('No se encontró trama 0x10 0x11 transmitida tras handshake'),
+        );
+        expect(navPacket[2], TripperProtocol.maneuverTurnLeft); // 0x14
+
+        await streamController.close();
+      },
+    );
+
+    test(
+      'Escenario 3: Notificación vacía no reemplaza la instrucción anterior ni cancela la ruta',
+      () async {
+        bridge.start();
+
+        final now = DateTime.now();
+        final validEvent = BridgeNotificationEvent(
+          source: BridgeSourceType.googleMaps,
+          title: '400 m · Turn right',
+          text: 'hacia Calle 72',
+          timestamp: now,
+          notificationKey: '0|com.google.android.apps.maps|302',
+        );
+
+        navSource.processNotificationEvent(validEvent);
+        await Future.delayed(const Duration(milliseconds: 50));
+
+        expect(arbiter.currentActiveInstruction, isNotNull);
+        expect(arbiter.currentActiveInstruction!.maneuverType.name, 'right');
+
+        // Notificación vacía subsecuente
+        final emptyEvent = BridgeNotificationEvent(
+          source: BridgeSourceType.googleMaps,
+          title: '',
+          text: '',
+          timestamp: now.add(const Duration(seconds: 1)),
+          notificationKey: '0|com.google.android.apps.maps|302',
+          isEmptyText: true,
+        );
+
+        navSource.processNotificationEvent(emptyEvent);
+        await Future.delayed(const Duration(milliseconds: 50));
+
+        // La instrucción activa anterior debe persistir intacta en el árbitro
+        expect(arbiter.currentActiveInstruction, isNotNull);
+        expect(arbiter.currentActiveInstruction!.maneuverType.name, 'right');
+        expect(arbiter.activeSource, BridgeSourceType.googleMaps);
+      },
+    );
+
+    test(
+      'Escenario 4: Eliminación de notificación secundaria no cancela la instrucción activa',
+      () async {
+        bridge.start();
+
+        final now = DateTime.now();
+        final mainEvent = BridgeNotificationEvent(
+          source: BridgeSourceType.googleMaps,
+          title: '500 m · Turn left',
+          text: 'hacia Avenida Chile',
+          timestamp: now,
+          notificationKey: '0|com.google.android.apps.maps|main_nav',
+        );
+
+        navSource.processNotificationEvent(mainEvent);
+        await Future.delayed(const Duration(milliseconds: 50));
+
+        expect(arbiter.currentActiveInstruction, isNotNull);
+        expect(arbiter.activeSource, BridgeSourceType.googleMaps);
+
+        // Se elimina una notificación secundaria con clave distinta
+        final secondaryRemovalEvent = BridgeNotificationEvent(
+          source: BridgeSourceType.googleMaps,
+          timestamp: now.add(const Duration(seconds: 2)),
+          notificationKey: '0|com.google.android.apps.maps|auxiliary_transit_alert',
+          isRemoved: true,
+        );
+
+        navSource.processNotificationEvent(secondaryRemovalEvent);
+        await Future.delayed(const Duration(milliseconds: 50));
+
+        // La instrucción principal NO debe haber sido cancelada
+        expect(arbiter.currentActiveInstruction, isNotNull);
+        expect(arbiter.currentActiveInstruction!.maneuverType.name, 'left');
+        expect(arbiter.activeSource, BridgeSourceType.googleMaps);
+      },
+    );
+
+    test(
+      'Escenario 7: El modo AUTO mantiene a Google Maps como fuente activa ante ráfagas consecutivas',
+      () async {
+        bridge.start();
+
+        final now = DateTime.now();
+        final event1 = BridgeNotificationEvent(
+          source: BridgeSourceType.googleMaps,
+          title: '600 m · Turn right',
+          text: 'hacia Carrera 11',
+          timestamp: now,
+          notificationKey: '0|com.google.android.apps.maps|auto_test',
+        );
+
+        navSource.processNotificationEvent(event1);
+        await Future.delayed(const Duration(milliseconds: 50));
+
+        expect(arbiter.activeSource, BridgeSourceType.googleMaps);
+
+        // Repetición con misma distancia (duplicada)
+        final event2 = BridgeNotificationEvent(
+          source: BridgeSourceType.googleMaps,
+          title: '600 m · Turn right',
+          text: 'hacia Carrera 11',
+          timestamp: now.add(const Duration(seconds: 1)),
+          notificationKey: '0|com.google.android.apps.maps|auto_test',
+        );
+
+        navSource.processNotificationEvent(event2);
+        await Future.delayed(const Duration(milliseconds: 50));
+
+        // Debe mantener Google Maps activo
+        expect(arbiter.activeSource, BridgeSourceType.googleMaps);
+        expect(arbiter.currentActiveInstruction!.distanceMeters, 600);
       },
     );
   });

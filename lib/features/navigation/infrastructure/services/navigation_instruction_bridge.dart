@@ -7,6 +7,7 @@ import '../../../bridge/infrastructure/services/bridge_navigation_source.dart';
 import '../../domain/services/navigation_diagnostic_logger.dart';
 import '../../domain/services/tripper_ble_service.dart';
 import '../../domain/services/tripper_navigation_adapter.dart';
+import 'flutter_blue_plus_tripper_service.dart';
 
 /// Evento de ciclo de vida del puente de navegación entre Waze/Maps y el Tripper Pod.
 class NavigationBridgeEvent {
@@ -95,15 +96,24 @@ class NavigationInstructionBridge {
     _bleStateSubscription?.cancel();
     _bleStateSubscription = _bleService.stateStream.listen((state) {
       if (state.isReadyForNavigation) {
-        final pending = _navigationSource.lastInstruction;
-        if (pending != null &&
-            !pending.isStale &&
-            pending.isCompatibleWithTripper &&
-            (_lastEvent == null || !_lastEvent!.transmittedToTripper)) {
-          _processIncomingInstruction(pending);
-        }
+        _checkAndRetransmitPending();
       }
     });
+
+    // Si el periférico ya está autenticado/listo al momento de iniciar la escucha:
+    if (_bleService.currentState.isReadyForNavigation) {
+      _checkAndRetransmitPending();
+    }
+  }
+
+  void _checkAndRetransmitPending() {
+    final pending = _navigationSource.lastInstruction;
+    if (pending != null &&
+        !pending.isStale &&
+        pending.isCompatibleWithTripper &&
+        (_lastEvent == null || !_lastEvent!.transmittedToTripper)) {
+      _processIncomingInstruction(pending);
+    }
   }
 
   /// Detiene la escucha y libera suscripciones activas.
@@ -245,6 +255,9 @@ class NavigationInstructionBridge {
         availableContent: 'hex=${adaptation.hexString ?? "n/a"}',
         result: 'writing_20_bytes',
       );
+      if (_bleService is FlutterBluePlusTripperService) {
+        _bleService.setNextCorrelationId(eventId);
+      }
       final txSuccess = await _bleService.sendRawPacket(adaptation.packet!);
       if (txSuccess) {
         NavigationDiagnosticLogger.logCorrelatedEvent(

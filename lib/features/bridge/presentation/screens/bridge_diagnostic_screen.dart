@@ -839,7 +839,7 @@ class _BridgeDiagnosticScreenState extends State<BridgeDiagnosticScreen>
           ),
           const SizedBox(height: 8),
           ...traces
-              .take(8)
+              .take(20)
               .map(
                 (entry) => Padding(
                   padding: const EdgeInsets.only(bottom: 4),

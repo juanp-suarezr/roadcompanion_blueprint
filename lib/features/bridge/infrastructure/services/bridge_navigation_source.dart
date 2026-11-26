@@ -1,6 +1,8 @@
 import 'dart:async';
+import '../../../../domain/entities/maneuver_type.dart';
 import '../../../navigation/domain/services/auto_navigation_source_arbiter.dart';
 import '../../../navigation/domain/services/navigation_diagnostic_logger.dart';
+import '../../domain/entities/bridge_instruction_status.dart';
 import '../../domain/entities/bridge_navigation_instruction.dart';
 import '../../domain/entities/bridge_source_type.dart';
 import '../../domain/services/navigation_instruction_parser.dart';
@@ -249,6 +251,55 @@ class BridgeNavigationSource {
 
     // 2. Manejo de eliminación de notificación (fin o cancelación de ruta externa)
     if (event.isRemoved) {
+      // En modo AUTO (_allowedSource == null), delegar al árbitro determinista para verificar
+      // si la eliminación corresponde efectivamente a la notificación activa o si es un evento auxiliar.
+      if (_allowedSource == null) {
+        final dummyInstruction = BridgeNavigationInstruction(
+          source: event.source,
+          maneuverType: ManeuverType.unknown,
+          rawText: '',
+          receivedAt: event.timestamp,
+          status: BridgeInstructionStatus.stale,
+          notificationKey: event.notificationKey,
+        );
+        final arbiterResult = _arbiter.processInstruction(
+          dummyInstruction,
+          correlationId: eventId,
+          notificationKey: event.notificationKey,
+          isRemoved: true,
+        );
+        if (arbiterResult.shouldStopBleNavigation) {
+          _stalenessTimer?.cancel();
+          final stale = arbiterResult.instruction ??
+              _lastInstruction?.asStale(
+                discardReason: arbiterResult.reason,
+              );
+          _lastInstruction = stale;
+          _lastEventTimestamp = event.timestamp;
+          if (!_instructionController.isClosed && stale != null) {
+            _instructionController.add(stale);
+          }
+        }
+        return;
+      }
+
+      // En modo manual o fuente específica: ignorar si no coincide la clave activa
+      if (event.notificationKey != null &&
+          _lastInstruction?.notificationKey != null &&
+          event.notificationKey != _lastInstruction!.notificationKey) {
+        NavigationDiagnosticLogger.logCorrelatedEvent(
+          step: CorrelatedBridgeTraceStep.instructionRejected,
+          eventId: eventId,
+          source: srcLabel,
+          availableContent: 'isRemoved=true (clave no principal)',
+          result: 'ignored_auxiliary_removal',
+          rejectionReason:
+              'Notificación eliminada secundaria no afecta la instrucción activa',
+          timestamp: event.timestamp,
+        );
+        return;
+      }
+
       _stalenessTimer?.cancel();
       if (_lastInstruction == null) {
         NavigationDiagnosticLogger.logCorrelatedEvent(

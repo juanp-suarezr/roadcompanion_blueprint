@@ -78,6 +78,11 @@ class FlutterBluePlusTripperService implements TripperBleService {
   String? _activeNavDescription;
   bool _isNavScreenActive = false;
   bool _isTestManeuverActive = false;
+  String? _nextCorrelationId;
+
+  void setNextCorrelationId(String? correlationId) {
+    _nextCorrelationId = correlationId;
+  }
 
   @override
   bool get isNavScreenActive => _isNavScreenActive;
@@ -1422,7 +1427,11 @@ class FlutterBluePlusTripperService implements TripperBleService {
     });
   }
 
-  Future<bool> _enqueuePacket(List<int> bytes, {required String description}) {
+  Future<bool> _enqueuePacket(
+    List<int> bytes, {
+    required String description,
+    String? correlationId,
+  }) {
     // Si entra una instrucción de navegación o refresco, purgar de la cola refrescos o paquetes
     // obsoletos pendientes para evitar retraso acumulativo y contrapresión.
     final isNavOrRefresh =
@@ -1447,6 +1456,7 @@ class FlutterBluePlusTripperService implements TripperBleService {
         bytes: bytes,
         description: description,
         completer: completer,
+        correlationId: correlationId,
       ),
     );
     _log(
@@ -1497,6 +1507,8 @@ class FlutterBluePlusTripperService implements TripperBleService {
         }
 
         final item = _packetQueue.removeAt(0);
+        final eventId = item.correlationId ??
+            'ble_nav@${DateTime.now().millisecondsSinceEpoch}';
         final char = _writeCharacteristic;
         if (char == null ||
             _currentState == TripperConnectionState.disconnected ||
@@ -1506,6 +1518,14 @@ class FlutterBluePlusTripperService implements TripperBleService {
               'Fallo de transmisión: Característica GATT inactiva, dispositivo desconectado o cambio de sesión (epoch $currentEpoch vs $_gattSessionEpoch).';
           _lastTransmissionResult = msg;
           _log('[REstelar:BLE] [TX-ERROR] ${item.description} | $msg');
+          NavigationDiagnosticLogger.logCorrelatedEvent(
+            step: CorrelatedBridgeTraceStep.navPacketRejected,
+            eventId: eventId,
+            source: 'TripperBleService',
+            availableContent: TripperProtocol.toHexString(item.bytes),
+            result: 'gatt_not_available',
+            rejectionReason: msg,
+          );
           item.completer.complete(false);
           continue;
         }
@@ -1523,7 +1543,7 @@ class FlutterBluePlusTripperService implements TripperBleService {
         if (isNav) {
           NavigationDiagnosticLogger.logCorrelatedEvent(
             step: CorrelatedBridgeTraceStep.navPacketDequeued,
-            eventId: 'ble_nav@${DateTime.now().millisecondsSinceEpoch}',
+            eventId: eventId,
             source: 'TripperBleService',
             availableContent: hex,
             result: 'dequeued_for_tx',
@@ -1544,7 +1564,7 @@ class FlutterBluePlusTripperService implements TripperBleService {
           if (isNav) {
             NavigationDiagnosticLogger.logCorrelatedEvent(
               step: CorrelatedBridgeTraceStep.navWriteInvoked,
-              eventId: 'ble_nav@${DateTime.now().millisecondsSinceEpoch}',
+              eventId: eventId,
               source: 'TripperBleService',
               availableContent: hex,
               result: 'char_write_invoked',
@@ -1604,7 +1624,7 @@ class FlutterBluePlusTripperService implements TripperBleService {
             _lastNavPacketSentHex = hex;
             NavigationDiagnosticLogger.logCorrelatedEvent(
               step: CorrelatedBridgeTraceStep.navWriteSuccess,
-              eventId: 'ble_nav@${_lastPacketSentTime!.millisecondsSinceEpoch}',
+              eventId: eventId,
               source: 'TripperBleService',
               availableContent: hex,
               result: 'write_success',
@@ -1633,7 +1653,7 @@ class FlutterBluePlusTripperService implements TripperBleService {
           if (isNav) {
             NavigationDiagnosticLogger.logCorrelatedEvent(
               step: CorrelatedBridgeTraceStep.navPacketRejected,
-              eventId: 'ble_nav@${DateTime.now().millisecondsSinceEpoch}',
+              eventId: eventId,
               source: 'TripperBleService',
               availableContent: hex,
               result: 'write_timeout',
@@ -1668,7 +1688,7 @@ class FlutterBluePlusTripperService implements TripperBleService {
           if (isNav) {
             NavigationDiagnosticLogger.logCorrelatedEvent(
               step: CorrelatedBridgeTraceStep.navPacketRejected,
-              eventId: 'ble_nav@${DateTime.now().millisecondsSinceEpoch}',
+              eventId: eventId,
               source: 'TripperBleService',
               availableContent: hex,
               result: 'write_exception',
@@ -1684,9 +1704,23 @@ class FlutterBluePlusTripperService implements TripperBleService {
   }
 
   @override
-  Future<bool> sendRawPacket(List<int> bytes) async {
+  Future<bool> sendRawPacket(List<int> bytes, {String? correlationId}) async {
+    final eventId = correlationId ??
+        _nextCorrelationId ??
+        'ble_nav@${DateTime.now().millisecondsSinceEpoch}';
+    _nextCorrelationId = null;
+
     if (_writeCharacteristic == null) {
       _log('No se puede enviar trama: periférico no enlazado.');
+      NavigationDiagnosticLogger.logCorrelatedEvent(
+        step: CorrelatedBridgeTraceStep.navPacketRejected,
+        eventId: eventId,
+        source: 'TripperBleService',
+        availableContent: TripperProtocol.toHexString(bytes),
+        result: 'write_char_null',
+        rejectionReason:
+            'Característica de escritura GATT no disponible (periférico no enlazado)',
+      );
       return false;
     }
 
@@ -1700,7 +1734,7 @@ class FlutterBluePlusTripperService implements TripperBleService {
 
       NavigationDiagnosticLogger.logCorrelatedEvent(
         step: CorrelatedBridgeTraceStep.navPacketEnqueued,
-        eventId: 'ble_nav@${now.millisecondsSinceEpoch}',
+        eventId: eventId,
         source: 'TripperBleService',
         availableContent: incomingHex,
         result: 'enqueued_to_ble_queue',
@@ -1721,7 +1755,11 @@ class FlutterBluePlusTripperService implements TripperBleService {
       _isTestManeuverActive = false;
     }
 
-    return _enqueuePacket(bytes, description: 'TRAMA_CRUDA_MANUAL');
+    return _enqueuePacket(
+      bytes,
+      description: 'TRAMA_CRUDA_MANUAL',
+      correlationId: eventId,
+    );
   }
 
   @override
@@ -2174,10 +2212,12 @@ class _QueuedPacket {
   final List<int> bytes;
   final String description;
   final Completer<bool> completer;
+  final String? correlationId;
 
   _QueuedPacket({
     required this.bytes,
     required this.description,
     required this.completer,
+    this.correlationId,
   });
 }
