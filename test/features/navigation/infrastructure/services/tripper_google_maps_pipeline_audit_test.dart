@@ -414,10 +414,19 @@ void main() {
         final eventController = StreamController<Map<dynamic, dynamic>>.broadcast();
         final mockChannel = _MockEventChannel(eventController.stream);
         final controllerNativeChannel = BridgeNativeChannel(eventChannel: mockChannel);
+        final navSource = BridgeNavigationSource(
+          nativeChannel: controllerNativeChannel,
+          arbiter: arbiter,
+        );
+        final bridge = NavigationInstructionBridge(
+          navigationSource: navSource,
+          bleService: bleService,
+        );
         final controller = BridgeDiagnosticController(
           nativeChannel: controllerNativeChannel,
           bleService: bleService,
           arbiter: arbiter,
+          bridge: bridge,
         );
 
         controller.startListening();

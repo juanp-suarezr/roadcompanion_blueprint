@@ -5,6 +5,7 @@ import '../../../../domain/entities/maneuver_type.dart';
 import '../../../navigation/domain/services/navigation_diagnostic_logger.dart';
 import '../../../navigation/domain/services/navigation_source.dart';
 import '../../../navigation/infrastructure/services/flutter_blue_plus_tripper_service.dart';
+import '../../../navigation/infrastructure/services/navigation_instruction_bridge.dart';
 import '../../domain/entities/bridge_instruction_status.dart';
 import '../../domain/entities/bridge_navigation_instruction.dart';
 import '../../domain/entities/bridge_source_type.dart';
@@ -43,6 +44,7 @@ class _BridgeDiagnosticScreenState extends State<BridgeDiagnosticScreen>
       _controller = widget.controller!;
     } else {
       _controller = BridgeDiagnosticController(
+        bridge: NavigationInstructionBridge.instance,
         bleService: FlutterBluePlusTripperService(),
         strictSourceFilter: true,
       );

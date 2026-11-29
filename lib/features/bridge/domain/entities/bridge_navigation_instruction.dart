@@ -49,6 +49,10 @@ class BridgeNavigationInstruction {
   /// Indica si la notificación fue recibida activa desde Android pero sin ningún texto extraíble.
   final bool isEmptyNotification;
 
+  /// Indica si la notificación corresponde a información de destino o rumbo inicial
+  /// (ej. "Head toward Vereda Montelargo — Arrive 1:51 PM") sin una maniobra de giro concreta.
+  final bool isDestinationInfo;
+
   /// Clave identificadora de la notificación en Android (`StatusBarNotification.key`).
   final String? notificationKey;
 
@@ -77,6 +81,7 @@ class BridgeNavigationInstruction {
     this.roundaboutExit,
     this.isAppRunningNotification = false,
     this.isEmptyNotification = false,
+    this.isDestinationInfo = false,
     this.notificationKey,
     this.notificationCategory,
     this.discardReason,
@@ -99,6 +104,7 @@ class BridgeNavigationInstruction {
   /// Indica si la instrucción contiene maniobra y distancia válidas para el Tripper Pod.
   bool get isCompatibleWithTripper =>
       isRecognized &&
+      !isDestinationInfo &&
       maneuverType != ManeuverType.unknown &&
       (distanceMeters != null || maneuverType == ManeuverType.arrive);
 
@@ -133,6 +139,7 @@ class BridgeNavigationInstruction {
     BridgeInstructionStatus? status,
     bool? isAppRunningNotification,
     bool? isEmptyNotification,
+    bool? isDestinationInfo,
     Object? notificationKey = _sentinel,
     Object? notificationCategory = _sentinel,
     Object? discardReason = _sentinel,
@@ -163,6 +170,7 @@ class BridgeNavigationInstruction {
       isAppRunningNotification:
           isAppRunningNotification ?? this.isAppRunningNotification,
       isEmptyNotification: isEmptyNotification ?? this.isEmptyNotification,
+      isDestinationInfo: isDestinationInfo ?? this.isDestinationInfo,
       notificationKey: identical(notificationKey, _sentinel)
           ? this.notificationKey
           : notificationKey as String?,
@@ -184,7 +192,8 @@ class BridgeNavigationInstruction {
     final street = destinationStreet != null ? ' -> "$destinationStreet"' : '';
     return '[BRIDGE ${source.displayName}] ${status.name.toUpperCase()} | '
         'Maniobra: ${maneuverType.name}$exit | Distancia: $dist | '
-        'Vía: $street | Hora: ${receivedAt.toIso8601String().substring(11, 19)}';
+        'Vía: $street | DestInfo: $isDestinationInfo | '
+        'Hora: ${receivedAt.toIso8601String().substring(11, 19)}';
   }
 
   @override
@@ -201,7 +210,8 @@ class BridgeNavigationInstruction {
           destinationStreet == other.destinationStreet &&
           roundaboutExit == other.roundaboutExit &&
           receivedAt == other.receivedAt &&
-          status == other.status;
+          status == other.status &&
+          isDestinationInfo == other.isDestinationInfo;
 
   @override
   int get hashCode => Object.hash(
@@ -215,10 +225,12 @@ class BridgeNavigationInstruction {
     roundaboutExit,
     receivedAt,
     status,
+    isDestinationInfo,
   );
 
   @override
   String toString() =>
       'BridgeNavigationInstruction(${source.name}, ${maneuverType.name}, '
-      'dist: $distanceMeters, status: ${status.name}, text: "$rawText")';
+      'dist: $distanceMeters, status: ${status.name}, text: "$rawText", '
+      'destInfo: $isDestinationInfo)';
 }

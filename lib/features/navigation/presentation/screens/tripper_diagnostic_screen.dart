@@ -7,7 +7,6 @@ import 'package:permission_handler/permission_handler.dart';
 
 import '../../../../app/theme/app_colors.dart';
 import '../../../bridge/infrastructure/services/bridge_native_channel.dart';
-import '../../../bridge/infrastructure/services/bridge_navigation_source.dart';
 import '../../domain/entities/tripper_connection_state.dart';
 import '../../domain/entities/tripper_device.dart';
 import '../../domain/entities/tripper_gatt_info.dart';
@@ -99,11 +98,8 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
       _bridge = widget.navigationBridge!;
       _ownsBridge = false;
     } else {
-      _bridge = NavigationInstructionBridge(
-        navigationSource: BridgeNavigationSource(nativeChannel: _nativeChannel),
-        bleService: widget.bleService,
-      );
-      _ownsBridge = true;
+      _bridge = NavigationInstructionBridge.instance;
+      _ownsBridge = false;
     }
 
     if (widget.simulatorService != null) {

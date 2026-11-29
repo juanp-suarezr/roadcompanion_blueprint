@@ -1,17 +1,18 @@
 import 'dart:async';
 import 'package:flutter/foundation.dart';
 import '../../../navigation/domain/entities/road_curvature.dart';
-import '../../../navigation/domain/entities/tripper_connection_state.dart';
 import '../../../navigation/domain/services/auto_navigation_source_arbiter.dart';
-import '../../../navigation/domain/services/navigation_diagnostic_logger.dart';
 import '../../../navigation/domain/services/navigation_source.dart';
 import '../../../navigation/domain/services/tripper_ble_service.dart';
 import '../../../navigation/domain/services/tripper_navigation_adapter.dart';
 import '../../../navigation/infrastructure/services/flutter_blue_plus_tripper_service.dart';
+import '../../../navigation/infrastructure/services/navigation_instruction_bridge.dart';
+import '../../domain/entities/bridge_instruction_status.dart';
 import '../../domain/entities/bridge_navigation_instruction.dart';
 import '../../domain/entities/bridge_source_type.dart';
 import '../../domain/services/navigation_instruction_parser.dart';
 import '../../infrastructure/services/bridge_native_channel.dart';
+import '../../infrastructure/services/bridge_navigation_source.dart';
 
 /// Categorías normalizadas para el historial de eventos en la pantalla de diagnóstico (Sección 6).
 enum DiagnosticHistoryCategory {
@@ -52,10 +53,10 @@ class DiagnosticHistoryItem {
 class BridgeDiagnosticController extends ChangeNotifier {
   final BridgeNativeChannel _nativeChannel;
   final NavigationInstructionParser _parser;
-  final TripperNavigationAdapter _adapter;
   final TripperBleService? _bleService;
   final CompanionNavigationStateMachine _stateMachine;
   final AutoNavigationSourceArbiter _arbiter;
+  final NavigationInstructionBridge _bridge;
 
   BridgePermissionStatus _permissionStatus = BridgePermissionStatus.unknown;
   bool _isListening = false;
@@ -69,8 +70,8 @@ class BridgeDiagnosticController extends ChangeNotifier {
   String? _errorMessage;
   bool _lastTransmittedToTripper = false;
 
-  StreamSubscription<BridgeNotificationEvent>? _subscription;
-  StreamSubscription? _bleStateSub;
+  StreamSubscription<BridgeNotificationEvent>? _rawEventsSub;
+  StreamSubscription<NavigationBridgeEvent>? _bridgeEventsSub;
 
   BridgeDiagnosticController({
     BridgeNativeChannel? nativeChannel,
@@ -81,14 +82,27 @@ class BridgeDiagnosticController extends ChangeNotifier {
         SelectedNavigationSourceType.auto,
     bool strictSourceFilter = false,
     AutoNavigationSourceArbiter? arbiter,
-  }) : _nativeChannel = nativeChannel ?? BridgeNativeChannel(),
+    NavigationInstructionBridge? bridge,
+  }) : _bridge = bridge ??
+           (nativeChannel != null || arbiter != null || bleService != null
+               ? NavigationInstructionBridge(
+                   navigationSource: BridgeNavigationSource(
+                     nativeChannel: nativeChannel,
+                     arbiter: arbiter,
+                   ),
+                   bleService: bleService ?? FlutterBluePlusTripperService(),
+                 )
+               : NavigationInstructionBridge.instance),
+       _nativeChannel = nativeChannel ??
+           (bridge?.navigationSource.nativeChannel ?? BridgeNativeChannel()),
        _parser = parser ?? const NavigationInstructionParser(),
-       _adapter = adapter ?? const TripperNavigationAdapter(),
-       _bleService = bleService,
+       _bleService = bleService ?? bridge?.bleService,
        _strictSourceFilter = strictSourceFilter,
-       _arbiter = arbiter ?? AutoNavigationSourceArbiter(),
+       _arbiter = arbiter ??
+           (bridge?.navigationSource.arbiter ??
+               AutoNavigationSourceArbiter.instance),
        _stateMachine = CompanionNavigationStateMachine(
-         bleService: bleService,
+         bleService: bleService ?? bridge?.bleService,
          initialSource: switch (initialSource) {
            SelectedNavigationSourceType.auto => const AutoNavigationSource(),
            SelectedNavigationSourceType.waze => const WazeNavigationSource(),
@@ -113,6 +127,7 @@ class BridgeDiagnosticController extends ChangeNotifier {
   String? get errorMessage => _errorMessage;
   bool get lastTransmittedToTripper => _lastTransmittedToTripper;
   AutoNavigationSourceArbiter get arbiter => _arbiter;
+  TripperBleService? get bleService => _bleService;
 
   /// Fuente seleccionada para el viaje.
   SelectedNavigationSourceType get selectedSource =>
@@ -195,6 +210,18 @@ class BridgeDiagnosticController extends ChangeNotifier {
           _permissionStatus == BridgePermissionStatus.granted,
     );
     _arbiter.reset();
+    _bridge.navigationSource.clearActiveInstruction();
+    if (source == SelectedNavigationSourceType.internal) {
+      await _bridge.navigationSource.setExternalEnabled(false);
+    } else {
+      await _bridge.navigationSource.setExternalEnabled(true);
+      final bridgeSource = switch (source) {
+        SelectedNavigationSourceType.waze => BridgeSourceType.waze,
+        SelectedNavigationSourceType.googleMaps => BridgeSourceType.googleMaps,
+        _ => null,
+      };
+      await _bridge.navigationSource.setAllowedSource(bridgeSource);
+    }
     _lastRawEvent = null;
     _lastEventSource = null;
     _lastInstruction = null;
@@ -271,64 +298,54 @@ class BridgeDiagnosticController extends ChangeNotifier {
     Future.delayed(const Duration(seconds: 1), checkPermission);
   }
 
-  /// Inicia la escucha de eventos desde el EventChannel nativo.
+  /// Inicia la escucha de eventos desde el pipeline unificado y canal nativo como observador.
   void startListening() {
-    _subscription?.cancel();
+    _rawEventsSub?.cancel();
+    _bridgeEventsSub?.cancel();
     _isListening = true;
     notifyListeners();
 
-    try {
-      _subscription = _nativeChannel.notificationStream.listen(
-        _handleEvent,
-        onError: (err) {
-          _errorMessage = 'Error en canal nativo: $err';
-          notifyListeners();
-        },
-      );
-    } catch (_) {}
+    _bridge.start();
 
-    _bleStateSub?.cancel();
-    _bleStateSub = _bleService?.stateStream.listen((state) {
-      _checkAndRetransmitPendingInstruction(state);
+    // 1. Observar eventos crudos de notificaciones para poblar diagnósticos e historial visual
+    _rawEventsSub = _bridge.navigationSource.rawEvents.listen(
+      _handleRawEvent,
+      onError: (err) {
+        _errorMessage = 'Error en canal nativo: $err';
+        notifyListeners();
+      },
+    );
+
+    // 2. Observar eventos del pipeline canónico (NavigationInstructionBridge -> Tripper BLE)
+    _bridgeEventsSub = _bridge.events.listen((event) {
+      _lastTransmittedToTripper = event.transmittedToTripper;
+      if (event.instruction != null) {
+        _lastInstruction = event.instruction;
+        _lastEventTimestamp = event.timestamp;
+        _stateMachine.onExternalInstruction(event.instruction!);
+      }
+      notifyListeners();
     });
 
-    final ble = _bleService;
-    if (ble != null && ble.currentState.isReadyForNavigation) {
-      _checkAndRetransmitPendingInstruction(ble.currentState);
+    if (_bridge.lastEvent != null) {
+      _lastTransmittedToTripper = _bridge.lastEvent!.transmittedToTripper;
+    }
+    if (_bridge.lastInstruction != null) {
+      _lastInstruction = _bridge.lastInstruction;
+    }
+    if (_bridge.navigationSource.lastRawEvent != null) {
+      _lastRawEvent = _bridge.navigationSource.lastRawEvent;
+      _lastEventSource = _lastRawEvent?.source;
     }
   }
 
-  void _checkAndRetransmitPendingInstruction(TripperConnectionState state) {
-    final ble = _bleService;
-    if (ble == null) return;
-    if (state.isReadyForNavigation) {
-      final pending = _arbiter.currentActiveInstruction ?? _lastInstruction;
-      if (pending != null &&
-          !pending.isStale &&
-          pending.isCompatibleWithTripper &&
-          !_lastTransmittedToTripper) {
-        final adaptation = _adapter.adaptBridgeInstruction(pending);
-        if (adaptation.isSupported && adaptation.packet != null) {
-          final eventId =
-              '${pending.notificationKey ?? pending.source.packageName}@${pending.receivedAt.millisecondsSinceEpoch}';
-          if (ble is FlutterBluePlusTripperService) {
-            ble.setNextCorrelationId(eventId);
-          }
-          ble.sendRawPacket(adaptation.packet!).then((ok) {
-            _lastTransmittedToTripper = ok;
-            notifyListeners();
-          });
-        }
-      }
-    }
-  }
-
-  /// Detiene la suscripción de eventos.
+  /// Detiene la suscripción de eventos observados.
   void stopListening() {
-    _subscription?.cancel();
-    _subscription = null;
-    _bleStateSub?.cancel();
-    _bleStateSub = null;
+    _rawEventsSub?.cancel();
+    _rawEventsSub = null;
+    _bridgeEventsSub?.cancel();
+    _bridgeEventsSub = null;
+    _bridge.stop();
     _isListening = false;
     notifyListeners();
   }
@@ -336,6 +353,7 @@ class BridgeDiagnosticController extends ChangeNotifier {
   /// Limpia la sesión de diagnóstico en memoria y restaura el estado.
   Future<void> clearSession() async {
     _arbiter.reset();
+    _bridge.navigationSource.clearActiveInstruction();
     _lastRawEvent = null;
     _lastEventSource = null;
     _lastInstruction = null;
@@ -354,34 +372,13 @@ class BridgeDiagnosticController extends ChangeNotifier {
     notifyListeners();
   }
 
-  void _handleEvent(BridgeNotificationEvent event) {
-    final eventId = event.correlationId;
-    final srcLabel = event.source.packageName.isNotEmpty
-        ? event.source.packageName
-        : event.source.displayName;
+  /// Procesa eventos crudos observados para actualizar la vista de diagnóstico sin duplicar el pipeline.
+  void _handleRawEvent(BridgeNotificationEvent event) {
     _lastEventSource = event.source;
     _lastRawEvent = event;
+    _lastEventTimestamp = event.timestamp;
 
-    NavigationDiagnosticLogger.logCorrelatedEvent(
-      step: CorrelatedBridgeTraceStep.externalInstructionReceived,
-      eventId: eventId,
-      source: srcLabel,
-      availableContent:
-          'key=${event.notificationKey ?? "n/a"}, cat=${event.notificationCategory ?? "n/a"}, removed=${event.isRemoved}, extras=${event.availableExtras}',
-      result: event.isRemoved ? 'removed' : 'posted',
-      timestamp: event.timestamp,
-    );
-    NavigationDiagnosticLogger.logCorrelatedEvent(
-      step: CorrelatedBridgeTraceStep.notificationReceived,
-      eventId: eventId,
-      source: srcLabel,
-      availableContent:
-          'key=${event.notificationKey ?? "n/a"}, cat=${event.notificationCategory ?? "n/a"}, removed=${event.isRemoved}, extras=${event.availableExtras}',
-      result: event.isRemoved ? 'removed' : 'posted',
-      timestamp: event.timestamp,
-    );
-
-    // 1. Parsear usando el perfil específico de Waze o Google Maps
+    // Parsear usando el perfil específico de Waze o Google Maps exclusivamente para UI/historial
     final instruction = switch (event.source) {
       BridgeSourceType.waze => _parser.parseWaze(
         rawTitle: event.title,
@@ -416,266 +413,24 @@ class BridgeDiagnosticController extends ChangeNotifier {
       ),
     };
 
-    NavigationDiagnosticLogger.logCorrelatedEvent(
-      step: CorrelatedBridgeTraceStep.externalInstructionParsed,
-      eventId: eventId,
-      source: srcLabel,
-      availableContent: 'raw="${instruction.rawText}"',
-      result:
-          'status=${instruction.status.name}, maneuver=${instruction.maneuverType.name}, dist=${instruction.distanceMeters ?? "null"}',
-      rejectionReason: instruction.discardReason,
-      timestamp: instruction.receivedAt,
-    );
-
-    // 2. Gestionar modo interno explícito si está activo
-    if (selectedSource == SelectedNavigationSourceType.internal) {
-      _arbiter.setInternalNavigationActive(true);
-    } else {
-      _arbiter.setInternalNavigationActive(false);
-    }
-
-    // 3. Procesar mediante el árbitro automático de fuentes
-    final arbiterResult = _arbiter.processInstruction(
-      instruction,
-      correlationId: eventId,
-      notificationKey: event.notificationKey,
-      isRemoved: event.isRemoved,
-    );
-
-    // 4. Determinar la categoría para la pantalla de historial
-    final category = switch (arbiterResult.action) {
-      AutoArbitrationAction.activated || AutoArbitrationAction.updated =>
-        DiagnosticHistoryCategory.validInstruction,
-      AutoArbitrationAction.duplicate =>
-        DiagnosticHistoryCategory.duplicateInstruction,
-      AutoArbitrationAction.switched =>
-        DiagnosticHistoryCategory.sourceSwitched,
-      AutoArbitrationAction.fallbackActivated =>
-        DiagnosticHistoryCategory.sourceRecovered,
-      AutoArbitrationAction.sourceEnded ||
-      AutoArbitrationAction.noActiveNavigation =>
-        DiagnosticHistoryCategory.navigationEnded,
-      AutoArbitrationAction.expired =>
-        DiagnosticHistoryCategory.navigationEnded,
-      AutoArbitrationAction.ignored =>
-        event.isEmptyText
+    final category = event.isRemoved
+        ? DiagnosticHistoryCategory.navigationEnded
+        : (event.isEmptyText
             ? DiagnosticHistoryCategory.emptyNotification
-            : DiagnosticHistoryCategory.ignoredNotification,
-    };
+            : (instruction.status == BridgeInstructionStatus.recognized
+                ? DiagnosticHistoryCategory.validInstruction
+                : DiagnosticHistoryCategory.ignoredNotification));
 
     _addToHistory(
       instruction,
       category: category,
-      detail: arbiterResult.reason,
+      detail: event.isRemoved
+          ? 'Notificación eliminada'
+          : (instruction.discardReason ?? 'Notificación observada'),
     );
 
-    // 5. Manejo según el resultado de la acción
-    if (arbiterResult.action == AutoArbitrationAction.duplicate) {
+    if (_lastInstruction == null || instruction.status == BridgeInstructionStatus.recognized) {
       _lastInstruction = instruction;
-      // Si la instrucción idéntica previa no logró transmitirse a BLE (por ejemplo porque BLE
-      // estaba conectando o negociando handshake) y ahora BLE se encuentra listo, este evento
-      // permite retransmitirla al hardware.
-      final ble = _bleService;
-      if (!_lastTransmittedToTripper &&
-          ble != null &&
-          ble.currentState.isReadyForNavigation) {
-        final adaptation = _adapter.adaptBridgeInstruction(instruction);
-        if (adaptation.isSupported && adaptation.packet != null) {
-          if (ble is FlutterBluePlusTripperService) {
-            ble.setNextCorrelationId(eventId);
-          }
-          ble.sendRawPacket(adaptation.packet!).then((ok) {
-            _lastTransmittedToTripper = ok;
-            notifyListeners();
-          });
-          return;
-        }
-      }
-      // Si ya estaba transmitida, conservamos _lastTransmittedToTripper intacto
-      NavigationDiagnosticLogger.logCorrelatedEvent(
-        step: CorrelatedBridgeTraceStep.navPacketRejected,
-        eventId: eventId,
-        source: srcLabel,
-        availableContent: 'raw="${instruction.rawText}"',
-        result: 'duplicate_instruction',
-        rejectionReason:
-            'Instrucción idéntica consecutiva (omitida para evitar contrapresión BLE)',
-        timestamp: event.timestamp,
-      );
-      notifyListeners();
-      return;
-    }
-
-    if (arbiterResult.shouldStopBleNavigation) {
-      final stale = arbiterResult.instruction ?? instruction.asStale();
-      _lastInstruction = stale;
-      _lastEventTimestamp = event.timestamp;
-      _lastTransmittedToTripper = false;
-      _stateMachine.onExternalInstruction(stale);
-      _bleService?.clearActiveNavPacket(reason: arbiterResult.reason);
-      if (_bleService != null &&
-          _bleService.currentState.isReadyForNavigation) {
-        _bleService.stopNavigation();
-      }
-      NavigationDiagnosticLogger.logCorrelatedEvent(
-        step: CorrelatedBridgeTraceStep.navPacketRejected,
-        eventId: eventId,
-        source: srcLabel,
-        availableContent: 'raw="${instruction.rawText}"',
-        result: 'stop_ble_navigation',
-        rejectionReason: arbiterResult.reason,
-        timestamp: event.timestamp,
-      );
-      notifyListeners();
-      return;
-    }
-
-    if (arbiterResult.shouldTransmitToBle) {
-      _lastInstruction = arbiterResult.instruction;
-      _lastEventTimestamp = event.timestamp;
-      _stateMachine.onExternalInstruction(arbiterResult.instruction!);
-
-      NavigationDiagnosticLogger.logCorrelatedEvent(
-        step: CorrelatedBridgeTraceStep.sourceArbiterSelected,
-        eventId: eventId,
-        source: srcLabel,
-        availableContent: 'raw="${instruction.rawText}"',
-        result: 'selected_${arbiterResult.action.name}',
-        timestamp: event.timestamp,
-      );
-      NavigationDiagnosticLogger.logCorrelatedEvent(
-        step: CorrelatedBridgeTraceStep.navigationInstructionPublished,
-        eventId: eventId,
-        source: srcLabel,
-        availableContent: 'raw="${instruction.rawText}"',
-        result: 'published_for_tripper',
-        timestamp: event.timestamp,
-      );
-
-      NavigationDiagnosticLogger.logCorrelatedEvent(
-        step: CorrelatedBridgeTraceStep.tripperMappingStarted,
-        eventId: eventId,
-        source: srcLabel,
-        availableContent: instruction.rawText,
-        result: 'mapping_started',
-        timestamp: instruction.receivedAt,
-      );
-
-      final adaptation = _adapter.adaptBridgeInstruction(
-        arbiterResult.instruction!,
-      );
-      NavigationDiagnosticLogger.logPipeline(
-        stage: DiagnosticPipelineStage.l3InternalModel,
-        source: arbiterResult.instruction!.source.displayName,
-        summary:
-            arbiterResult.instruction!.discardReason ?? adaptation.description,
-        timestamp: arbiterResult.instruction!.receivedAt,
-      );
-
-      if (!adaptation.isSupported || adaptation.packet == null) {
-        _lastTransmittedToTripper = false;
-        NavigationDiagnosticLogger.logCorrelatedEvent(
-          step: CorrelatedBridgeTraceStep.navPacketRejected,
-          eventId: eventId,
-          source: srcLabel,
-          availableContent: instruction.rawText,
-          result: 'mapping_incompatible',
-          rejectionReason: adaptation.description,
-          timestamp: instruction.receivedAt,
-        );
-        notifyListeners();
-        return;
-      }
-
-      NavigationDiagnosticLogger.logCorrelatedEvent(
-        step: CorrelatedBridgeTraceStep.tripperPacketBuilt,
-        eventId: eventId,
-        source: srcLabel,
-        availableContent: adaptation.description,
-        result: 'hex=${adaptation.hexString ?? "n/a"}',
-        timestamp: arbiterResult.instruction!.receivedAt,
-      );
-      NavigationDiagnosticLogger.logCorrelatedEvent(
-        step: CorrelatedBridgeTraceStep.instructionMapped,
-        eventId: eventId,
-        source: srcLabel,
-        availableContent: adaptation.description,
-        result: 'hex=${adaptation.hexString ?? "n/a"}',
-        timestamp: arbiterResult.instruction!.receivedAt,
-      );
-
-      if (_bleService != null &&
-          _bleService.currentState.isReadyForNavigation) {
-        NavigationDiagnosticLogger.logCorrelatedEvent(
-          step: CorrelatedBridgeTraceStep.bleWriteStarted,
-          eventId: eventId,
-          source: srcLabel,
-          availableContent: 'hex=${adaptation.hexString ?? "n/a"}',
-          result: 'writing_20_bytes',
-        );
-        if (_bleService is FlutterBluePlusTripperService) {
-          _bleService.setNextCorrelationId(eventId);
-        }
-        _bleService.sendRawPacket(adaptation.packet!).then((ok) {
-          _lastTransmittedToTripper = ok;
-          if (ok) {
-            NavigationDiagnosticLogger.logCorrelatedEvent(
-              step: CorrelatedBridgeTraceStep.bleWriteCompleted,
-              eventId: eventId,
-              source: srcLabel,
-              availableContent: 'hex=${adaptation.hexString ?? "n/a"}',
-              result: 'txSuccess=true',
-            );
-          } else {
-            NavigationDiagnosticLogger.logCorrelatedEvent(
-              step: CorrelatedBridgeTraceStep.bleWriteFailed,
-              eventId: eventId,
-              source: srcLabel,
-              availableContent: 'hex=${adaptation.hexString ?? "n/a"}',
-              result: 'txSuccess=false',
-              rejectionReason: 'Fallo en escritura GATT nativa',
-            );
-          }
-          NavigationDiagnosticLogger.logPipeline(
-            stage: DiagnosticPipelineStage.l4BleTx,
-            source: arbiterResult.instruction!.source.displayName,
-            summary: 'txSuccess=$ok | hex=${adaptation.hexString ?? "n/a"}',
-          );
-          notifyListeners();
-        });
-      } else {
-        _lastTransmittedToTripper = false;
-        final bleReason =
-            'Tripper Pod no conectado o no autenticado (${_bleService?.currentState.name ?? "sin servicio BLE"})';
-        NavigationDiagnosticLogger.logCorrelatedEvent(
-          step: CorrelatedBridgeTraceStep.navPacketRejected,
-          eventId: eventId,
-          source: srcLabel,
-          availableContent: 'hex=${adaptation.hexString ?? "n/a"}',
-          result: 'ble_not_ready',
-          rejectionReason: bleReason,
-          timestamp: arbiterResult.instruction!.receivedAt,
-        );
-        NavigationDiagnosticLogger.logCorrelatedEvent(
-          step: CorrelatedBridgeTraceStep.bleWriteFailed,
-          eventId: eventId,
-          source: srcLabel,
-          availableContent: 'hex=${adaptation.hexString ?? "n/a"}',
-          result: 'ble_not_ready',
-          rejectionReason: bleReason,
-        );
-      }
-    } else {
-      _lastTransmittedToTripper = false;
-      NavigationDiagnosticLogger.logCorrelatedEvent(
-        step: CorrelatedBridgeTraceStep.navPacketRejected,
-        eventId: eventId,
-        source: srcLabel,
-        availableContent: 'raw="${instruction.rawText}"',
-        result: 'arbiter_action_${arbiterResult.action.name}',
-        rejectionReason: arbiterResult.reason,
-        timestamp: event.timestamp,
-      );
     }
 
     notifyListeners();

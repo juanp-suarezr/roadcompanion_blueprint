@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart';
 import '../../../../domain/entities/maneuver_type.dart';
 import '../../../navigation/domain/services/auto_navigation_source_arbiter.dart';
 import '../../../navigation/domain/services/navigation_diagnostic_logger.dart';
@@ -15,6 +16,17 @@ import 'bridge_native_channel.dart';
 /// (o filtra por fuente específica si fue solicitada), rechaza eventos fuera de orden
 /// o duplicados y emite modelos tipados [BridgeNavigationInstruction].
 class BridgeNavigationSource {
+  static BridgeNavigationSource? _instance;
+
+  /// Obtiene o inicializa la instancia singleton compartida en toda la app.
+  static BridgeNavigationSource get instance =>
+      _instance ??= BridgeNavigationSource();
+
+  /// Permite inyectar o limpiar un mock en pruebas unitarias.
+  @visibleForTesting
+  static void setMockInstance(BridgeNavigationSource? mock) {
+    _instance = mock;
+  }
   final BridgeNativeChannel _nativeChannel;
   final NavigationInstructionParser _parser;
   final Duration? staleDuration;
@@ -23,7 +35,10 @@ class BridgeNavigationSource {
   Timer? _stalenessTimer;
   final StreamController<BridgeNavigationInstruction> _instructionController =
       StreamController<BridgeNavigationInstruction>.broadcast();
+  final StreamController<BridgeNotificationEvent> _rawEventsController =
+      StreamController<BridgeNotificationEvent>.broadcast();
 
+  BridgeNotificationEvent? _lastRawEvent;
   BridgeNavigationInstruction? _lastInstruction;
   DateTime? _lastEventTimestamp;
   BridgeSourceType? _allowedSource;
@@ -45,6 +60,15 @@ class BridgeNavigationSource {
            (staleDuration != null
                ? AutoNavigationSourceArbiter(stalenessTimeout: staleDuration)
                : AutoNavigationSourceArbiter.instance);
+
+  /// Canal nativo de Android del que se alimenta la fuente.
+  BridgeNativeChannel get nativeChannel => _nativeChannel;
+
+  /// Flujo de eventos crudos observados desde el canal nativo (útil para diagnóstico y monitoreo).
+  Stream<BridgeNotificationEvent> get rawEvents => _rawEventsController.stream;
+
+  /// Último evento crudo recibido desde el canal nativo.
+  BridgeNotificationEvent? get lastRawEvent => _lastRawEvent;
 
   /// Árbitro determinista de concurrencia y selección automática entre Waze y Maps.
   AutoNavigationSourceArbiter get arbiter => _arbiter;
@@ -133,6 +157,13 @@ class BridgeNavigationSource {
   /// Inicia la escucha activa del canal nativo.
   void start() {
     _subscription?.cancel();
+    NavigationDiagnosticLogger.logCorrelatedEvent(
+      step: CorrelatedBridgeTraceStep.listenerStarted,
+      eventId: 'bridge_source@${DateTime.now().millisecondsSinceEpoch}',
+      source: 'BridgeNavigationSource',
+      availableContent: 'allowedSource=${_allowedSource?.displayName ?? "AUTO"}',
+      result: 'listener_started',
+    );
     try {
       _subscription = _nativeChannel.notificationStream.listen(
         _handleEvent,
@@ -155,6 +186,7 @@ class BridgeNavigationSource {
   void dispose() {
     stop();
     _instructionController.close();
+    _rawEventsController.close();
   }
 
   /// Procesa un evento directamente (útil para pruebas deterministas y canal nativo).
@@ -162,6 +194,10 @@ class BridgeNavigationSource {
       _handleEvent(event);
 
   void _handleEvent(BridgeNotificationEvent event) {
+    _lastRawEvent = event;
+    if (!_rawEventsController.isClosed) {
+      _rawEventsController.add(event);
+    }
     final eventId = event.correlationId;
     final srcLabel = event.source.packageName.isNotEmpty
         ? event.source.packageName

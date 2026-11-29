@@ -43,6 +43,19 @@ class NavigationBridgeEvent {
 /// Arquitectura desacoplada:
 /// NavigationNotificationListenerService -> BridgeNavigationSource -> NavigationInstructionBridge -> TripperNavigationAdapter -> TripperBleService
 class NavigationInstructionBridge {
+  static NavigationInstructionBridge? _instance;
+
+  /// Obtiene o inicializa la instancia singleton compartida en toda la app.
+  static NavigationInstructionBridge get instance =>
+      _instance ??= NavigationInstructionBridge(
+        navigationSource: BridgeNavigationSource.instance,
+        bleService: FlutterBluePlusTripperService(),
+      );
+
+  /// Permite inyectar o limpiar un mock en pruebas unitarias.
+  static void setMockInstance(NavigationInstructionBridge? mock) {
+    _instance = mock;
+  }
   final BridgeNavigationSource _navigationSource;
   final TripperNavigationAdapter _adapter;
   final TripperBleService _bleService;
@@ -62,6 +75,12 @@ class NavigationInstructionBridge {
   }) : _navigationSource = navigationSource,
        _bleService = bleService,
        _adapter = adapter ?? const TripperNavigationAdapter();
+
+  /// Fuente de navegación externa asociada al puente.
+  BridgeNavigationSource get navigationSource => _navigationSource;
+
+  /// Servicio BLE del Tripper Pod asociado.
+  TripperBleService get bleService => _bleService;
 
   /// Flujo continuo de eventos de adaptación y transmisión.
   Stream<NavigationBridgeEvent> get eventsStream => _eventsController.stream;
@@ -123,6 +142,7 @@ class NavigationInstructionBridge {
     _sourceSubscription = null;
     _bleStateSubscription?.cancel();
     _bleStateSubscription = null;
+    _navigationSource.stop();
   }
 
   void dispose() {

@@ -15,6 +15,7 @@ void main() {
     late BridgeDiagnosticController controller;
 
     setUp(() {
+      AutoNavigationSourceArbiter.instance.reset();
       eventController = StreamController<Map<dynamic, dynamic>>.broadcast();
       mockEventChannel = _MockEventChannel(eventController.stream);
       controlChannel = const MethodChannel('es.estela/bridge_controls_mock');
@@ -35,7 +36,10 @@ void main() {
         eventChannel: mockEventChannel,
       );
 
-      controller = BridgeDiagnosticController(nativeChannel: nativeChannel);
+      controller = BridgeDiagnosticController(
+        nativeChannel: nativeChannel,
+        arbiter: AutoNavigationSourceArbiter(),
+      );
     });
 
     tearDown(() async {
@@ -89,6 +93,8 @@ void main() {
         expect(find.text('400 m'), findsOneWidget);
         expect(find.text('Vía: Carrera 7'), findsOneWidget);
         expect(find.text('RECOGNIZED'), findsOneWidget);
+
+        controller.stopListening();
       },
     );
 

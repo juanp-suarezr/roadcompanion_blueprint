@@ -319,9 +319,9 @@ class NavigationNotificationListenerService : NotificationListenerService() {
         }
 
         var text = when {
-            !bigText.isNullOrBlank() && !isGenericRunningBanner(bigText) -> bigText
-            !rawText.isNullOrBlank() && !isGenericRunningBanner(rawText) -> rawText
-            !shortCriticalText.isNullOrBlank() && !isGenericRunningBanner(shortCriticalText) -> shortCriticalText
+            !bigText.isNullOrBlank() && !isGenericRunningBanner(bigText) && bigText != rawTitleOrig -> bigText
+            !rawText.isNullOrBlank() && !isGenericRunningBanner(rawText) && rawText != rawTitleOrig -> rawText
+            !shortCriticalText.isNullOrBlank() && !isGenericRunningBanner(shortCriticalText) && shortCriticalText != rawTitleOrig -> shortCriticalText
             !joinedLines.isNullOrBlank() -> joinedLines
             remoteViewTexts.isNotEmpty() -> remoteViewTexts.joinToString(" — ")
             customExtraTexts.isNotEmpty() -> customExtraTexts.joinToString(" — ")
@@ -356,7 +356,13 @@ class NavigationNotificationListenerService : NotificationListenerService() {
 
         val effectiveSubText = listOfNotNull(subText, summaryText, infoText, shortCriticalText)
             .map { it.trim() }
-            .firstOrNull { it.isNotEmpty() && it != text && it != title }
+            .firstOrNull { candidate ->
+                candidate.isNotEmpty() &&
+                    candidate != text &&
+                    candidate != title &&
+                    text?.contains(candidate, ignoreCase = true) != true &&
+                    title?.contains(candidate, ignoreCase = true) != true
+            }
 
         val isEmptyText = title.isNullOrBlank() && text.isNullOrBlank() && effectiveSubText.isNullOrBlank()
 

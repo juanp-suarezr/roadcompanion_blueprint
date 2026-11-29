@@ -514,5 +514,225 @@ void main() {
         },
       );
     });
+
+    group('Casos Obligatorios de Interpretación de Google Maps (Sección 4)', () {
+      test(
+        '1. Reconoce salida y distancia de 700 m en «700 m · Take the Av. Circunvalar exit — 700 m — Arrive 1:54 PM»',
+        () {
+          final parsed = parser.parseGoogleMaps(
+            rawTitle: '700 m · Take the Av. Circunvalar exit',
+            rawText: '700 m',
+            rawSubText: 'Arrive 1:54 PM',
+            receivedAt: testDate,
+          );
+          expect(parsed.maneuverType, equals(ManeuverType.slightRight));
+          expect(parsed.distanceMeters, equals(700));
+          expect(parsed.destinationStreet, equals('Av. Circunvalar'));
+          expect(parsed.status, equals(BridgeInstructionStatus.recognized));
+          expect(parsed.isCompatibleWithTripper, isTrue);
+          expect(parsed.isDestinationInfo, isFalse);
+
+          // También si llega como texto combinado único
+          final combined = parser.parseGoogleMaps(
+            rawText:
+                '700 m · Take the Av. Circunvalar exit — 700 m — Arrive 1:54 PM',
+            receivedAt: testDate,
+          );
+          expect(combined.maneuverType, equals(ManeuverType.slightRight));
+          expect(combined.distanceMeters, equals(700));
+          expect(combined.destinationStreet, equals('Av. Circunvalar'));
+          expect(combined.status, equals(BridgeInstructionStatus.recognized));
+          expect(combined.isCompatibleWithTripper, isTrue);
+          expect(combined.isDestinationInfo, isFalse);
+        },
+      );
+
+      test(
+        '2. Identifica notificación informativa de rumbo sin maniobra en «Head toward Vereda Montelargo — Arrive 1:51 PM»',
+        () {
+          final parsed = parser.parseGoogleMaps(
+            rawTitle: 'Head toward Vereda Montelargo',
+            rawSubText: 'Arrive 1:51 PM',
+            receivedAt: testDate,
+          );
+          expect(parsed.maneuverType, equals(ManeuverType.unknown));
+          expect(parsed.distanceMeters, isNull);
+          expect(parsed.status, equals(BridgeInstructionStatus.unrecognized));
+          expect(parsed.isDestinationInfo, isTrue);
+          expect(parsed.isCompatibleWithTripper, isFalse);
+          expect(parsed.discardReason, contains('Head toward'));
+
+          final combined = parser.parseGoogleMaps(
+            rawText: 'Head toward Vereda Montelargo — Arrive 1:51 PM',
+            receivedAt: testDate,
+          );
+          expect(combined.maneuverType, equals(ManeuverType.unknown));
+          expect(combined.distanceMeters, isNull);
+          expect(combined.status, equals(BridgeInstructionStatus.unrecognized));
+          expect(combined.isDestinationInfo, isTrue);
+          expect(combined.isCompatibleWithTripper, isFalse);
+        },
+      );
+
+      test(
+        '3. Reconoce giro a la izquierda y distancia en «Turn left in 300 m»',
+        () {
+          final parsed = parser.parseGoogleMaps(
+            rawText: 'Turn left in 300 m',
+            receivedAt: testDate,
+          );
+          expect(parsed.maneuverType, equals(ManeuverType.left));
+          expect(parsed.distanceMeters, equals(300));
+          expect(parsed.status, equals(BridgeInstructionStatus.recognized));
+          expect(parsed.isCompatibleWithTripper, isTrue);
+        },
+      );
+
+      test(
+        '4. Reconoce giro a la derecha y distancia en «Turn right in 500 m»',
+        () {
+          final parsed = parser.parseGoogleMaps(
+            rawText: 'Turn right in 500 m',
+            receivedAt: testDate,
+          );
+          expect(parsed.maneuverType, equals(ManeuverType.right));
+          expect(parsed.distanceMeters, equals(500));
+          expect(parsed.status, equals(BridgeInstructionStatus.recognized));
+          expect(parsed.isCompatibleWithTripper, isTrue);
+        },
+      );
+
+      test(
+        '5. Reconoce continuar recto y distancia en «Continue straight for 2 km»',
+        () {
+          final parsed = parser.parseGoogleMaps(
+            rawText: 'Continue straight for 2 km',
+            receivedAt: testDate,
+          );
+          expect(parsed.maneuverType, equals(ManeuverType.straight));
+          expect(parsed.distanceMeters, equals(2000));
+          expect(parsed.status, equals(BridgeInstructionStatus.recognized));
+          expect(parsed.isCompatibleWithTripper, isTrue);
+        },
+      );
+
+      test(
+        '6. Reconoce salida de glorieta en «Take the second exit at the roundabout»',
+        () {
+          final parsed = parser.parseGoogleMaps(
+            rawText: 'Take the second exit at the roundabout',
+            receivedAt: testDate,
+          );
+          expect(parsed.maneuverType, equals(ManeuverType.roundabout));
+          expect(parsed.roundaboutExit, equals(2));
+          expect(parsed.isRecognized, isTrue);
+
+          final withDist = parser.parseGoogleMaps(
+            rawTitle: 'In 250 m',
+            rawText: 'At the roundabout, take the 3rd exit',
+            receivedAt: testDate,
+          );
+          expect(withDist.maneuverType, equals(ManeuverType.roundabout));
+          expect(withDist.roundaboutExit, equals(3));
+          expect(withDist.distanceMeters, equals(250));
+          expect(withDist.isCompatibleWithTripper, isTrue);
+        },
+      );
+
+      test(
+        '7. Evita generar instrucciones o distancias duplicadas cuando los campos vienen repetidos',
+        () {
+          final parsed = parser.parseGoogleMaps(
+            rawTitle: 'Turn right in 500 m',
+            rawText: 'Turn right in 500 m',
+            rawSubText: '500 m',
+            receivedAt: testDate,
+          );
+          expect(parsed.maneuverType, equals(ManeuverType.right));
+          expect(parsed.distanceMeters, equals(500));
+          expect(parsed.rawText, equals('Turn right in 500 m'));
+          expect(
+            parsed.rawText.contains('Turn right in 500 m — Turn right in 500 m'),
+            isFalse,
+          );
+        },
+      );
+
+      test(
+        '8. Notificaciones de llegada no generan maniobras ficticias y no confunden ETA con llegada',
+        () {
+          final arrival = parser.parseGoogleMaps(
+            rawText: 'You have arrived at your destination',
+            receivedAt: testDate,
+          );
+          expect(arrival.maneuverType, equals(ManeuverType.arrive));
+          expect(arrival.status, equals(BridgeInstructionStatus.recognized));
+          expect(arrival.distanceMeters, equals(0));
+          expect(arrival.isCompatibleWithTripper, isTrue);
+
+          final etaOnly = parser.parseGoogleMaps(
+            rawTitle: 'Google Maps',
+            rawSubText: 'Arrive 1:54 PM',
+            receivedAt: testDate,
+          );
+          expect(etaOnly.maneuverType, equals(ManeuverType.unknown));
+          expect(etaOnly.status, equals(BridgeInstructionStatus.unrecognized));
+          expect(etaOnly.isCompatibleWithTripper, isFalse);
+        },
+      );
+
+      test(
+        'Reconoce expresiones adicionales: Continue onto, Turn left onto, Turn right onto, Keep left, Keep right, Merge onto',
+        () {
+          final cont = parser.parseGoogleMaps(
+            rawTitle: 'In 500 m',
+            rawText: 'Continue onto Carrera 7',
+            receivedAt: testDate,
+          );
+          expect(cont.maneuverType, equals(ManeuverType.straight));
+          expect(cont.destinationStreet, equals('Carrera 7'));
+          expect(cont.distanceMeters, equals(500));
+
+          final tl = parser.parseGoogleMaps(
+            rawText: 'Turn left onto Calle 72 in 200 m',
+            receivedAt: testDate,
+          );
+          expect(tl.maneuverType, equals(ManeuverType.left));
+          expect(tl.destinationStreet, equals('Calle 72'));
+          expect(tl.distanceMeters, equals(200));
+
+          final tr = parser.parseGoogleMaps(
+            rawText: 'Turn right onto Calle 100 in 400 m',
+            receivedAt: testDate,
+          );
+          expect(tr.maneuverType, equals(ManeuverType.right));
+          expect(tr.destinationStreet, equals('Calle 100'));
+          expect(tr.distanceMeters, equals(400));
+
+          final kl = parser.parseGoogleMaps(
+            rawText: 'In 300 m, keep left',
+            receivedAt: testDate,
+          );
+          expect(kl.maneuverType, equals(ManeuverType.slightLeft));
+          expect(kl.distanceMeters, equals(300));
+
+          final kr = parser.parseGoogleMaps(
+            rawText: 'In 300 m, keep right',
+            receivedAt: testDate,
+          );
+          expect(kr.maneuverType, equals(ManeuverType.slightRight));
+          expect(kr.distanceMeters, equals(300));
+
+          final merge = parser.parseGoogleMaps(
+            rawTitle: 'In 600 m',
+            rawText: 'Merge onto Autopista Norte',
+            receivedAt: testDate,
+          );
+          expect(merge.maneuverType, equals(ManeuverType.slightRight));
+          expect(merge.destinationStreet, equals('Autopista Norte'));
+          expect(merge.distanceMeters, equals(600));
+        },
+      );
+    });
   });
 }
