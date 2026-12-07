@@ -1879,8 +1879,7 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
 
   Widget _buildBleSection() {
     final bool isScanning = _connectionState == TripperConnectionState.scanning;
-    final bool isConnected =
-        _connectionState == TripperConnectionState.connected;
+    final bool isConnected = _connectionState.isReadyForNavigation;
     final bool isConnecting =
         _connectionState == TripperConnectionState.connecting;
 
@@ -2197,7 +2196,7 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
   Widget _buildDeviceItem(TripperDevice device) {
     final bool isThisConnected =
         widget.bleService.connectedDevice?.id == device.id &&
-        _connectionState == TripperConnectionState.connected;
+        _connectionState.isReadyForNavigation;
     final bool isThisConnecting =
         widget.bleService.connectedDevice?.id == device.id &&
         _connectionState == TripperConnectionState.connecting;
@@ -2470,8 +2469,7 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
   }
 
   Widget _buildGattServicesSection() {
-    final bool isConnected =
-        _connectionState == TripperConnectionState.connected;
+    final bool isConnected = _connectionState.isReadyForNavigation;
 
     return Container(
       padding: const EdgeInsets.all(14),
@@ -2754,8 +2752,7 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
   }
 
   Widget _buildProtocolStagesSection() {
-    final bool isConnected =
-        _connectionState == TripperConnectionState.connected;
+    final bool isConnected = _connectionState.isReadyForNavigation;
     final bool hasCandidates = _devices.any((d) => d.isTripperCandidate);
 
     return Container(

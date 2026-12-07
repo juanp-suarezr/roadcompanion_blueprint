@@ -1221,6 +1221,18 @@ class FlutterBluePlusTripperService implements TripperBleService {
         return false;
       }
 
+      bool isSessionStillValid() {
+        final isDevConn = testIsConnectedOverride != null
+            ? testIsConnectedOverride!(bleDevice)
+            : bleDevice.isConnected;
+        return !_isCancelRequested &&
+            sessionEpoch == _gattSessionEpoch &&
+            isDevConn &&
+            _currentState != TripperConnectionState.disconnected &&
+            _writeCharacteristic != null &&
+            _activeBleDevice != null;
+      }
+
       // Transmitir HANDSHAKE_RESUME (0x21 00 ... 40 45) inmediatamente tras identificación
       _log(
         '[+${stopwatch.elapsedMilliseconds}ms] [BLE-TELEMETRY: FIRST_PACKET_TX] Transmitiendo primer paquete (HANDSHAKE_RESUME 20 bytes)...',
@@ -1230,34 +1242,84 @@ class FlutterBluePlusTripperService implements TripperBleService {
         description: 'HANDSHAKE_RESUME',
       );
 
-      if (!handshakeOk) {
-        _log('[+${stopwatch.elapsedMilliseconds}ms] Aviso: Fallo al transmitir handshake inicial.');
-      } else {
-        _setState(TripperConnectionState.authenticated);
-        _log('[+${stopwatch.elapsedMilliseconds}ms] ¡Sesión autenticada mediante protocolo Tripper Pod!');
+      if (!handshakeOk || !isSessionStillValid()) {
+        _log(
+          '[+${stopwatch.elapsedMilliseconds}ms] [BLE-CONNECT-POST-HANDSHAKE-ABORT] Sesión no válida tras HANDSHAKE_RESUME '
+          '(handshakeOk=$handshakeOk, epoch=$sessionEpoch vs $_gattSessionEpoch, state=${_currentState.name}, '
+          'hasWriteChar=${_writeCharacteristic != null}, hasBleDev=${_activeBleDevice != null}). '
+          'Abortando sin promover a authenticated/connected.',
+        );
+        await safeDisconnect('sesión no válida tras handshake');
+        _writeCharacteristic = null;
+        _connectedDevice = null;
+        _activeBleDevice = null;
+        _currentConnectionPhase = 'desconectado';
+        _isConnecting = false;
+        if (_currentState != TripperConnectionState.disconnected &&
+            _currentState != TripperConnectionState.idle) {
+          _setState(TripperConnectionState.disconnected);
+        }
+        return false;
       }
+
+      _setState(TripperConnectionState.authenticated);
+      _log('[+${stopwatch.elapsedMilliseconds}ms] ¡Sesión autenticada mediante protocolo Tripper Pod!');
 
       // Esperar 150 ms antes de enviar la sincronización de hora
       await Future.delayed(const Duration(milliseconds: 150));
 
-      final isConnBeforeClock = testIsConnectedOverride != null
-          ? testIsConnectedOverride!(bleDevice)
-          : bleDevice.isConnected;
-
-      if (sessionEpoch == _gattSessionEpoch && isConnBeforeClock) {
-        final timePacket = TripperProtocol.buildSetTimeNowPacket();
-        await _enqueuePacket(
-          timePacket,
-          description: 'CMD_SET_TIME (sincronización de reloj)',
+      if (!isSessionStillValid()) {
+        _log(
+          '[+${stopwatch.elapsedMilliseconds}ms] [BLE-CONNECT-POST-HANDSHAKE-ABORT] Sesión perdida antes de CMD_SET_TIME '
+          '(epoch=$sessionEpoch vs $_gattSessionEpoch, state=${_currentState.name}, '
+          'hasWriteChar=${_writeCharacteristic != null}, hasBleDev=${_activeBleDevice != null}). '
+          'Abortando sin iniciar keepalive ni pasar a connected.',
         );
+        await safeDisconnect('desconexión post-handshake antes de CMD_SET_TIME');
+        _writeCharacteristic = null;
+        _connectedDevice = null;
+        _activeBleDevice = null;
+        _currentConnectionPhase = 'desconectado';
+        _isConnecting = false;
+        if (_currentState != TripperConnectionState.disconnected &&
+            _currentState != TripperConnectionState.idle) {
+          _setState(TripperConnectionState.disconnected);
+        }
+        return false;
       }
 
-      // Iniciar el temporizador de watchdog Keepalive (PING_FW cada 2s o refresh si hay pantalla)
-      _startKeepAliveTimer();
+      final timePacket = TripperProtocol.buildSetTimeNowPacket();
+      await _enqueuePacket(
+        timePacket,
+        description: 'CMD_SET_TIME (sincronización de reloj)',
+      );
+
+      if (!isSessionStillValid()) {
+        _log(
+          '[+${stopwatch.elapsedMilliseconds}ms] [BLE-CONNECT-POST-HANDSHAKE-ABORT] Sesión perdida durante CMD_SET_TIME '
+          '(epoch=$sessionEpoch vs $_gattSessionEpoch, state=${_currentState.name}, '
+          'hasWriteChar=${_writeCharacteristic != null}, hasBleDev=${_activeBleDevice != null}). '
+          'Abortando sin iniciar keepalive ni pasar a connected.',
+        );
+        await safeDisconnect('desconexión durante CMD_SET_TIME');
+        _writeCharacteristic = null;
+        _connectedDevice = null;
+        _activeBleDevice = null;
+        _currentConnectionPhase = 'desconectado';
+        _isConnecting = false;
+        if (_currentState != TripperConnectionState.disconnected &&
+            _currentState != TripperConnectionState.idle) {
+          _setState(TripperConnectionState.disconnected);
+        }
+        return false;
+      }
 
       _connectedDevice = device;
       _currentConnectionPhase = 'conectado';
       _setState(TripperConnectionState.connected);
+
+      // Iniciar el temporizador de watchdog Keepalive (PING_FW cada 2s o refresh si hay pantalla)
+      _startKeepAliveTimer();
       stopwatch.stop();
 
       _log('=============================================');
@@ -1379,7 +1441,9 @@ class FlutterBluePlusTripperService implements TripperBleService {
       _log(
         '[REstelar:BLE] [KEEPALIVE_TIMER_TICK] Tick de supervisión ejecutado.',
       );
-      if (_currentState.isReadyForNavigation && _writeCharacteristic != null) {
+      if (_currentState.isReadyForNavigation &&
+          _writeCharacteristic != null &&
+          _activeBleDevice != null) {
         final now = DateTime.now();
         final lastSent = _lastPacketSentTime;
         final msSinceLastTx = lastSent != null
@@ -1423,14 +1487,38 @@ class FlutterBluePlusTripperService implements TripperBleService {
             '[REstelar:BLE] [KEEPALIVE_SKIPPED] Transmisión omitida: delta=${msSinceLastTx}ms < 2200ms | Estado GATT: ${_currentState.name}',
           );
         }
+      } else {
+        _log(
+          '[REstelar:BLE] [KEEPALIVE_SKIPPED] Keepalive omitido por sesión incompleta/inactiva '
+          '(state=${_currentState.name}, isReady=${_currentState.isReadyForNavigation}, '
+          'hasWriteChar=${_writeCharacteristic != null}, hasBleDev=${_activeBleDevice != null}, '
+          'epoch=$_gattSessionEpoch).',
+        );
+        if (_writeCharacteristic == null || _activeBleDevice == null) {
+          _keepAliveTimer?.cancel();
+          _keepAliveTimer = null;
+        }
       }
     });
+  }
+
+  bool _isNativeDeviceConnected() {
+    final dev = _activeBleDevice;
+    if (dev == null) return false;
+    try {
+      return testIsConnectedOverride != null
+          ? testIsConnectedOverride!(dev)
+          : dev.isConnected;
+    } catch (_) {
+      return false;
+    }
   }
 
   Future<bool> _enqueuePacket(
     List<int> bytes, {
     required String description,
     String? correlationId,
+    String? testTxId,
   }) {
     // Si entra una instrucción de navegación o refresco, purgar de la cola refrescos o paquetes
     // obsoletos pendientes para evitar retraso acumulativo y contrapresión.
@@ -1457,11 +1545,17 @@ class FlutterBluePlusTripperService implements TripperBleService {
         description: description,
         completer: completer,
         correlationId: correlationId,
+        testTxId: testTxId,
       ),
     );
     _log(
       '[REstelar:BLE] [BLE_QUEUE_STATE] Tamaño cola: ${_packetQueue.length} | Encolado: $description',
     );
+    if (testTxId != null) {
+      _log(
+        '[REstelar:BLE] [TEST_TX_ENQUEUED] txId=$testTxId | queueSize=${_packetQueue.length} | description=$description | bytes=${TripperProtocol.toHexString(bytes)}',
+      );
+    }
     _pumpQueue();
     return completer.future;
   }
@@ -1469,6 +1563,11 @@ class FlutterBluePlusTripperService implements TripperBleService {
   void _clearQueue({required String reason}) {
     int cancelledCount = 0;
     for (final item in _packetQueue) {
+      if (item.testTxId != null) {
+        _log(
+          '[REstelar:BLE] [TEST_TX_WRITE_FAILED] txId=${item.testTxId} | reason=queue_purged($reason) | bytes=${TripperProtocol.toHexString(item.bytes)}',
+        );
+      }
       if (!item.completer.isCompleted) {
         item.completer.complete(false);
         cancelledCount++;
@@ -1518,6 +1617,11 @@ class FlutterBluePlusTripperService implements TripperBleService {
               'Fallo de transmisión: Característica GATT inactiva, dispositivo desconectado o cambio de sesión (epoch $currentEpoch vs $_gattSessionEpoch).';
           _lastTransmissionResult = msg;
           _log('[REstelar:BLE] [TX-ERROR] ${item.description} | $msg');
+          if (item.testTxId != null) {
+            _log(
+              '[REstelar:BLE] [TEST_TX_WRITE_FAILED] txId=${item.testTxId} | reason=$msg | bytes=${TripperProtocol.toHexString(item.bytes)}',
+            );
+          }
           NavigationDiagnosticLogger.logCorrelatedEvent(
             step: CorrelatedBridgeTraceStep.navPacketRejected,
             eventId: eventId,
@@ -1573,6 +1677,11 @@ class FlutterBluePlusTripperService implements TripperBleService {
           _log(
             '[+${sw.elapsedMilliseconds}ms] [BLE-TELEMETRY: WRITE_CHAR_INVOKED] Transmitiendo trama a característica ${char.uuid} | withoutResponse: $withoutResponse | Bytes: $hex',
           );
+          if (item.testTxId != null) {
+            _log(
+              '[REstelar:BLE] [TEST_TX_WRITE_INVOKED] txId=${item.testTxId} | charUuid=${char.uuid} | withoutResponse=$withoutResponse | bytes=$hex',
+            );
+          }
           final writeFuture = testCharacteristicWriter != null
               ? testCharacteristicWriter!(item.bytes, withoutResponse: withoutResponse)
               : char.write(
@@ -1614,6 +1723,11 @@ class FlutterBluePlusTripperService implements TripperBleService {
           _log(
             '[+${sw.elapsedMilliseconds}ms] [BLE-TELEMETRY: WRITE_CHAR_SUCCESS] Trama transmitida exitosamente a ${char.uuid} (duración: ${sw.elapsedMilliseconds} ms)',
           );
+          if (item.testTxId != null) {
+            _log(
+              '[REstelar:BLE] [TEST_TX_WRITE_SUCCESS] txId=${item.testTxId} | charUuid=${char.uuid} | durationMs=${sw.elapsedMilliseconds} | bytes=$hex',
+            );
+          }
           if (_gattSessionEpoch == currentEpoch) {
             _isNativeWriteInFlight = false;
           }
@@ -1650,6 +1764,11 @@ class FlutterBluePlusTripperService implements TripperBleService {
               'Timeout (3000 ms) en escritura GATT para ${item.description} (operación nativa en vuelo: $_isNativeWriteInFlight)';
           _lastTransmissionResult = errMsg;
           _log('[REstelar:BLE] [KEEPALIVE_TX_ERROR] [TX-TIMEOUT] $errMsg');
+          if (item.testTxId != null) {
+            _log(
+              '[REstelar:BLE] [TEST_TX_WRITE_FAILED] txId=${item.testTxId} | reason=$errMsg | bytes=$hex',
+            );
+          }
           if (isNav) {
             NavigationDiagnosticLogger.logCorrelatedEvent(
               step: CorrelatedBridgeTraceStep.navPacketRejected,
@@ -1685,6 +1804,11 @@ class FlutterBluePlusTripperService implements TripperBleService {
           _log(
             '[REstelar:BLE] [KEEPALIVE_TX_ERROR] [TX-ERROR] ${item.description} | Resultado: FALLO ($e) | Duración: ${sw.elapsedMilliseconds} ms',
           );
+          if (item.testTxId != null) {
+            _log(
+              '[REstelar:BLE] [TEST_TX_WRITE_FAILED] txId=${item.testTxId} | reason=$errMsg | bytes=$hex',
+            );
+          }
           if (isNav) {
             NavigationDiagnosticLogger.logCorrelatedEvent(
               step: CorrelatedBridgeTraceStep.navPacketRejected,
@@ -1704,29 +1828,88 @@ class FlutterBluePlusTripperService implements TripperBleService {
   }
 
   @override
-  Future<bool> sendRawPacket(List<int> bytes, {String? correlationId}) async {
+  Future<bool> sendRawPacket(
+    List<int> bytes, {
+    String? correlationId,
+    bool isTestTx = false,
+  }) async {
+    final bool isManualOrTestTx =
+        isTestTx || (correlationId == null && _nextCorrelationId == null);
     final eventId = correlationId ??
         _nextCorrelationId ??
         'ble_nav@${DateTime.now().millisecondsSinceEpoch}';
     _nextCorrelationId = null;
 
-    if (_writeCharacteristic == null) {
-      _log('No se puede enviar trama: periférico no enlazado.');
+    final txId = isManualOrTestTx
+        ? 'test_tx@${DateTime.now().millisecondsSinceEpoch}'
+        : null;
+    final hex = TripperProtocol.toHexString(bytes);
+
+    if (isManualOrTestTx) {
+      _log(
+        '[REstelar:BLE] [TEST_TX_REQUESTED] txId=$txId | origin=sendRawPacket | length=${bytes.length}',
+      );
+    }
+
+    final hasWriteChar = _writeCharacteristic != null;
+    final hasActiveDev = _activeBleDevice != null;
+    final nativeConnected = _isNativeDeviceConnected();
+    final isReady = _currentState.isReadyForNavigation;
+    final charUuid = _writeCharacteristic?.uuid.toString() ?? 'null';
+
+    if (isManualOrTestTx) {
+      _log(
+        '[REstelar:BLE] [TEST_TX_VALIDATION] txId=$txId | '
+        'internalState=${_currentState.name} | '
+        'isReadyForNavigation=$isReady | '
+        'hasActiveBleDevice=$hasActiveDev | '
+        'nativeGattConnected=$nativeConnected | '
+        'hasWriteCharacteristic=$hasWriteChar | '
+        'writeCharUuid=$charUuid | '
+        'gattSessionEpoch=$_gattSessionEpoch | '
+        'isGattBusyOrCompromised=$_isGattBusyOrCompromised | '
+        'serviceInstanceId=${identityHashCode(this)}',
+      );
+    }
+
+    if (!hasWriteChar || !hasActiveDev || !nativeConnected) {
+      final reasons = <String>[];
+      if (!hasWriteChar) reasons.add('write_characteristic_null');
+      if (!hasActiveDev) reasons.add('active_ble_device_null');
+      if (hasActiveDev && !nativeConnected) {
+        reasons.add('native_gatt_disconnected');
+      }
+      final exactReason = reasons.join(',');
+      if (isManualOrTestTx) {
+        _log(
+          '[REstelar:BLE] [TEST_TX_REJECTED] txId=$txId | reason=$exactReason',
+        );
+      }
+      _log(
+        'No se puede enviar trama: periférico no enlazado. '
+        '(reason=$exactReason, state=${_currentState.name}, hasChar=$hasWriteChar, hasDev=$hasActiveDev, nativeConn=$nativeConnected, epoch=$_gattSessionEpoch)',
+      );
       NavigationDiagnosticLogger.logCorrelatedEvent(
         step: CorrelatedBridgeTraceStep.navPacketRejected,
         eventId: eventId,
         source: 'TripperBleService',
-        availableContent: TripperProtocol.toHexString(bytes),
-        result: 'write_char_null',
+        availableContent: hex,
+        result: !hasWriteChar ? 'write_char_null' : exactReason,
         rejectionReason:
-            'Característica de escritura GATT no disponible (periférico no enlazado)',
+            'Característica de escritura GATT no disponible (periférico no enlazado: $exactReason)',
       );
       return false;
     }
 
+    if (isManualOrTestTx) {
+      _log(
+        '[REstelar:BLE] [TEST_TX_PACKET_BUILT] txId=$txId | length=${bytes.length} | bytes=$hex',
+      );
+    }
+
     // Si la trama es de navegación (0x10 0x11), la marcamos como paquete activo para el bucle de refresco (watchdog 2s)
     if (bytes.length == 20 && bytes[0] == 0x10 && bytes[1] == 0x11) {
-      final incomingHex = TripperProtocol.toHexString(bytes);
+      final incomingHex = hex;
       final now = DateTime.now();
       _activeNavPacket = Uint8List.fromList(bytes);
       _activeNavDescription = 'TRAMA_CRUDA_PANTALLA (0x10 0x11)';
@@ -1759,12 +1942,52 @@ class FlutterBluePlusTripperService implements TripperBleService {
       bytes,
       description: 'TRAMA_CRUDA_MANUAL',
       correlationId: eventId,
+      testTxId: txId,
     );
   }
 
   @override
   Future<bool> sendTestMessage() async {
-    if (_writeCharacteristic == null || !_currentState.isReadyForNavigation) {
+    final txId = 'test_tx@${DateTime.now().millisecondsSinceEpoch}';
+    final action = _isTestManeuverActive
+        ? 'stop_test_maneuver'
+        : 'start_test_maneuver_500m_straight';
+    _log(
+      '[REstelar:BLE] [TEST_TX_REQUESTED] txId=$txId | origin=sendTestMessage | action=$action',
+    );
+
+    final hasWriteChar = _writeCharacteristic != null;
+    final hasActiveDev = _activeBleDevice != null;
+    final nativeConnected = _isNativeDeviceConnected();
+    final isReady = _currentState.isReadyForNavigation;
+    final charUuid = _writeCharacteristic?.uuid.toString() ?? 'null';
+
+    _log(
+      '[REstelar:BLE] [TEST_TX_VALIDATION] txId=$txId | '
+      'internalState=${_currentState.name} | '
+      'isReadyForNavigation=$isReady | '
+      'hasActiveBleDevice=$hasActiveDev | '
+      'nativeGattConnected=$nativeConnected | '
+      'hasWriteCharacteristic=$hasWriteChar | '
+      'writeCharUuid=$charUuid | '
+      'gattSessionEpoch=$_gattSessionEpoch | '
+      'isGattBusyOrCompromised=$_isGattBusyOrCompromised | '
+      'serviceInstanceId=${identityHashCode(this)}',
+    );
+
+    final reasons = <String>[];
+    if (!hasWriteChar) reasons.add('write_characteristic_null');
+    if (!isReady) reasons.add('state_not_ready(${_currentState.name})');
+    if (!hasActiveDev) reasons.add('active_ble_device_null');
+    if (hasActiveDev && !nativeConnected) {
+      reasons.add('native_gatt_disconnected');
+    }
+
+    if (reasons.isNotEmpty) {
+      final exactReason = reasons.join(',');
+      _log(
+        '[REstelar:BLE] [TEST_TX_REJECTED] txId=$txId | reason=$exactReason',
+      );
       _log(
         'No se puede enviar indicación de prueba: periférico no enlazado o no autenticado.',
       );
@@ -1784,6 +2007,11 @@ class FlutterBluePlusTripperService implements TripperBleService {
       distanceMeters: 500,
       nextManeuver: TripperProtocol.nextManeuverNone,
     );
+    final hex = TripperProtocol.toHexString(testNav);
+    _log(
+      '[REstelar:BLE] [TEST_TX_PACKET_BUILT] txId=$txId | length=${testNav.length} | bytes=$hex',
+    );
+
     _activeNavPacket = testNav;
     _activeNavDescription = 'PRUEBA_MANIOBRA_RECTO_500M';
     _isTestManeuverActive = true;
@@ -1792,9 +2020,14 @@ class FlutterBluePlusTripperService implements TripperBleService {
     final ok = await _enqueuePacket(
       testNav,
       description: 'PRUEBA_MANIOBRA_RECTO_500M',
+      testTxId: txId,
     );
     if (ok) {
       _setState(TripperConnectionState.testMessageSent);
+    } else {
+      _isTestManeuverActive = false;
+      _isNavScreenActive = false;
+      _activeNavPacket = null;
     }
     return ok;
   }
@@ -2213,11 +2446,13 @@ class _QueuedPacket {
   final String description;
   final Completer<bool> completer;
   final String? correlationId;
+  final String? testTxId;
 
   _QueuedPacket({
     required this.bytes,
     required this.description,
     required this.completer,
     this.correlationId,
+    this.testTxId,
   });
 }
