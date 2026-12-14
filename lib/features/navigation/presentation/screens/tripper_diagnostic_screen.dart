@@ -14,6 +14,7 @@ import '../../domain/services/tripper_ble_service.dart';
 import '../../domain/services/tripper_protocol.dart';
 import '../../domain/services/voice_navigation_service.dart';
 import '../../domain/services/navigation_simulator_service.dart';
+import '../../infrastructure/services/flutter_blue_plus_tripper_service.dart';
 import '../../infrastructure/services/navigation_instruction_bridge.dart';
 import '../state/gpx_route_tracker.dart';
 import '../widgets/background_tracking_info_dialog.dart';
@@ -894,8 +895,105 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
     );
   }
 
+  Future<void> _handleSendTestManeuver() async {
+    final prevLogCount = widget.bleService.diagnosticLogs.length;
+    bool ok = false;
+    String? errorDetail;
+    try {
+      ok = await widget.bleService.sendTestMessage();
+    } catch (e) {
+      errorDetail = e.toString();
+      ok = false;
+    }
+    if (!mounted) return;
+    final currentLogs = List<String>.from(widget.bleService.diagnosticLogs);
+    final currentState = widget.bleService.currentState;
+    if (currentLogs.length == prevLogCount) {
+      final ts = DateTime.now().toIso8601String().substring(11, 23);
+      currentLogs.add(
+        '[$ts] [TEST_TX_UI] origin=button_500m | state=${currentState.name} | '
+        'isReadyForNavigation=${currentState.isReadyForNavigation} | '
+        'result=${ok ? "accepted" : "rejected_or_failed"}'
+        '${errorDetail != null ? " | error=$errorDetail" : ""}',
+      );
+    }
+    setState(() {
+      _connectionState = currentState;
+      _logs = currentLogs;
+    });
+    _scrollToBottom();
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          ok
+              ? (widget.bleService.isTestManeuverActive
+                    ? 'Prueba iniciada: Maniobra 500m recto enviada a cola BLE (refresco cada 2s).'
+                    : 'Prueba finalizada: Tramas de pantalla detenidas. Enlace BLE en reposo con PING_FW.')
+              : 'Envío de prueba bloqueado/fallido (estado: ${currentState.name}). Revisa TEST_TX_* en consola.',
+        ),
+        backgroundColor: ok ? Colors.green : AppColors.error,
+      ),
+    );
+  }
+
+  Future<void> _handleSyncClockCommand() async {
+    final prevLogCount = widget.bleService.diagnosticLogs.length;
+    final now = DateTime.now();
+    final timePacket = TripperProtocol.buildSetTimePacket(
+      now.hour,
+      now.minute,
+      false,
+    );
+    bool ok = false;
+    String? errorDetail;
+    try {
+      final ble = widget.bleService;
+      if (ble is FlutterBluePlusTripperService) {
+        ok = await ble.sendRawPacket(timePacket, isTestTx: true);
+      } else {
+        ok = await ble.sendRawPacket(timePacket);
+      }
+    } catch (e) {
+      errorDetail = e.toString();
+      ok = false;
+    }
+    if (!mounted) return;
+    final currentLogs = List<String>.from(widget.bleService.diagnosticLogs);
+    final currentState = widget.bleService.currentState;
+    if (currentLogs.length == prevLogCount) {
+      final ts = DateTime.now().toIso8601String().substring(11, 23);
+      currentLogs.add(
+        '[$ts] [TEST_TX_UI] origin=button_sync_clock | state=${currentState.name} | '
+        'isReadyForNavigation=${currentState.isReadyForNavigation} | '
+        'bytes=${TripperProtocol.toHexString(timePacket)} | '
+        'result=${ok ? "accepted" : "rejected_or_failed"}'
+        '${errorDetail != null ? " | error=$errorDetail" : ""}',
+      );
+    }
+    setState(() {
+      _connectionState = currentState;
+      _logs = currentLogs;
+    });
+    _scrollToBottom();
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          ok
+              ? 'Comando de reloj 0x50 enviado a cola BLE.'
+              : 'Sincronización de hora bloqueada/fallida (estado: ${currentState.name}). Revisa TEST_TX_* en consola.',
+        ),
+        backgroundColor: ok ? Colors.green : AppColors.error,
+      ),
+    );
+  }
+
   Widget _buildManualTestingSection() {
-    final bool isReady = _connectionState.isReadyForNavigation;
+    final bool hasActiveGatt =
+        _connectionState.isReadyForNavigation ||
+        _connectionState == TripperConnectionState.characteristicIdentified ||
+        _connectionState == TripperConnectionState.authPending ||
+        _connectionState == TripperConnectionState.servicesDiscovered ||
+        _connectionState == TripperConnectionState.gattConnected;
 
     return Container(
       padding: const EdgeInsets.all(14),
@@ -937,12 +1035,14 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
             children: [
               ElevatedButton.icon(
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: isReady
+                  backgroundColor: hasActiveGatt
                       ? (widget.bleService.isTestManeuverActive
                             ? Colors.orangeAccent
                             : AppColors.primaryGold)
                       : Colors.white12,
-                  foregroundColor: Colors.black,
+                  foregroundColor: hasActiveGatt
+                      ? Colors.black
+                      : AppColors.textSecondary,
                   minimumSize: const Size(0, 38),
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(8),
@@ -963,34 +1063,17 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
                     fontWeight: FontWeight.bold,
                   ),
                 ),
-                onPressed: isReady
-                    ? () async {
-                        final ok = await widget.bleService.sendTestMessage();
-                        if (mounted) {
-                          setState(() {});
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: Text(
-                                ok
-                                    ? (widget.bleService.isTestManeuverActive
-                                          ? 'Prueba iniciada: Maniobra 500m recto en pantalla activa (refresco cada 2s para evitar watchdog).'
-                                          : 'Prueba finalizada: Tramas de pantalla detenidas. Enlace BLE en reposo con PING_FW.')
-                                    : 'Fallo al procesar maniobra de prueba.',
-                              ),
-                              backgroundColor: ok
-                                  ? Colors.green
-                                  : AppColors.error,
-                            ),
-                          );
-                        }
-                      }
-                    : null,
+                onPressed: _handleSendTestManeuver,
               ),
               OutlinedButton.icon(
                 style: OutlinedButton.styleFrom(
-                  foregroundColor: AppColors.secondaryCyan,
+                  foregroundColor: hasActiveGatt
+                      ? AppColors.secondaryCyan
+                      : AppColors.textSecondary,
                   side: BorderSide(
-                    color: isReady ? AppColors.secondaryCyan : Colors.white24,
+                    color: hasActiveGatt
+                        ? AppColors.secondaryCyan
+                        : Colors.white24,
                   ),
                   minimumSize: const Size(0, 38),
                   shape: RoundedRectangleBorder(
@@ -1002,33 +1085,7 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
                   'Sincronizar reloj (CMD 0x50)',
                   style: TextStyle(fontSize: 12),
                 ),
-                onPressed: isReady
-                    ? () async {
-                        final now = DateTime.now();
-                        final timePacket = TripperProtocol.buildSetTimePacket(
-                          now.hour,
-                          now.minute,
-                          false,
-                        );
-                        final ok = await widget.bleService.sendRawPacket(
-                          timePacket,
-                        );
-                        if (mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: Text(
-                                ok
-                                    ? 'Comando de reloj 0x50 sincronizado con el Tripper.'
-                                    : 'Error al enviar comando de hora.',
-                              ),
-                              backgroundColor: ok
-                                  ? Colors.green
-                                  : AppColors.error,
-                            ),
-                          );
-                        }
-                      }
-                    : null,
+                onPressed: _handleSyncClockCommand,
               ),
               OutlinedButton.icon(
                 style: OutlinedButton.styleFrom(
@@ -3022,12 +3079,17 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
                     itemBuilder: (context, i) {
                       final log = _logs[i];
                       Color logColor = Colors.white70;
-                      if (log.contains('CANDIDATO') ||
-                          log.contains('VALIDADA')) {
-                        logColor = AppColors.primaryGold;
-                      } else if (log.contains('Error') ||
+                      if (log.contains('TEST_TX_REJECTED') ||
+                          log.contains('TEST_TX_WRITE_FAILED') ||
+                          log.contains('Error') ||
                           log.contains('desactivado')) {
                         logColor = Colors.redAccent;
+                      } else if (log.contains('TEST_TX_WRITE_SUCCESS')) {
+                        logColor = Colors.greenAccent;
+                      } else if (log.contains('TEST_TX_') ||
+                          log.contains('CANDIDATO') ||
+                          log.contains('VALIDADA')) {
+                        logColor = AppColors.primaryGold;
                       } else if (log.contains('MANIOBRA') ||
                           log.contains('UUID')) {
                         logColor = AppColors.secondaryCyan;

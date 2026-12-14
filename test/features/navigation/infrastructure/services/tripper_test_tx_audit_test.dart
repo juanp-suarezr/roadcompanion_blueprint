@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter/material.dart';
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 import 'package:flutter_blue_plus_platform_interface/flutter_blue_plus_platform_interface.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -6,6 +7,7 @@ import 'package:road_companion/features/navigation/domain/entities/tripper_conne
 import 'package:road_companion/features/navigation/domain/entities/tripper_device.dart';
 import 'package:road_companion/features/navigation/domain/services/tripper_protocol.dart';
 import 'package:road_companion/features/navigation/infrastructure/services/flutter_blue_plus_tripper_service.dart';
+import 'package:road_companion/features/navigation/presentation/screens/tripper_diagnostic_screen.dart';
 
 BluetoothService _createMockTripperService(String deviceId) {
   final bmChar = BmBluetoothCharacteristic(
@@ -411,6 +413,236 @@ void main() {
         expect(service.lastKeepAliveSentTime, isNotNull);
 
         await streamController.close();
+      },
+    );
+
+    test(
+      '8. Envío manual de prueba NO se bloquea por isReadyForNavigation=false si GATT y _writeCharacteristic están activos (ej. tras Sonda GATT)',
+      () async {
+        final streamController =
+            StreamController<BluetoothConnectionState>.broadcast();
+        final writtenPackets = <List<int>>[];
+
+        service.testConnectionStateStream = streamController.stream;
+        service.testDeviceConnector = (bleDevice) async {
+          streamController.add(BluetoothConnectionState.connected);
+        };
+        service.testDeviceDisconnector = (bleDevice) async {};
+        service.testIsConnectedOverride = (bleDevice) => true;
+        service.testServicesDiscoverer = (bleDevice, device) async => [
+          _createMockTripperService(testTripper.id),
+        ];
+        service.testCharacteristicWriter =
+            (bytes, {required withoutResponse}) async {
+          writtenPackets.add(bytes);
+        };
+
+        // Sonda GATT deja enlace GATT y _writeCharacteristic activos, pero estado en characteristicIdentified (isReadyForNavigation == false)
+        final probed = await service.probeGattOnly(testTripper);
+        expect(probed, isTrue);
+        expect(
+          service.currentState,
+          TripperConnectionState.characteristicIdentified,
+        );
+        expect(service.currentState.isReadyForNavigation, isFalse);
+
+        final sent = await service.sendTestMessage();
+        expect(sent, isTrue);
+        expect(
+          writtenPackets.any(
+            (p) => p.length == 20 && p[0] == 0x10 && p[1] == 0x11,
+          ),
+          isTrue,
+        );
+
+        final logs = service.diagnosticLogs;
+        expect(
+          logs.any(
+            (l) =>
+                l.contains('[TEST_TX_VALIDATION]') &&
+                l.contains('gattAndCharActive=true') &&
+                l.contains('isReadyForNavigation=false'),
+          ),
+          isTrue,
+        );
+        expect(
+          logs.any((l) => l.contains('[TEST_TX_WRITE_SUCCESS]')),
+          isTrue,
+        );
+        expect(
+          logs.any((l) => l.contains('[TEST_TX_REJECTED]')),
+          isFalse,
+        );
+
+        // También sincronización de reloj (CMD 0x50)
+        final clockOk = await service.sendRawPacket(
+          TripperProtocol.buildSetTimeNowPacket(),
+          isTestTx: true,
+        );
+        expect(clockOk, isTrue);
+        expect(
+          writtenPackets.any((p) => p.length == 20 && p[0] == 0x50),
+          isTrue,
+        );
+
+        await service.disconnect();
+        await streamController.close();
+      },
+    );
+
+    testWidgets(
+      '9. UI TripperDiagnosticScreen: botones de prueba 500m y Sincronizar reloj siempre responden y registran TEST_TX_REJECTED visibles en consola cuando BLE está inactivo',
+      (tester) async {
+        tester.view.physicalSize = const Size(1080, 2400);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: TripperDiagnosticScreen(
+              bleService: service,
+              autoCheckHardware: false,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final maneuverBtn = find.text(
+          'Enviar maniobra prueba (500m recto con refresco 2s)',
+        );
+        final clockBtn = find.text('Sincronizar reloj (CMD 0x50)');
+
+        await tester.ensureVisible(maneuverBtn);
+        await tester.pumpAndSettle();
+        await tester.tap(maneuverBtn);
+        await tester.pumpAndSettle();
+
+        expect(
+          service.diagnosticLogs.any(
+            (l) =>
+                l.contains('[TEST_TX_REQUESTED]') &&
+                l.contains('origin=sendTestMessage'),
+          ),
+          isTrue,
+        );
+        expect(
+          service.diagnosticLogs.any(
+            (l) =>
+                l.contains('[TEST_TX_REJECTED]') &&
+                l.contains('write_characteristic_null'),
+          ),
+          isTrue,
+        );
+
+        await tester.ensureVisible(clockBtn);
+        await tester.pumpAndSettle();
+        await tester.tap(clockBtn);
+        await tester.pumpAndSettle();
+
+        expect(
+          service.diagnosticLogs.any(
+            (l) =>
+                l.contains('[TEST_TX_REQUESTED]') &&
+                l.contains('origin=sendRawPacket'),
+          ),
+          isTrue,
+        );
+
+        // Desplazar hasta la consola de diagnóstico y comprobar que TEST_TX_* es visible en pantalla
+        final consoleTitle = find.text('Consola de Diagnóstico en Vivo');
+        await tester.ensureVisible(consoleTitle);
+        await tester.pumpAndSettle();
+
+        expect(find.textContaining('[TEST_TX_REJECTED]'), findsWidgets);
+      },
+    );
+
+    testWidgets(
+      '10. UI TripperDiagnosticScreen: con GATT y característica activos en characteristicIdentified, pulsar 500m y Sincronizar reloj transmite y muestra TEST_TX_WRITE_SUCCESS',
+      (tester) async {
+        tester.view.physicalSize = const Size(1080, 2400);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        final streamController =
+            StreamController<BluetoothConnectionState>.broadcast();
+        final writtenPackets = <List<int>>[];
+
+        service.testConnectionStateStream = streamController.stream;
+        service.testDeviceConnector = (bleDevice) async {
+          streamController.add(BluetoothConnectionState.connected);
+        };
+        service.testDeviceDisconnector = (bleDevice) async {};
+        service.testIsConnectedOverride = (bleDevice) => true;
+        service.testServicesDiscoverer = (bleDevice, device) async => [
+          _createMockTripperService(testTripper.id),
+        ];
+        service.testCharacteristicWriter =
+            (bytes, {required withoutResponse}) async {
+          writtenPackets.add(bytes);
+        };
+
+        await tester.runAsync(() async {
+          final probed = await service.probeGattOnly(testTripper);
+          expect(probed, isTrue);
+        });
+        expect(
+          service.currentState,
+          TripperConnectionState.characteristicIdentified,
+        );
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: TripperDiagnosticScreen(
+              bleService: service,
+              autoCheckHardware: false,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final maneuverBtn = find.text(
+          'Enviar maniobra prueba (500m recto con refresco 2s)',
+        );
+        await tester.ensureVisible(maneuverBtn);
+        await tester.pumpAndSettle();
+        await tester.tap(maneuverBtn);
+        await tester.pumpAndSettle();
+
+        final clockBtn = find.text('Sincronizar reloj (CMD 0x50)');
+        await tester.ensureVisible(clockBtn);
+        await tester.pumpAndSettle();
+        await tester.tap(clockBtn);
+        await tester.pumpAndSettle();
+
+        expect(
+          writtenPackets.any(
+            (p) => p.length == 20 && p[0] == 0x10 && p[1] == 0x11,
+          ),
+          isTrue,
+        );
+        expect(
+          writtenPackets.any((p) => p.length == 20 && p[0] == 0x50),
+          isTrue,
+        );
+        expect(
+          service.diagnosticLogs
+              .where((l) => l.contains('[TEST_TX_WRITE_SUCCESS]'))
+              .length,
+          greaterThanOrEqualTo(2),
+        );
+
+        await tester.runAsync(() async {
+          await service.disconnect();
+          await streamController.close();
+        });
+        await tester.pumpAndSettle();
       },
     );
   });

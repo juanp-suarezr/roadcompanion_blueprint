@@ -105,7 +105,7 @@ class FlutterBluePlusTripperService implements TripperBleService {
   bool _isCancelRequested = false;
   String? _currentConnectionPhase;
 
-  bool isLocalGattServerEnabled = false;
+  bool isLocalGattServerEnabled = true;
 
   @visibleForTesting
   Future<void> Function(BluetoothDevice bleDevice)? testDeviceConnector;
@@ -1925,8 +1925,9 @@ class FlutterBluePlusTripperService implements TripperBleService {
 
       // Deduplicación de ráfaga: si dos controladores (ej. Bridge y Diagnóstico) o notificaciones
       // redundantes solicitan escribir exactamente la misma trama 0x10 0x11 con menos de 400 ms de
-      // diferencia, evitar escritura GATT duplicada.
-      if (_lastNavPacketSentHex == incomingHex &&
+      // diferencia, evitar escritura GATT duplicada (no aplica a pruebas manuales explícitas).
+      if (!isManualOrTestTx &&
+          _lastNavPacketSentHex == incomingHex &&
           _lastNavPacketSentTime != null &&
           now.difference(_lastNavPacketSentTime!).inMilliseconds < 400) {
         return true;
@@ -1961,11 +1962,17 @@ class FlutterBluePlusTripperService implements TripperBleService {
     final nativeConnected = _isNativeDeviceConnected();
     final isReady = _currentState.isReadyForNavigation;
     final charUuid = _writeCharacteristic?.uuid.toString() ?? 'null';
+    final isDisconnectedState =
+        _currentState == TripperConnectionState.disconnected ||
+        _currentState == TripperConnectionState.disconnecting;
+    final gattAndCharActive =
+        hasWriteChar && hasActiveDev && nativeConnected && !isDisconnectedState;
 
     _log(
       '[REstelar:BLE] [TEST_TX_VALIDATION] txId=$txId | '
       'internalState=${_currentState.name} | '
       'isReadyForNavigation=$isReady | '
+      'gattAndCharActive=$gattAndCharActive | '
       'hasActiveBleDevice=$hasActiveDev | '
       'nativeGattConnected=$nativeConnected | '
       'hasWriteCharacteristic=$hasWriteChar | '
@@ -1977,10 +1984,18 @@ class FlutterBluePlusTripperService implements TripperBleService {
 
     final reasons = <String>[];
     if (!hasWriteChar) reasons.add('write_characteristic_null');
-    if (!isReady) reasons.add('state_not_ready(${_currentState.name})');
     if (!hasActiveDev) reasons.add('active_ble_device_null');
     if (hasActiveDev && !nativeConnected) {
       reasons.add('native_gatt_disconnected');
+    }
+    if (isDisconnectedState) {
+      reasons.add('state_disconnected(${_currentState.name})');
+    }
+    // No bloquear una prueba manual por bandera de autenticación si el enlace GATT
+    // y _writeCharacteristic están activos. Solo reportar state_not_ready cuando el
+    // enlace GATT/característica ya fallaron.
+    if (reasons.isNotEmpty && !isReady) {
+      reasons.add('state_not_ready(${_currentState.name})');
     }
 
     if (reasons.isNotEmpty) {
@@ -1992,6 +2007,13 @@ class FlutterBluePlusTripperService implements TripperBleService {
         'No se puede enviar indicación de prueba: periférico no enlazado o no autenticado.',
       );
       return false;
+    }
+
+    if (!isReady) {
+      _log(
+        '[REstelar:BLE] [TEST_TX_VALIDATION] txId=$txId | '
+        'note=manual_test_allowed_with_active_gatt_and_char (state=${_currentState.name}, isReadyForNavigation=false)',
+      );
     }
 
     if (_isTestManeuverActive) {

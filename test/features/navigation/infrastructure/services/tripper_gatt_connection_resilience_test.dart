@@ -95,7 +95,7 @@ void main() {
       expect(result, isTrue);
       expect(service.currentState, TripperConnectionState.connected);
       expect(service.connectedDevice?.id, testTripper.id);
-      expect(service.isLocalGattServerEnabled, isFalse);
+      expect(service.isLocalGattServerEnabled, isTrue);
       expect(
         service.diagnosticLogs.any((l) => l.contains('CONEXIÓN Y SESIÓN TRIPPER POD EXITOSA')),
         isTrue,
@@ -263,7 +263,7 @@ void main() {
     test(
       '8. Servidor GATT local y cliente GATT están completamente desacoplados',
       () async {
-        expect(service.isLocalGattServerEnabled, isFalse);
+        expect(service.isLocalGattServerEnabled, isTrue);
 
         service.isLocalGattServerEnabled = true;
         expect(service.isLocalGattServerEnabled, isTrue);
