@@ -2,6 +2,7 @@ package com.example.road_companion
 
 import android.content.Intent
 import android.net.Uri
+import androidx.core.content.ContextCompat
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
@@ -10,6 +11,7 @@ import io.flutter.plugin.common.MethodChannel
 class MainActivity : FlutterActivity() {
     private val CONTROL_CHANNEL = "es.estela/bridge_controls"
     private val EVENT_CHANNEL = "es.estela/navigation_notifications"
+    private val FOREGROUND_SERVICE_CHANNEL = "es.estela/tripper_foreground_service"
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -133,5 +135,71 @@ class MainActivity : FlutterActivity() {
                 }
             }
         )
+
+        // Canal dedicado para controlar el ForegroundService BLE del Tripper Pod
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, FOREGROUND_SERVICE_CHANNEL).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "startForegroundSession" -> {
+                    try {
+                        val intent = Intent(applicationContext, TripperForegroundService::class.java).apply {
+                            action = TripperForegroundService.ACTION_START
+                        }
+                        ContextCompat.startForegroundService(applicationContext, intent)
+                        result.success(
+                            mapOf(
+                                "success" to true,
+                                "message" to "TripperForegroundService iniciado."
+                            )
+                        )
+                    } catch (e: SecurityException) {
+                        result.success(
+                            mapOf(
+                                "success" to false,
+                                "message" to "Permiso insuficiente para iniciar ForegroundService: ${e.localizedMessage}"
+                            )
+                        )
+                    } catch (e: Exception) {
+                        result.success(
+                            mapOf(
+                                "success" to false,
+                                "message" to "No se pudo iniciar ForegroundService: ${e.localizedMessage}"
+                            )
+                        )
+                    }
+                }
+                "stopForegroundSession" -> {
+                    try {
+                        val stopIntent = Intent(applicationContext, TripperForegroundService::class.java).apply {
+                            action = TripperForegroundService.ACTION_STOP
+                        }
+                        if (TripperForegroundService.isRunning) {
+                            try {
+                                applicationContext.startService(stopIntent)
+                            } catch (_: Exception) {
+                                applicationContext.stopService(stopIntent)
+                            }
+                        } else {
+                            applicationContext.stopService(stopIntent)
+                        }
+                        result.success(
+                            mapOf(
+                                "success" to true,
+                                "message" to "TripperForegroundService detenido."
+                            )
+                        )
+                    } catch (e: Exception) {
+                        result.success(
+                            mapOf(
+                                "success" to false,
+                                "message" to "Aviso al detener ForegroundService: ${e.localizedMessage}"
+                            )
+                        )
+                    }
+                }
+                else -> {
+                    result.notImplemented()
+                }
+            }
+        }
     }
 }

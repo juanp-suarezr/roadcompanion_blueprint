@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'state/app_settings_state.dart';
 import 'theme/app_theme.dart';
 import '../features/home/presentation/home_screen.dart';
+import '../features/navigation/infrastructure/services/navigation_instruction_bridge.dart';
 import '../features/navigation/presentation/state/imported_route_state.dart';
 
 /// Aplicación raíz de REstelar — Navegador de ruta complementario.
@@ -30,6 +31,11 @@ class _RoadCompanionAppState extends State<RoadCompanionApp> {
   void initState() {
     super.initState();
     _routeState = widget.routeState ?? ImportedRouteState();
+    try {
+      NavigationInstructionBridge.instance.start();
+    } catch (_) {
+      // Tolerar ausencia de canal nativo o fallos no fatales al iniciar el puente global
+    }
   }
 
   @override

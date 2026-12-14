@@ -56,6 +56,10 @@ class NavigationInstructionBridge {
   static void setMockInstance(NavigationInstructionBridge? mock) {
     _instance = mock;
   }
+
+  /// Indica sin instanciar perezosamente si [bridge] corresponde al singleton global.
+  static bool isGlobalInstance(NavigationInstructionBridge bridge) =>
+      identical(_instance, bridge);
   final BridgeNavigationSource _navigationSource;
   final TripperNavigationAdapter _adapter;
   final TripperBleService _bleService;

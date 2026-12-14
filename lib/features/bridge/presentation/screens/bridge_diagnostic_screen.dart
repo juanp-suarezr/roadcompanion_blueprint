@@ -47,6 +47,7 @@ class _BridgeDiagnosticScreenState extends State<BridgeDiagnosticScreen>
         bridge: NavigationInstructionBridge.instance,
         bleService: FlutterBluePlusTripperService(),
         strictSourceFilter: true,
+        ownsBridge: false,
       );
       _isInternalController = true;
     }

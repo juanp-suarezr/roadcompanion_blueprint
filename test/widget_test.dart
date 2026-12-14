@@ -4,6 +4,7 @@ import 'package:road_companion/app/road_companion_app.dart';
 import 'package:road_companion/app/state/app_settings_service.dart';
 import 'package:road_companion/app/state/app_settings_state.dart';
 import 'package:road_companion/features/home/presentation/home_screen.dart';
+import 'package:road_companion/features/navigation/infrastructure/services/navigation_instruction_bridge.dart';
 import 'package:road_companion/features/navigation/presentation/navigation_screen.dart';
 import 'package:road_companion/features/placeholder/presentation/coming_soon_screen.dart';
 import 'package:road_companion/features/settings/presentation/settings_screen.dart';
@@ -34,10 +35,17 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  tearDown(() {
+    NavigationInstructionBridge.instance.stop();
+  });
+
   testWidgets(
-    'RoadCompanionApp se inicializa y muestra la pantalla principal',
+    'RoadCompanionApp se inicializa, arranca el puente global y muestra la pantalla principal',
     (WidgetTester tester) async {
       await pumpApp(tester);
+
+      // El puente unificado global debe quedar activo al iniciar la app
+      expect(NavigationInstructionBridge.instance.isActive, isTrue);
 
       // Verificación de elementos clave de la identidad REstelar
       expect(find.text('REstelar'), findsWidgets);

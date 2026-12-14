@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:road_companion/features/bridge/infrastructure/services/bridge_native_channel.dart';
 import 'package:road_companion/features/bridge/infrastructure/services/bridge_navigation_source.dart';
 import 'package:road_companion/features/bridge/presentation/state/bridge_diagnostic_controller.dart';
+import 'package:road_companion/features/navigation/domain/entities/tripper_connection_state.dart';
 import 'package:road_companion/features/navigation/domain/entities/tripper_device.dart';
 import 'package:road_companion/features/navigation/domain/services/auto_navigation_source_arbiter.dart';
 import 'package:road_companion/features/navigation/domain/services/navigation_diagnostic_logger.dart';
@@ -416,6 +417,99 @@ void main() {
           .toList();
       expect(navPackets.length, equals(1));
       expect(navPackets.first[2], equals(TripperProtocol.maneuverTurnRight));
+
+      bridge.stop();
+      await eventController.close();
+    });
+
+    test('8. BridgeDiagnosticController.dispose() y stopListening() NO detienen el singleton global NavigationInstructionBridge.instance', () async {
+      final writtenPackets = <List<int>>[];
+      await connectAndAuthenticateBle(writtenPackets);
+
+      final eventController = StreamController<Map<dynamic, dynamic>>.broadcast();
+      final nativeChannel = BridgeNativeChannel(eventChannel: _MockEventChannel(eventController.stream));
+      final navSource = BridgeNavigationSource(nativeChannel: nativeChannel, arbiter: arbiter);
+      final globalBridge = NavigationInstructionBridge(navigationSource: navSource, bleService: bleService);
+      NavigationInstructionBridge.setMockInstance(globalBridge);
+
+      // Arrancar el puente global
+      NavigationInstructionBridge.instance.start();
+      expect(NavigationInstructionBridge.instance.isActive, isTrue);
+
+      // Abrir y cerrar BridgeDiagnosticController observando el singleton global
+      final controller = BridgeDiagnosticController(
+        bridge: NavigationInstructionBridge.instance,
+        bleService: bleService,
+        strictSourceFilter: true,
+        ownsBridge: false,
+      );
+      controller.startListening();
+      controller.stopListening();
+      controller.dispose();
+
+      // El singleton global debe seguir activo tras cerrar la pantalla de diagnóstico
+      expect(NavigationInstructionBridge.instance.isActive, isTrue);
+
+      // Una notificación de Google Maps recibida después debe seguir llegando al Tripper BLE
+      final now = DateTime.now();
+      eventController.add({
+        'packageName': 'com.google.android.apps.maps',
+        'title': '250 m · Turn right',
+        'text': 'hacia Avenida Boyacá',
+        'timestamp': now.millisecondsSinceEpoch,
+        'notificationKey': '0|com.google.android.apps.maps|after_dispose',
+      });
+
+      await Future.delayed(const Duration(milliseconds: 100));
+
+      final navPackets = writtenPackets
+          .where((p) => p.length >= 3 && p[0] == 0x10 && p[1] == 0x11)
+          .toList();
+      expect(navPackets.length, equals(1));
+      expect(navPackets.first[2], equals(TripperProtocol.maneuverTurnRight));
+
+      globalBridge.stop();
+      NavigationInstructionBridge.setMockInstance(null);
+      await eventController.close();
+    });
+
+    test('9. Maniobra real 0x10 0x11 vía sendRawPacket() limpia isTestManeuverActive y actualiza estado a connected', () async {
+      final writtenPackets = <List<int>>[];
+      await connectAndAuthenticateBle(writtenPackets);
+
+      // Activar primero la maniobra de prueba manual de 500 m
+      final testSent = await bleService.sendTestMessage();
+      expect(testSent, isTrue);
+      expect(bleService.isTestManeuverActive, isTrue);
+      expect(bleService.currentState, equals(TripperConnectionState.testMessageSent));
+
+      // Recibir una maniobra real de Google Maps a través del puente
+      final eventController = StreamController<Map<dynamic, dynamic>>.broadcast();
+      final nativeChannel = BridgeNativeChannel(eventChannel: _MockEventChannel(eventController.stream));
+      final navSource = BridgeNavigationSource(nativeChannel: nativeChannel, arbiter: arbiter);
+      final bridge = NavigationInstructionBridge(navigationSource: navSource, bleService: bleService);
+      bridge.start();
+
+      final now = DateTime.now();
+      eventController.add({
+        'packageName': 'com.google.android.apps.maps',
+        'title': '350 m · Turn left',
+        'text': 'hacia Calle 100',
+        'timestamp': now.millisecondsSinceEpoch,
+        'notificationKey': '0|com.google.android.apps.maps|replace_test',
+      });
+
+      await Future.delayed(const Duration(milliseconds: 100));
+
+      expect(bleService.isTestManeuverActive, isFalse);
+      expect(bleService.currentState, equals(TripperConnectionState.connected));
+      expect(bleService.isNavScreenActive, isTrue);
+
+      final navPackets = writtenPackets
+          .where((p) => p.length >= 3 && p[0] == 0x10 && p[1] == 0x11)
+          .toList();
+      expect(navPackets.length, equals(2)); // 1 prueba + 1 maniobra real
+      expect(navPackets.last[2], equals(TripperProtocol.maneuverTurnLeft));
 
       bridge.stop();
       await eventController.close();

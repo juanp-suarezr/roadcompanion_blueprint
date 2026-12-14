@@ -93,10 +93,17 @@ class FlutterBluePlusTripperService implements TripperBleService {
   static const MethodChannel _controlChannel = MethodChannel(
     'es.estela/bridge_controls',
   );
+  static const MethodChannel _foregroundServiceChannel = MethodChannel(
+    'es.estela/tripper_foreground_service',
+  );
   static const EventChannel _gattServerEventChannel = EventChannel(
     'es.estela/tripper_gatt_server_events',
   );
   StreamSubscription? _gattServerSubscription;
+  bool _isForegroundSessionActive = false;
+
+  @visibleForTesting
+  bool enableForegroundServiceChannelInTests = false;
 
   StreamSubscription? _scanSubscription;
   StreamSubscription? _deviceStateSubscription;
@@ -270,6 +277,68 @@ class FlutterBluePlusTripperService implements TripperBleService {
       _stateController.add(state);
     }
     _log('Estado conexión BLE: ${state.displayName} (${state.name})');
+    _syncForegroundServiceForState(state);
+  }
+
+  void _syncForegroundServiceForState(TripperConnectionState state) {
+    if (state == TripperConnectionState.connected ||
+        state == TripperConnectionState.testMessageSent ||
+        state == TripperConnectionState.bidirectionalVerified) {
+      unawaited(_startForegroundSession());
+    } else if (state == TripperConnectionState.disconnected ||
+        state == TripperConnectionState.idle) {
+      unawaited(_stopForegroundSession());
+    }
+  }
+
+  Future<void> _startForegroundSession() async {
+    if (_isForegroundSessionActive) return;
+    if (kIsWeb ||
+        (!Platform.isAndroid && !enableForegroundServiceChannelInTests)) {
+      return;
+    }
+    _isForegroundSessionActive = true;
+    try {
+      final res = await _foregroundServiceChannel.invokeMethod<dynamic>(
+        'startForegroundSession',
+      );
+      if (res is Map && res['success'] == false) {
+        _isForegroundSessionActive = false;
+        _log(
+          '[FOREGROUND-SERVICE] Aviso al iniciar sesión en primer plano: ${res['message'] ?? 'rechazado por el sistema'}. La conexión BLE continúa activa.',
+        );
+      } else {
+        _log(
+          '[FOREGROUND-SERVICE] Sesión BLE en primer plano iniciada (TripperForegroundService).',
+        );
+      }
+    } catch (e) {
+      _isForegroundSessionActive = false;
+      _log(
+        '[FOREGROUND-SERVICE] No se pudo iniciar ForegroundService ($e). La conexión BLE continúa activa sin interrupción.',
+      );
+    }
+  }
+
+  Future<void> _stopForegroundSession() async {
+    if (!_isForegroundSessionActive) return;
+    _isForegroundSessionActive = false;
+    if (kIsWeb ||
+        (!Platform.isAndroid && !enableForegroundServiceChannelInTests)) {
+      return;
+    }
+    try {
+      await _foregroundServiceChannel.invokeMethod<dynamic>(
+        'stopForegroundSession',
+      );
+      _log(
+        '[FOREGROUND-SERVICE] Sesión BLE en primer plano detenida (TripperForegroundService).',
+      );
+    } catch (e) {
+      _log(
+        '[FOREGROUND-SERVICE] Aviso al detener ForegroundService: $e',
+      );
+    }
   }
 
   void _log(String message) {
@@ -546,6 +615,7 @@ class FlutterBluePlusTripperService implements TripperBleService {
   }
 
   void dispose() {
+    unawaited(_stopForegroundSession());
     _probeRetentionTimer?.cancel();
     _probeRetentionTimer = null;
     _keepAliveTimer?.cancel();
@@ -1908,12 +1978,17 @@ class FlutterBluePlusTripperService implements TripperBleService {
     }
 
     // Si la trama es de navegación (0x10 0x11), la marcamos como paquete activo para el bucle de refresco (watchdog 2s)
+    bool shouldExitTestState = false;
     if (bytes.length == 20 && bytes[0] == 0x10 && bytes[1] == 0x11) {
       final incomingHex = hex;
       final now = DateTime.now();
       _activeNavPacket = Uint8List.fromList(bytes);
       _activeNavDescription = 'TRAMA_CRUDA_PANTALLA (0x10 0x11)';
       _isNavScreenActive = true;
+      if (_isTestManeuverActive) {
+        _isTestManeuverActive = false;
+        shouldExitTestState = true;
+      }
 
       NavigationDiagnosticLogger.logCorrelatedEvent(
         step: CorrelatedBridgeTraceStep.navPacketEnqueued,
@@ -1930,6 +2005,10 @@ class FlutterBluePlusTripperService implements TripperBleService {
           _lastNavPacketSentHex == incomingHex &&
           _lastNavPacketSentTime != null &&
           now.difference(_lastNavPacketSentTime!).inMilliseconds < 400) {
+        if (shouldExitTestState &&
+            _currentState == TripperConnectionState.testMessageSent) {
+          _setState(TripperConnectionState.connected);
+        }
         return true;
       }
     } else if (bytes.length == 20 && bytes[0] == 0x50) {
@@ -1939,12 +2018,17 @@ class FlutterBluePlusTripperService implements TripperBleService {
       _isTestManeuverActive = false;
     }
 
-    return _enqueuePacket(
+    final ok = await _enqueuePacket(
       bytes,
       description: 'TRAMA_CRUDA_MANUAL',
       correlationId: eventId,
       testTxId: txId,
     );
+    if (shouldExitTestState &&
+        _currentState == TripperConnectionState.testMessageSent) {
+      _setState(TripperConnectionState.connected);
+    }
+    return ok;
   }
 
   @override

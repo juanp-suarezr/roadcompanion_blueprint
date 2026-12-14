@@ -57,6 +57,7 @@ class BridgeDiagnosticController extends ChangeNotifier {
   final CompanionNavigationStateMachine _stateMachine;
   final AutoNavigationSourceArbiter _arbiter;
   final NavigationInstructionBridge _bridge;
+  final bool _ownsBridge;
 
   BridgePermissionStatus _permissionStatus = BridgePermissionStatus.unknown;
   bool _isListening = false;
@@ -83,6 +84,7 @@ class BridgeDiagnosticController extends ChangeNotifier {
     bool strictSourceFilter = false,
     AutoNavigationSourceArbiter? arbiter,
     NavigationInstructionBridge? bridge,
+    bool? ownsBridge,
   }) : _bridge = bridge ??
            (nativeChannel != null || arbiter != null || bleService != null
                ? NavigationInstructionBridge(
@@ -93,6 +95,13 @@ class BridgeDiagnosticController extends ChangeNotifier {
                    bleService: bleService ?? FlutterBluePlusTripperService(),
                  )
                : NavigationInstructionBridge.instance),
+       _ownsBridge =
+           ownsBridge ??
+           (bridge != null
+               ? !NavigationInstructionBridge.isGlobalInstance(bridge)
+               : (nativeChannel != null ||
+                     arbiter != null ||
+                     bleService != null)),
        _nativeChannel = nativeChannel ??
            (bridge?.navigationSource.nativeChannel ?? BridgeNativeChannel()),
        _parser = parser ?? const NavigationInstructionParser(),
@@ -339,13 +348,19 @@ class BridgeDiagnosticController extends ChangeNotifier {
     }
   }
 
-  /// Detiene la suscripción de eventos observados.
+  /// Detiene la suscripción de eventos observados por el controlador.
+  ///
+  /// Nunca detiene el singleton global [NavigationInstructionBridge.instance];
+  /// solo invoca `_bridge.stop()` si el controlador es dueño de una instancia
+  /// aislada (p. ej. en pruebas unitarias).
   void stopListening() {
     _rawEventsSub?.cancel();
     _rawEventsSub = null;
     _bridgeEventsSub?.cancel();
     _bridgeEventsSub = null;
-    _bridge.stop();
+    if (_ownsBridge && !NavigationInstructionBridge.isGlobalInstance(_bridge)) {
+      _bridge.stop();
+    }
     _isListening = false;
     notifyListeners();
   }
