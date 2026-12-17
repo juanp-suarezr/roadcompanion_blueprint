@@ -43,6 +43,7 @@ class BridgeNavigationSource {
   DateTime? _lastEventTimestamp;
   BridgeSourceType? _allowedSource;
   bool _externalEnabled;
+  bool _hasNoRecentUpdates = false;
 
   BridgeNavigationSource({
     BridgeNativeChannel? nativeChannel,
@@ -85,6 +86,10 @@ class BridgeNavigationSource {
 
   /// Indica si la captura de fuentes externas está habilitada (false cuando se elige navegación interna).
   bool get externalEnabled => _externalEnabled;
+
+  /// Marca diagnóstica que indica si la notificación activa lleva tiempo sin cambios de texto
+  /// (no cancela ni detiene la navegación activa hacia el Tripper).
+  bool get hasNoRecentUpdates => _hasNoRecentUpdates;
 
   /// Habilita o deshabilita por completo la recepción de notificaciones externas (ej. al elegir fuente interna).
   Future<void> setExternalEnabled(bool enabled) async {
@@ -149,6 +154,7 @@ class BridgeNavigationSource {
   /// Invalida manualmente el estado actual (por ejemplo, al cambiar a navegación interna).
   void clearActiveInstruction() {
     _stalenessTimer?.cancel();
+    _hasNoRecentUpdates = false;
     _lastInstruction = null;
     _lastEventTimestamp = null;
     _arbiter.reset();
@@ -179,6 +185,7 @@ class BridgeNavigationSource {
   /// Detiene la escucha y libera recursos.
   void stop() {
     _stalenessTimer?.cancel();
+    _hasNoRecentUpdates = false;
     _subscription?.cancel();
     _subscription = null;
   }
@@ -306,6 +313,7 @@ class BridgeNavigationSource {
         );
         if (arbiterResult.shouldStopBleNavigation) {
           _stalenessTimer?.cancel();
+          _hasNoRecentUpdates = false;
           final stale = arbiterResult.instruction ??
               _lastInstruction?.asStale(
                 discardReason: arbiterResult.reason,
@@ -337,6 +345,7 @@ class BridgeNavigationSource {
       }
 
       _stalenessTimer?.cancel();
+      _hasNoRecentUpdates = false;
       if (_lastInstruction == null) {
         NavigationDiagnosticLogger.logCorrelatedEvent(
           step: CorrelatedBridgeTraceStep.instructionRejected,
@@ -636,44 +645,21 @@ class BridgeNavigationSource {
 
   void _scheduleStalenessExpiration(BridgeNavigationInstruction instruction) {
     _stalenessTimer?.cancel();
+    _hasNoRecentUpdates = false;
     final timeout = staleDuration ?? const Duration(seconds: 45);
     _stalenessTimer = Timer(timeout, () {
-      if (_allowedSource == null) {
-        final timeoutRes = _arbiter.checkTimeouts();
-        if (timeoutRes != null) {
-          if (timeoutRes.action == AutoArbitrationAction.fallbackActivated) {
-            _lastInstruction = timeoutRes.instruction;
-            _scheduleStalenessExpiration(timeoutRes.instruction!);
-            if (!_instructionController.isClosed &&
-                timeoutRes.instruction != null) {
-              _instructionController.add(timeoutRes.instruction!);
-            }
-          } else if (timeoutRes.shouldStopBleNavigation) {
-            _lastInstruction = timeoutRes.instruction;
-            if (!_instructionController.isClosed &&
-                timeoutRes.instruction != null) {
-              _instructionController.add(timeoutRes.instruction!);
-            }
-          }
-        }
-        return;
-      }
-
+      // Marca exclusivamente diagnóstica ("sin cambios recientes"):
+      // en tramos rectos o detenciones en semáforo, Google Maps/Waze mantiene la
+      // misma notificación sin cambiar de texto durante >45s. No debe marcarse
+      // como STALE ni emitir CLEAR_NAV / stopNavigation hasta isRemoved == true.
       if (_lastInstruction == instruction && !_lastInstruction!.isStale) {
-        final stale = instruction.asStale(
-          discardReason:
-              'Instrucción expirada por inactividad (${timeout.inSeconds}s sin actualizar)',
-        );
-        _lastInstruction = stale;
+        _hasNoRecentUpdates = true;
         NavigationDiagnosticLogger.logPipeline(
           stage: DiagnosticPipelineStage.l2ParsedEvent,
           source: instruction.source.displayName,
           summary:
-              'EXPIRADO [STALE_TIMEOUT]: Instrucción marcada como obsoleta tras ${timeout.inSeconds}s sin actualización',
+              'DIAGNÓSTICO [SIN_CAMBIOS_RECIENTES]: ${timeout.inSeconds}s sin cambios en la notificación activa; maniobra vigente conservada hasta isRemoved=true',
         );
-        if (!_instructionController.isClosed) {
-          _instructionController.add(stale);
-        }
       }
     });
   }

@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 import 'package:flutter_blue_plus_platform_interface/flutter_blue_plus_platform_interface.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:road_companion/features/bridge/domain/entities/bridge_source_type.dart';
 import 'package:road_companion/features/bridge/infrastructure/services/bridge_native_channel.dart';
 import 'package:road_companion/features/bridge/infrastructure/services/bridge_navigation_source.dart';
 import 'package:road_companion/features/bridge/presentation/state/bridge_diagnostic_controller.dart';
@@ -327,7 +328,7 @@ void main() {
       await eventController.close();
     });
 
-    test('6. Instrucción expirada / stale no se retransmite al reconectar BLE', () async {
+    test('6. Instrucción retirada (isRemoved=true / stale) no se retransmite al reconectar BLE', () async {
       final writtenPackets = <List<int>>[];
       bleService.testCharacteristicWriter = (bytes, {required withoutResponse}) async {
         writtenPackets.add(bytes);
@@ -347,24 +348,36 @@ void main() {
       bridge.start();
 
       // Evento emitido cuando BLE no está listo
-      final oldTime = DateTime.now().subtract(const Duration(minutes: 5));
+      final eventTime = DateTime.now();
       eventController.add({
         'packageName': 'com.google.android.apps.maps',
         'title': '300 m · Turn left',
         'text': 'hacia Carrera 10',
-        'timestamp': oldTime.millisecondsSinceEpoch,
+        'notificationKey': '0|com.google.android.apps.maps|offline_removed',
+        'timestamp': eventTime.millisecondsSinceEpoch,
       });
+      await Future.delayed(const Duration(milliseconds: 80));
 
-      await Future.delayed(const Duration(milliseconds: 100));
+      // Sin isRemoved=true, la instrucción sigue vigente más allá de staleDuration
+      expect(navSource.lastInstruction?.isStale, isFalse);
 
-      // La instrucción expiró por staleDuration
+      // Ahora la notificación se elimina explícitamente antes de reconectar BLE
+      eventController.add({
+        'packageName': 'com.google.android.apps.maps',
+        'notificationKey': '0|com.google.android.apps.maps|offline_removed',
+        'timestamp': eventTime.add(const Duration(milliseconds: 100)).millisecondsSinceEpoch,
+        'isRemoved': true,
+      });
+      await Future.delayed(const Duration(milliseconds: 50));
+
+      // Al recibirse isRemoved=true, pasa a stale
       expect(navSource.lastInstruction?.isStale, isTrue);
 
       // Ahora BLE se conecta y pasa a listo
       await connectAndAuthenticateBle(writtenPackets);
       await Future.delayed(const Duration(milliseconds: 50));
 
-      // No debe retransmitirse porque está stale (no debe haber tramas de navegación 0x10 0x11)
+      // No debe retransmitirse porque fue retirada (stale)
       final navPackets = writtenPackets
           .where((p) => p.length >= 3 && p[0] == 0x10 && p[1] == 0x11)
           .toList();
@@ -510,6 +523,76 @@ void main() {
           .toList();
       expect(navPackets.length, equals(2)); // 1 prueba + 1 maniobra real
       expect(navPackets.last[2], equals(TripperProtocol.maneuverTurnLeft));
+
+      bridge.stop();
+      await eventController.close();
+    });
+
+    test('10. Notificación activa persiste más allá de staleDuration (>45s) sin disparar CLEAR_NAV ni stopNavigation hasta isRemoved=true', () async {
+      final writtenPackets = <List<int>>[];
+      await connectAndAuthenticateBle(writtenPackets);
+      writtenPackets.clear();
+
+      final eventController = StreamController<Map<dynamic, dynamic>>.broadcast();
+      final nativeChannel = BridgeNativeChannel(eventChannel: _MockEventChannel(eventController.stream));
+      final navSource = BridgeNavigationSource(
+        nativeChannel: nativeChannel,
+        arbiter: arbiter,
+        staleDuration: const Duration(milliseconds: 50),
+      );
+      final bridge = NavigationInstructionBridge(navigationSource: navSource, bleService: bleService);
+      bridge.start();
+
+      final now = DateTime.now();
+      eventController.add({
+        'packageName': 'com.google.android.apps.maps',
+        'title': '550 m · Turn right',
+        'text': 'hacia Autopista Sur',
+        'notificationKey': '0|com.google.android.apps.maps|straight_segment',
+        'timestamp': now.millisecondsSinceEpoch,
+      });
+
+      // Esperar más allá de staleDuration simulando un tramo recto > 45 s sin cambio de texto
+      await Future.delayed(const Duration(milliseconds: 160));
+
+      // La maniobra sigue activa: NO se marcó stale, NO hubo CLEAR_NAV ni stopNavigation (CMD_SET_TIME 0x50)
+      expect(navSource.lastInstruction, isNotNull);
+      expect(navSource.lastInstruction!.isStale, isFalse);
+      expect(navSource.hasNoRecentUpdates, isTrue);
+      expect(arbiter.activeSource, equals(BridgeSourceType.googleMaps));
+      expect(bleService.isNavScreenActive, isTrue);
+      expect(
+        writtenPackets.any((p) => p.length == 20 && p[0] == 0x50),
+        isFalse,
+        reason: 'No debe regresar a modo reloj mientras la notificación de Google Maps siga activa',
+      );
+      expect(
+        bleService.diagnosticLogs.any((l) => l.contains('[CLEAR_NAV]')),
+        isFalse,
+      );
+
+      // Solo al recibir isRemoved=true se limpia la navegación y se ejecuta stopNavigation()
+      eventController.add({
+        'packageName': 'com.google.android.apps.maps',
+        'notificationKey': '0|com.google.android.apps.maps|straight_segment',
+        'timestamp': now.add(const Duration(seconds: 60)).millisecondsSinceEpoch,
+        'isRemoved': true,
+      });
+
+      await Future.delayed(const Duration(milliseconds: 80));
+
+      expect(navSource.lastInstruction!.isStale, isTrue);
+      expect(arbiter.activeSource, isNull);
+      expect(bleService.isNavScreenActive, isFalse);
+      expect(
+        writtenPackets.any((p) => p.length == 20 && p[0] == 0x50),
+        isTrue,
+        reason: 'Al eliminarse la notificación (isRemoved=true) debe ejecutarse stopNavigation()',
+      );
+      expect(
+        bleService.diagnosticLogs.any((l) => l.contains('[CLEAR_NAV]')),
+        isTrue,
+      );
 
       bridge.stop();
       await eventController.close();

@@ -310,9 +310,9 @@ void main() {
       },
     );
 
-    // 5. Expiración de Waze
+    // 5. Persistencia de fuente activa más allá de 45s hasta isRemoved == true
     test(
-      '5. Expiración de Waze por inactividad (>45s) permite fallback o estado sin navegación',
+      '5. Notificación activa de Waze persiste más allá de 45s sin cancelar navegación y solo limpia al recibir isRemoved=true',
       () {
         final waze = makeInstruction(
           source: BridgeSourceType.waze,
@@ -324,15 +324,50 @@ void main() {
         arbiter.processInstruction(waze, correlationId: 'waze_exp_1');
         expect(arbiter.activeSource, equals(BridgeSourceType.waze));
 
-        // Verificar que el estado de Waze expira pasados 46 segundos
+        // Pasados 46 segundos sin cambios de texto, la ruta sigue activa (no expira automáticamente)
         final wazeState = arbiter.getSourceState(BridgeSourceType.waze);
         expect(
           wazeState?.isUnexpired(
             now: baseTime.add(const Duration(seconds: 46)),
             maxAge: const Duration(seconds: 45),
           ),
+          isTrue,
+        );
+        // La marca diagnóstica de actualización reciente sí refleja >45s sin cambios
+        expect(
+          wazeState?.hasRecentUpdate(
+            now: baseTime.add(const Duration(seconds: 46)),
+            maxAge: const Duration(seconds: 45),
+          ),
           isFalse,
         );
+        // checkTimeouts() no debe detener BLE ni limpiar la fuente activa
+        expect(
+          arbiter.checkTimeouts(now: baseTime.add(const Duration(seconds: 46))),
+          isNull,
+        );
+        expect(arbiter.activeSource, equals(BridgeSourceType.waze));
+        expect(arbiter.currentActiveInstruction, equals(waze));
+
+        // Solo cuando Android reporta isRemoved == true se finaliza la navegación
+        final removal = makeInstruction(
+          source: BridgeSourceType.waze,
+          maneuver: ManeuverType.unknown,
+          distanceMeters: 0,
+          rawText: '',
+          status: BridgeInstructionStatus.stale,
+          timestamp: baseTime.add(const Duration(seconds: 50)),
+          isRemoved: true,
+        );
+        final res = arbiter.processInstruction(
+          removal,
+          correlationId: 'waze_exp_removed',
+          isRemoved: true,
+        );
+        expect(res.action, equals(AutoArbitrationAction.sourceEnded));
+        expect(res.shouldStopBleNavigation, isTrue);
+        expect(arbiter.activeSource, isNull);
+        expect(arbiter.currentActiveInstruction, isNull);
       },
     );
 

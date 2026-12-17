@@ -54,15 +54,25 @@ class ExternalSourceState {
     this.hasActiveRoute = false,
   });
 
+  /// Indica si la fuente mantiene una ruta externa activa (no eliminada por Android).
+  ///
+  /// Una notificación activa de navegación no caduca por tiempo sin cambios de texto
+  /// (p. ej. tramos rectos o detenciones en semáforo); solo finaliza ante `isRemoved == true`.
   bool isUnexpired({
     DateTime? now,
     Duration maxAge = const Duration(seconds: 45),
   }) {
-    if (!hasActiveRoute ||
-        latestValidInstruction == null ||
-        latestValidTimestamp == null) {
-      return false;
-    }
+    return hasActiveRoute &&
+        latestValidInstruction != null &&
+        latestValidTimestamp != null;
+  }
+
+  /// Indicador diagnóstico para saber si hubo actualización reciente dentro de [maxAge].
+  bool hasRecentUpdate({
+    DateTime? now,
+    Duration maxAge = const Duration(seconds: 45),
+  }) {
+    if (!isUnexpired()) return false;
     final currentTime = now ?? DateTime.now();
     return currentTime.difference(latestValidTimestamp!) <= maxAge;
   }
@@ -603,91 +613,16 @@ class AutoNavigationSourceArbiter {
     }
   }
 
-  /// Verifica expiración por inactividad de las fuentes.
+  /// Verifica el estado temporal de las fuentes activas sin cancelar navegación vigente.
+  ///
+  /// Mientras la notificación externa no sea eliminada explícitamente (`isRemoved == true`),
+  /// la última maniobra válida permanece activa más allá de [stalenessTimeout] para no
+  /// devolver el Tripper Pod al modo reloj en tramos rectos o detenciones.
   AutoArbitrationResult? checkTimeouts({DateTime? now}) {
     if (_activeSource == null) return null;
-    final currentTime = now ?? DateTime.now();
     final activeState = _sources[_activeSource];
-
-    if (activeState == null ||
-        !activeState.isUnexpired(now: currentTime, maxAge: stalenessTimeout)) {
-      final prev = _activeSource;
-      final expiredInstruction = _currentActiveInstruction;
-
-      NavigationDiagnosticLogger.logCorrelatedEvent(
-        step: CorrelatedBridgeTraceStep.sourceInstructionExpired,
-        eventId: 'timeout@${currentTime.millisecondsSinceEpoch}',
-        source: prev?.packageName ?? 'unknown',
-        availableContent: expiredInstruction?.rawText ?? '',
-        result: 'source_expired',
-        transitionReason:
-            'Sin actualizaciones en ${stalenessTimeout.inSeconds}s',
-        timestamp: currentTime,
-      );
-
-      // Comprobar si la otra fuente está activa y vigente
-      final alternative = prev == BridgeSourceType.waze
-          ? BridgeSourceType.googleMaps
-          : BridgeSourceType.waze;
-      final altState = _sources[alternative];
-
-      if (altState != null &&
-          altState.isUnexpired(now: currentTime, maxAge: stalenessTimeout)) {
-        _activeSource = alternative;
-        _currentActiveInstruction = altState.latestValidInstruction;
-
-        final reason =
-            '${prev?.displayName} expiró. Fallback activado hacia ${alternative.displayName}';
-        NavigationDiagnosticLogger.logCorrelatedEvent(
-          step: CorrelatedBridgeTraceStep.sourceFallbackActivated,
-          eventId: 'timeout_fallback@${currentTime.millisecondsSinceEpoch}',
-          source: alternative.packageName,
-          availableContent: _currentActiveInstruction?.rawText ?? '',
-          result: 'fallback_activated',
-          previousSource: prev?.displayName,
-          newSource: alternative.displayName,
-          maneuver: _currentActiveInstruction?.maneuverType.name,
-          distanceMeters: _currentActiveInstruction?.distanceMeters,
-          transitionReason: reason,
-          timestamp: currentTime,
-        );
-
-        return AutoArbitrationResult(
-          action: AutoArbitrationAction.fallbackActivated,
-          reason: reason,
-          traceStep: CorrelatedBridgeTraceStep.sourceFallbackActivated,
-          previousSource: prev,
-          newSource: alternative,
-          instruction: _currentActiveInstruction,
-        );
-      } else {
-        _activeSource = null;
-        _currentActiveInstruction = null;
-
-        final reason =
-            '${prev?.displayName} expiró y no hay alternativa activa: sin navegación';
-        NavigationDiagnosticLogger.logCorrelatedEvent(
-          step: CorrelatedBridgeTraceStep.sourceNoActiveNavigation,
-          eventId: 'timeout_ended@${currentTime.millisecondsSinceEpoch}',
-          source: prev?.packageName ?? 'unknown',
-          availableContent: 'Todas las fuentes expiraron',
-          result: 'no_active_navigation',
-          previousSource: prev?.displayName,
-          newSource: 'none',
-          transitionReason: reason,
-          timestamp: currentTime,
-        );
-
-        final stale = expiredInstruction?.asStale(discardReason: reason);
-        return AutoArbitrationResult(
-          action: AutoArbitrationAction.expired,
-          reason: reason,
-          traceStep: CorrelatedBridgeTraceStep.sourceNoActiveNavigation,
-          previousSource: prev,
-          newSource: null,
-          instruction: stale,
-        );
-      }
+    if (activeState == null || !activeState.hasActiveRoute) {
+      return null;
     }
     return null;
   }
