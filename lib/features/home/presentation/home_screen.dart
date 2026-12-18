@@ -7,11 +7,14 @@ import '../../../core/widgets/road_header.dart';
 import '../../navigation/infrastructure/services/flutter_blue_plus_tripper_service.dart';
 import '../../navigation/presentation/navigation_screen.dart';
 import '../../navigation/presentation/screens/tripper_diagnostic_screen.dart';
+import '../../navigation/presentation/widgets/tripper_quick_reconnect_card.dart';
 import '../../placeholder/presentation/coming_soon_screen.dart';
 import '../../settings/presentation/settings_screen.dart';
 import '../../itinerary/presentation/screens/quick_navigation_screen.dart';
 import '../../itinerary/presentation/screens/trip_planner_screen.dart';
 import '../../bridge/presentation/screens/bridge_diagnostic_screen.dart';
+import '../../entitlements/presentation/screens/estela_pro_paywall_screen.dart';
+import '../../fuel_tracker/presentation/screens/fuel_tracker_screen.dart';
 import '../../../core/widgets/app_build_info_widget.dart';
 import 'widgets/external_display_banner.dart';
 import 'widgets/ready_to_ride_card.dart';
@@ -63,6 +66,7 @@ class HomeScreen extends StatelessWidget {
                       ),
                     ),
                   ),
+                  const HomeTripperQuickReconnectSection(),
                   const SizedBox(height: 24.0),
 
                   // 4. Sección de accesos rápidos
@@ -112,6 +116,15 @@ class HomeScreen extends StatelessWidget {
                     subtitle: 'Ruta multiparada y exportación a Maps / Waze',
                     onTap: () =>
                         _navigateTo(context, const TripPlannerScreen()),
+                  ),
+                  const SizedBox(height: 10.0),
+
+                  QuickActionCard(
+                    icon: Icons.local_gas_station_outlined,
+                    title: 'Combustible',
+                    subtitle: 'Registra tanqueadas, odómetro y consumo real',
+                    onTap: () =>
+                        _navigateTo(context, const FuelTrackerScreen()),
                   ),
                   const SizedBox(height: 10.0),
 
@@ -169,6 +182,16 @@ class HomeScreen extends StatelessWidget {
                         'Sincronización de notificaciones externas y estado del puente Tripper',
                     onTap: () =>
                         _navigateTo(context, const BridgeDiagnosticScreen()),
+                  ),
+                  const SizedBox(height: 10.0),
+
+                  QuickActionCard(
+                    icon: Icons.workspace_premium_outlined,
+                    title: 'Estela Pro',
+                    subtitle:
+                        'Reconexión automática, analítica y prueba gratis de 7 días',
+                    onTap: () =>
+                        _navigateTo(context, const EstelaProPaywallScreen()),
                   ),
                   const SizedBox(height: 18.0),
                   const Center(child: AppBuildInfoWidget()),

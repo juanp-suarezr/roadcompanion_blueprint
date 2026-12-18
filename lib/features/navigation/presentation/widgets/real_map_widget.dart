@@ -13,7 +13,7 @@ import 'real_map_tile_config.dart';
 /// Si se configura una clave CARTO (vía `--dart-define=CARTO_API_KEY=...` o [cartoApiKey]),
 /// renderiza el tema oscuro CartoDB Dark Matter. Si no se provee clave, conmuta automáticamente
 /// a las teselas estándar de OpenStreetMap para evitar marcas de agua y garantizar un mapa 100% funcional.
-class RealMapWidget extends StatelessWidget {
+class RealMapWidget extends StatefulWidget {
   final MapController mapController;
   final LatLng initialCenter;
   final double initialZoom;
@@ -55,24 +55,40 @@ class RealMapWidget extends StatelessWidget {
   });
 
   @override
+  State<RealMapWidget> createState() => _RealMapWidgetState();
+}
+
+class _RealMapWidgetState extends State<RealMapWidget> {
+  final NetworkTileProvider _tileProvider = NetworkTileProvider();
+
+  @override
+  void dispose() {
+    _tileProvider.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
 
     // Convertir coordenadas de dominio a LatLng de latlong2
-    final polylinePoints = routeGeometry != null && routeGeometry!.isNotEmpty
-        ? routeGeometry!.map((c) => LatLng(c.latitude, c.longitude)).toList()
+    final polylinePoints =
+        widget.routeGeometry != null && widget.routeGeometry!.isNotEmpty
+        ? widget.routeGeometry!
+              .map((c) => LatLng(c.latitude, c.longitude))
+              .toList()
         : <LatLng>[];
 
     final markers = <Marker>[];
 
     // 1. Marcador de Destino
-    if (destinationCoordinates != null) {
+    if (widget.destinationCoordinates != null) {
       markers.add(
         Marker(
           point: LatLng(
-            destinationCoordinates!.latitude,
-            destinationCoordinates!.longitude,
+            widget.destinationCoordinates!.latitude,
+            widget.destinationCoordinates!.longitude,
           ),
           width: 44.0,
           height: 44.0,
@@ -102,10 +118,10 @@ class RealMapWidget extends StatelessWidget {
     }
 
     // 2. Marcador del motociclista en tiempo real (Rider)
-    if (riderPosition != null) {
+    if (widget.riderPosition != null) {
       final riderLatLng = LatLng(
-        riderPosition!.latitude,
-        riderPosition!.longitude,
+        widget.riderPosition!.latitude,
+        widget.riderPosition!.longitude,
       );
 
       markers.add(
@@ -114,21 +130,22 @@ class RealMapWidget extends StatelessWidget {
           width: 50.0,
           height: 50.0,
           child: _RiderLocationMarker(
-            heading: riderHeading,
-            accuracyMeters: accuracyMeters,
+            heading: widget.riderHeading,
+            accuracyMeters: widget.accuracyMeters,
           ),
         ),
       );
     }
 
     // 3. Marcadores adicionales (POIs, paradas intermedias, origen)
-    if (additionalMarkers != null && additionalMarkers!.isNotEmpty) {
-      markers.addAll(additionalMarkers!);
+    if (widget.additionalMarkers != null &&
+        widget.additionalMarkers!.isNotEmpty) {
+      markers.addAll(widget.additionalMarkers!);
     }
 
     final tileConfig = RealMapTileConfig(
-      provider: tileProvider,
-      customCartoApiKey: cartoApiKey,
+      provider: widget.tileProvider,
+      customCartoApiKey: widget.cartoApiKey,
       isDark: isDark,
     );
 
@@ -180,34 +197,37 @@ class RealMapWidget extends StatelessWidget {
       children: [
         // Mapa interactivo real
         FlutterMap(
-          mapController: mapController,
+          mapController: widget.mapController,
           options: MapOptions(
-            initialCenter: riderPosition != null
-                ? LatLng(riderPosition!.latitude, riderPosition!.longitude)
-                : initialCenter,
-            initialZoom: initialZoom,
+            initialCenter: widget.riderPosition != null
+                ? LatLng(
+                    widget.riderPosition!.latitude,
+                    widget.riderPosition!.longitude,
+                  )
+                : widget.initialCenter,
+            initialZoom: widget.initialZoom,
             minZoom: 4.0,
             maxZoom: 19.0,
             interactionOptions: const InteractionOptions(
               flags: InteractiveFlag.all,
             ),
-            onTap: onTap,
-            onLongPress: onLongPress,
+            onTap: widget.onTap,
+            onLongPress: widget.onLongPress,
           ),
           children: [
             // Capa de teselas cartográficas (CartoDB Dark Matter / OSM estándar)
             TileLayer(
               urlTemplate: tileConfig.tileUrl,
               subdomains: tileConfig.subdomains,
-              userAgentPackageName: 'app.roadcompanion.restelar',
-              tileProvider: NetworkTileProvider(),
+              userAgentPackageName: 'com.example.road_companion',
+              tileProvider: _tileProvider,
             ),
 
             // Capa de polilíneas de rutas alternativas (estilo atenuado/secundario)
-            if (alternativeGeometries != null &&
-                alternativeGeometries!.isNotEmpty) ...[
+            if (widget.alternativeGeometries != null &&
+                widget.alternativeGeometries!.isNotEmpty) ...[
               PolylineLayer(
-                polylines: alternativeGeometries!
+                polylines: widget.alternativeGeometries!
                     .where((geom) => geom.isNotEmpty)
                     .map(
                       (geom) => Polyline(
@@ -308,18 +328,18 @@ class RealMapWidget extends StatelessWidget {
         // Controles de zoom y centrado sobre el mapa
         Positioned(
           right: 14.0,
-          bottom: controlsBottomOffset,
+          bottom: widget.controlsBottomOffset,
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
               // Botón Recentrar en mi ubicación GPS
-              if (onRecenter != null) ...[
+              if (widget.onRecenter != null) ...[
                 _buildMapFloatingButton(
                   icon: Icons.my_location,
                   tooltip: 'Centrar en mi ubicación',
-                  onPressed: onRecenter!,
+                  onPressed: widget.onRecenter!,
                   isDark: isDark,
-                  isHighlighted: riderPosition != null,
+                  isHighlighted: widget.riderPosition != null,
                 ),
                 const SizedBox(height: 10.0),
               ],
@@ -329,8 +349,11 @@ class RealMapWidget extends StatelessWidget {
                 icon: Icons.add,
                 tooltip: 'Acercar',
                 onPressed: () {
-                  final zoom = mapController.camera.zoom;
-                  mapController.move(mapController.camera.center, zoom + 1);
+                  final zoom = widget.mapController.camera.zoom;
+                  widget.mapController.move(
+                    widget.mapController.camera.center,
+                    zoom + 1,
+                  );
                 },
                 isDark: isDark,
               ),
@@ -341,8 +364,11 @@ class RealMapWidget extends StatelessWidget {
                 icon: Icons.remove,
                 tooltip: 'Alejar',
                 onPressed: () {
-                  final zoom = mapController.camera.zoom;
-                  mapController.move(mapController.camera.center, zoom - 1);
+                  final zoom = widget.mapController.camera.zoom;
+                  widget.mapController.move(
+                    widget.mapController.camera.center,
+                    zoom - 1,
+                  );
                 },
                 isDark: isDark,
               ),

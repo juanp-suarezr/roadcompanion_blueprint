@@ -595,5 +595,118 @@ void main() {
         );
       },
     );
+
+    test(
+      '14. searchNearbyCategory conserva resultados parciales cuando un paso posterior responde HTTP 429',
+      () async {
+        final userGps = Coordinates(4.8133, -75.6961);
+        var callCount = 0;
+
+        final mockClient = MockClient((request) async {
+          callCount++;
+          if (callCount == 1) {
+            return http.Response(
+              jsonEncode([
+                {
+                  'place_id': 701,
+                  'name': 'EDS Terpel Paso 1',
+                  'display_name': 'EDS Terpel Paso 1, Pereira, Risaralda',
+                  'lat': '4.8142',
+                  'lon': '-75.6952',
+                  'type': 'fuel',
+                },
+              ]),
+              200,
+              headers: {'content-type': 'application/json'},
+            );
+          }
+          // Paso 2 (~15 km) devuelve HTTP 429
+          return http.Response('Too Many Requests', 429);
+        });
+
+        final service = NominatimGeocodingService(
+          client: mockClient,
+          minRequestInterval: Duration.zero,
+        );
+        final results = await service.searchNearbyCategory(
+          category: 'fuel',
+          center: userGps,
+        );
+
+        expect(callCount, equals(2));
+        expect(results.length, equals(1));
+        expect(results.first.title, equals('EDS Terpel Paso 1'));
+      },
+    );
+
+    test(
+      '15. Caché en memoria reutiliza resultados en búsquedas repetidas sin emitir una segunda petición HTTP',
+      () async {
+        var httpCalls = 0;
+        final mockClient = MockClient((request) async {
+          httpCalls++;
+          return http.Response(
+            jsonEncode([
+              {
+                'place_id': 801,
+                'name': 'Salento',
+                'display_name': 'Salento, Quindío, Colombia',
+                'lat': '4.6378',
+                'lon': '-75.5703',
+                'type': 'town',
+              },
+            ]),
+            200,
+            headers: {'content-type': 'application/json'},
+          );
+        });
+
+        final service = NominatimGeocodingService(
+          client: mockClient,
+          minRequestInterval: Duration.zero,
+        );
+
+        final first = await service.search('  Salento  ');
+        final second = await service.search('salento');
+
+        expect(httpCalls, equals(1));
+        expect(first.length, equals(1));
+        expect(second.length, equals(1));
+        expect(second.first.title, equals('Salento'));
+      },
+    );
+
+    test(
+      '16. Respeta el intervalo mínimo de 1000 ms entre solicitudes consecutivas a Nominatim',
+      () async {
+        final timestamps = <DateTime>[];
+        final mockClient = MockClient((request) async {
+          timestamps.add(DateTime.now());
+          return http.Response(
+            jsonEncode([
+              {
+                'place_id': timestamps.length,
+                'name': 'Destino ${timestamps.length}',
+                'display_name': 'Destino ${timestamps.length}, Colombia',
+                'lat': '5.0688',
+                'lon': '-75.5174',
+                'type': 'town',
+              },
+            ]),
+            200,
+            headers: {'content-type': 'application/json'},
+          );
+        });
+
+        final service = NominatimGeocodingService(client: mockClient);
+
+        await service.search('Pereira');
+        await service.search('Armenia');
+
+        expect(timestamps.length, equals(2));
+        final elapsedMs = timestamps[1].difference(timestamps[0]).inMilliseconds;
+        expect(elapsedMs, greaterThanOrEqualTo(950));
+      },
+    );
   });
 }

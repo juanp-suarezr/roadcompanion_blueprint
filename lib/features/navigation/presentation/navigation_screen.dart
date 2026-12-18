@@ -9,7 +9,6 @@ import '../../../app/theme/app_colors.dart';
 import '../../../core/widgets/storm_badge.dart';
 import '../../../../domain/entities/coordinates.dart';
 import '../../../../domain/entities/maneuver.dart';
-import '../../../../domain/entities/maneuver_type.dart';
 import '../../../../domain/entities/route_progress.dart';
 import '../../../../domain/services/route_progress_calculator.dart';
 import '../domain/entities/calculated_route.dart';
@@ -33,9 +32,7 @@ import '../infrastructure/services/flutter_tts_voice_navigation_service.dart';
 import '../domain/entities/gpx_tracking_status.dart';
 import '../domain/entities/road_curvature.dart';
 import '../domain/entities/tripper_connection_state.dart';
-import '../domain/entities/tripper_maneuver_payload.dart';
 import '../domain/services/tripper_ble_service.dart';
-import '../domain/services/tripper_protocol.dart';
 import '../infrastructure/services/flutter_blue_plus_tripper_service.dart';
 import '../infrastructure/services/internal_navigation_session_manager.dart';
 import 'screens/tripper_diagnostic_screen.dart';
@@ -169,10 +166,6 @@ class NavigationScreenState extends State<NavigationScreen>
   String? _recalculationErrorMessage;
   DateTime? _lastRecalculationAttempt;
   bool _followRiderOnMap = true;
-  int? _lastBleStepIndex;
-  ManeuverType? _lastBleManeuverType;
-  int? _lastBleDistanceMeters;
-  DateTime? _lastBleSentAt;
   StreamSubscription<TripperConnectionState>? _bleStateSubscription;
 
   @visibleForTesting
@@ -352,40 +345,10 @@ class NavigationScreenState extends State<NavigationScreen>
   }
 
   void _onBleStateChanged(TripperConnectionState state) {
-    if (state.isReadyForNavigation && _isNavigatingCalculatedRoute) {
-      _lastBleStepIndex = null;
-      _lastBleManeuverType = null;
-      _lastBleDistanceMeters = null;
-      _lastBleSentAt = null;
-
-      final selectedSource =
-          AppSettingsScope.maybeOf(context)?.selectedNavigationSource ??
-          SelectedNavigationSourceType.auto;
-      final isAllowedSource =
-          selectedSource == SelectedNavigationSourceType.internal ||
-          selectedSource == SelectedNavigationSourceType.auto;
-      if (isAllowedSource) {
-        final step = _resolveCurrentManeuverStep();
-        if (step != null) {
-          final opcode = TripperProtocol.mapManeuverToTripperCode(
-            step.activeManeuver.type,
-          );
-          if (opcode != null) {
-            final distRounded = step.distanceToManeuverMeters.round();
-            _lastBleStepIndex = step.maneuverIndex;
-            _lastBleManeuverType = step.activeManeuver.type;
-            _lastBleDistanceMeters = distRounded;
-            _lastBleSentAt = DateTime.now();
-            _tripperBleService.sendManeuver(
-              TripperManeuverPayload.fromManeuver(
-                type: step.activeManeuver.type,
-                distanceMeters: distRounded,
-                nextStreet: step.activeManeuver.roadName ?? '',
-              ),
-            );
-          }
-        }
-      }
+    // El despacho BLE ante reconexión durante navegación interna activa
+    // pertenece exclusivamente a InternalNavigationSessionManager.
+    if (InternalNavigationSessionManager.instance.isNavigating) {
+      return;
     }
   }
 
@@ -396,7 +359,9 @@ class NavigationScreenState extends State<NavigationScreen>
       _onSessionManagerChanged,
     );
     _activeTracker?.removeListener(_onActiveTrackerProgress);
-    _voiceService.dispose();
+    if (!InternalNavigationSessionManager.instance.isNavigating) {
+      _voiceService.dispose();
+    }
     if (_ownsSimulatorService) {
       _simulatorService.dispose();
     }
@@ -491,9 +456,6 @@ class NavigationScreenState extends State<NavigationScreen>
       // Invalidar maniobras previas al aceptar la nueva ruta calculada
       _maneuverEngine.clear();
       _maneuverEngine.setRoute(versionedRoutes.first);
-      _lastBleStepIndex = null;
-      _lastBleManeuverType = null;
-      _lastBleDistanceMeters = null;
 
       setState(() {
         _availableRoutes = versionedRoutes;
@@ -842,100 +804,6 @@ class NavigationScreenState extends State<NavigationScreen>
           );
         } catch (_) {}
       }
-
-      // Continuidad en carreteras nacionales:
-      // Si step == null (típico en vías nacionales largas sin cruces o en tramos GPX sin giros discretos),
-      // construir un paso de mantenimiento de vía (straight) con la distancia restante al destino
-      final effectiveStep =
-          step ??
-          (_activeTracker != null
-              ? NavigationManeuverStep(
-                  activeManeuver: Maneuver(
-                    type: ManeuverType.straight,
-                    location:
-                        _calculatedRoute?.destination ??
-                        _activeTracker!.route.destination,
-                    instructionText: 'Continuar por la vía principal',
-                    roadName: _calculatedRoute?.summary ?? 'Carretera',
-                  ),
-                  distanceToManeuverMeters:
-                      _activeTracker!.remainingDistanceMeters,
-                  maneuverIndex: 9999,
-                  isLastManeuver: false,
-                )
-              : null);
-
-      if (effectiveStep != null) {
-        if (step != null) {
-          _voiceService.processManeuverGuidance(
-            maneuverIndex: step.maneuverIndex,
-            maneuver: step.activeManeuver,
-            distanceToManeuverMeters: step.distanceToManeuverMeters,
-            currentSpeedKmh: pos.speedKmh ?? 0.0,
-          );
-        }
-
-        // Puente reactivo hacia el display del Tripper Pod con control de cadencia,
-        // aislamiento de fuente seleccionada y sin enviar instrucciones ficticias cuando el tipo es unknown.
-        final selectedSource =
-            AppSettingsScope.maybeOf(context)?.selectedNavigationSource ??
-            SelectedNavigationSourceType.auto;
-        final isAllowedSource =
-            selectedSource == SelectedNavigationSourceType.internal ||
-            selectedSource == SelectedNavigationSourceType.auto;
-        if (isAllowedSource &&
-            _tripperBleService.currentState.isReadyForNavigation) {
-          final opcode = TripperProtocol.mapManeuverToTripperCode(
-            effectiveStep.activeManeuver.type,
-          );
-          if (opcode == null) {
-            _tripperBleService.clearActiveNavPacket(
-              reason:
-                  'Maniobra interna desconocida (${effectiveStep.activeManeuver.type.name})',
-            );
-          } else {
-            final now = DateTime.now();
-            final distRounded = effectiveStep.distanceToManeuverMeters.round();
-            final stepChanged =
-                _lastBleStepIndex != effectiveStep.maneuverIndex;
-            final typeChanged =
-                _lastBleManeuverType != effectiveStep.activeManeuver.type;
-            final distanceDeltaEnough =
-                _lastBleDistanceMeters == null ||
-                (_lastBleDistanceMeters! - distRounded).abs() >= 10;
-            final cadenceElapsed =
-                _lastBleSentAt == null ||
-                now.difference(_lastBleSentAt!) >=
-                    const Duration(milliseconds: 1500);
-
-            if (stepChanged ||
-                typeChanged ||
-                (distanceDeltaEnough && cadenceElapsed)) {
-              _lastBleStepIndex = effectiveStep.maneuverIndex;
-              _lastBleManeuverType = effectiveStep.activeManeuver.type;
-              _lastBleDistanceMeters = distRounded;
-              _lastBleSentAt = now;
-              _tripperBleService.sendManeuver(
-                TripperManeuverPayload.fromManeuver(
-                  type: effectiveStep.activeManeuver.type,
-                  distanceMeters: distRounded,
-                  nextStreet: effectiveStep.activeManeuver.roadName ?? '',
-                ),
-              );
-            }
-          }
-        }
-      }
-    }
-
-    if (_activeTracker!.status == GpxTrackingStatus.offRoute) {
-      _voiceService.announceOffRoute();
-      if (pos != null) {
-        triggerOffRouteRecalculation(pos.coordinates);
-      }
-    } else if (_activeTracker!.status == GpxTrackingStatus.completed) {
-      _voiceService.announceDestinationReached();
-      _tripperBleService.stopNavigation();
     }
   }
 
@@ -994,9 +862,6 @@ class NavigationScreenState extends State<NavigationScreen>
       );
 
       // Invalidar estado anterior sin mezclar maniobras ni geometría de la ruta previa
-      _lastBleStepIndex = null;
-      _lastBleManeuverType = null;
-      _lastBleDistanceMeters = null;
       _maneuverEngine.clear();
       _maneuverEngine.setRoute(versionedRoute);
       _voiceService.resetGuidance();
@@ -1113,19 +978,23 @@ class NavigationScreenState extends State<NavigationScreen>
   }
 
   void _cancelCalculatedRoute() {
+    final bool hasActiveInternalNavigation =
+        _isNavigatingCalculatedRoute ||
+        InternalNavigationSessionManager.instance.isNavigating;
+
     _activeTracker?.removeListener(_onActiveTrackerProgress);
-    InternalNavigationSessionManager.instance.stopSession();
-    _voiceService.stop();
-    _voiceService.resetGuidance();
+    if (hasActiveInternalNavigation) {
+      InternalNavigationSessionManager.instance.stopSession();
+      _voiceService.stop();
+      _voiceService.resetGuidance();
+    }
     _maneuverEngine.clear();
-    _tripperBleService.clearActiveNavPacket(
-      reason: 'Ruta interna cancelada por el usuario',
-    );
-    _tripperBleService.stopNavigation();
-    _lastBleStepIndex = null;
-    _lastBleManeuverType = null;
-    _lastBleDistanceMeters = null;
-    _lastBleSentAt = null;
+    if (hasActiveInternalNavigation) {
+      _tripperBleService.clearActiveNavPacket(
+        reason: 'Ruta interna cancelada por el usuario',
+      );
+      _tripperBleService.stopNavigation();
+    }
     _startListeningGps();
     setState(() {
       _selectedDestination = null;
@@ -1200,10 +1069,6 @@ class NavigationScreenState extends State<NavigationScreen>
       reason: 'Sesión de navegación interna detenida',
     );
     await _tripperBleService.stopNavigation();
-    _lastBleStepIndex = null;
-    _lastBleManeuverType = null;
-    _lastBleDistanceMeters = null;
-    _lastBleSentAt = null;
     _startListeningGps();
     if (!mounted) return;
 

@@ -697,12 +697,12 @@ void main() {
       test(
         'A.1. Reproducción física: salida (depart) conmuta a giro (left) sin flip-flop ante fluctuaciones GPS',
         () {
-          // En los primeros 10 metros, la maniobra activa es la salida
+          // Desde el inicio (~5 m), omite depart/0m y apunta directamente a la primera maniobra útil (left)
           final stepStart = engine.resolveStep(
             currentCoordinates: Coordinates(4.80005, -75.7000), // ~5 m
           );
-          expect(stepStart?.activeManeuver.type, equals(ManeuverType.depart));
-          expect(stepStart?.maneuverIndex, equals(0));
+          expect(stepStart?.activeManeuver.type, equals(ManeuverType.left));
+          expect(stepStart?.maneuverIndex, equals(1));
 
           // A los 18 metros (> 15 m), avanza a la maniobra 1 (giro a la izquierda)
           final stepAdvance = engine.resolveStep(
@@ -796,8 +796,8 @@ void main() {
           final stepNew = engine.resolveStep(
             currentCoordinates: urbanRoute.origin,
           );
-          expect(stepNew?.maneuverIndex, equals(0));
-          expect(stepNew?.activeManeuver.type, equals(ManeuverType.depart));
+          expect(stepNew?.maneuverIndex, equals(1));
+          expect(stepNew?.activeManeuver.type, equals(ManeuverType.left));
         },
       );
     });
@@ -869,12 +869,12 @@ void main() {
       test(
         'A.1. Reproducción física: salida (depart) conmuta a giro (left) sin flip-flop ante fluctuaciones GPS',
         () {
-          // En los primeros 10 metros, la maniobra activa es la salida
+          // Desde el inicio (~5 m), omite depart/0m y apunta directamente a la primera maniobra útil (left)
           final stepStart = engine.resolveStep(
             currentCoordinates: Coordinates(4.80005, -75.7000), // ~5 m
           );
-          expect(stepStart?.activeManeuver.type, equals(ManeuverType.depart));
-          expect(stepStart?.maneuverIndex, equals(0));
+          expect(stepStart?.activeManeuver.type, equals(ManeuverType.left));
+          expect(stepStart?.maneuverIndex, equals(1));
 
           // A los 18 metros (> 15 m), avanza a la maniobra 1 (giro a la izquierda)
           final stepAdvance = engine.resolveStep(
@@ -968,8 +968,8 @@ void main() {
           final stepNew = engine.resolveStep(
             currentCoordinates: urbanRoute.origin,
           );
-          expect(stepNew?.maneuverIndex, equals(0));
-          expect(stepNew?.activeManeuver.type, equals(ManeuverType.depart));
+          expect(stepNew?.maneuverIndex, equals(1));
+          expect(stepNew?.activeManeuver.type, equals(ManeuverType.left));
         },
       );
 

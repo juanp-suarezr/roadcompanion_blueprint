@@ -14,12 +14,15 @@ import 'package:road_companion/features/navigation/domain/entities/gps_position.
 import 'package:road_companion/features/navigation/domain/entities/tripper_connection_state.dart';
 import 'package:road_companion/features/navigation/domain/entities/tripper_maneuver_payload.dart';
 import 'package:road_companion/features/navigation/domain/services/auto_navigation_source_arbiter.dart';
+import 'package:road_companion/features/navigation/domain/services/geocoding_service.dart';
 import 'package:road_companion/features/navigation/domain/services/location_service.dart';
 import 'package:road_companion/features/navigation/domain/services/navigation_source.dart';
+import 'package:road_companion/features/navigation/domain/services/routing_service.dart';
 import 'package:road_companion/features/navigation/domain/services/tripper_ble_service.dart';
 import 'package:road_companion/features/navigation/domain/services/voice_navigation_service.dart';
 import 'package:road_companion/features/navigation/infrastructure/services/internal_navigation_session_manager.dart';
 import 'package:road_companion/features/navigation/presentation/navigation_screen.dart';
+import 'package:road_companion/features/navigation/presentation/widgets/route_overview_card.dart';
 
 class _LifecycleFakeLocationService implements LocationService {
   final StreamController<GpsPosition> _gpsCtrl =
@@ -104,6 +107,8 @@ class _LifecycleFakeBleService implements TripperBleService {
 
 class _LifecycleFakeVoiceService implements VoiceNavigationService {
   bool _muted = false;
+  int guidanceCallCount = 0;
+  bool disposeCalled = false;
 
   @override
   bool get isMuted => _muted;
@@ -143,7 +148,9 @@ class _LifecycleFakeVoiceService implements VoiceNavigationService {
     required Maneuver maneuver,
     required double distanceToManeuverMeters,
     required double currentSpeedKmh,
-  }) async {}
+  }) async {
+    guidanceCallCount++;
+  }
   @override
   Future<void> announceOffRoute() async {}
   @override
@@ -151,7 +158,9 @@ class _LifecycleFakeVoiceService implements VoiceNavigationService {
   @override
   void resetGuidance() {}
   @override
-  void dispose() {}
+  void dispose() {
+    disposeCalled = true;
+  }
 }
 
 class _InMemorySettingsService extends AppSettingsService {
@@ -169,6 +178,52 @@ class _InMemorySettingsService extends AppSettingsService {
     source = s;
     return true;
   }
+}
+
+class _LifecycleFakeGeocodingService implements GeocodingService {
+  final List<Destination> results;
+  _LifecycleFakeGeocodingService(this.results);
+
+  @override
+  Future<List<Destination>> search(
+    String query, {
+    Coordinates? proximityHint,
+    int limit = 10,
+  }) async => results;
+
+  @override
+  Future<List<Destination>> searchNearbyCategory({
+    required String category,
+    required Coordinates center,
+    int limit = 15,
+  }) async => results;
+
+  @override
+  Future<Destination?> reverseGeocode(Coordinates coordinates) async => null;
+}
+
+class _LifecycleFakeRoutingService implements RoutingService {
+  final CalculatedRoute route;
+  _LifecycleFakeRoutingService(this.route);
+
+  @override
+  Future<CalculatedRoute> calculateRoute({
+    required Coordinates origin,
+    required Coordinates destination,
+  }) async => route;
+
+  @override
+  Future<List<CalculatedRoute>> calculateRoutesWithAlternatives({
+    required Coordinates origin,
+    required Coordinates destination,
+  }) async => [route];
+
+  @override
+  Future<CalculatedRoute> calculateMultistopRoute({
+    required Coordinates origin,
+    required List<Coordinates> waypoints,
+    required Coordinates destination,
+  }) async => route;
 }
 
 void main() {
@@ -354,6 +409,157 @@ void main() {
         expect(fakeBle.clearPacketCalled, isTrue);
 
         await tester.pumpWidget(const SizedBox());
+      },
+    );
+
+    testWidgets(
+      'Cancelar vista previa de ruta sin navegación interna activa NO invoca clearActiveNavPacket ni stopNavigation en BLE',
+      (tester) async {
+        tester.view.physicalSize = const Size(1080, 2400);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        final dest = Destination(
+          id: 'dest_preview_1',
+          title: 'Destino Vista Previa',
+          subtitle: 'Manizales, Caldas',
+          coordinates: Coordinates(5.0750, -75.5100),
+        );
+        final fakeGeocoding = _LifecycleFakeGeocodingService([dest]);
+        final fakeRouting = _LifecycleFakeRoutingService(sampleRoute);
+
+        await tester.pumpWidget(
+          buildTestHost(
+            NavigationScreen(
+              locationService: fakeLocation,
+              geocodingService: fakeGeocoding,
+              routingService: fakeRouting,
+              tripperBleService: fakeBle,
+              voiceService: fakeVoice,
+            ),
+          ),
+        );
+        await tester.pump();
+
+        // Abrir búsqueda, seleccionar destino y cargar vista previa sin iniciar navegación interna
+        await tester.tap(find.text('Buscar destino o municipio...'));
+        await tester.pumpAndSettle();
+
+        await tester.enterText(find.byType(TextField), 'Destino');
+        await tester.pump(const Duration(milliseconds: 1100));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('Destino Vista Previa'));
+        await tester.pumpAndSettle();
+
+        expect(find.byType(RouteOverviewCard), findsOneWidget);
+        expect(InternalNavigationSessionManager.instance.isNavigating, isFalse);
+
+        // Cancelar la vista previa (invoca _cancelCalculatedRoute sin sesión interna activa)
+        await tester.tap(find.byTooltip('Cancelar ruta'));
+        await tester.pumpAndSettle();
+
+        // La vista previa desaparece, pero BLE NO fue tocado (protege Google Maps/Waze en curso)
+        expect(find.byType(RouteOverviewCard), findsNothing);
+        expect(fakeBle.clearPacketCalled, isFalse);
+        expect(fakeBle.stopNavigationCalled, isFalse);
+
+        // Desmontar pantalla sin navegación interna activa
+        await tester.pumpWidget(const SizedBox());
+      },
+    );
+
+    testWidgets(
+      'Navegación interna activa emite una sola vez a BLE y TTS (sin doble despacho) y dispose() no cierra _voiceService mientras la sesión sigue activa',
+      (tester) async {
+        tester.view.physicalSize = const Size(1080, 2400);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        final manager = InternalNavigationSessionManager.instance;
+
+        // 1. Iniciar sesión interna activa antes de montar NavigationScreen para que la pantalla
+        //    se enlace también a _activeTracker (_onActiveTrackerProgress) como en ruta real
+        final started = await manager.startSession(
+          route: sampleRoute,
+          destination: Destination(
+            id: 'dest_single_dispatch',
+            title: 'Calle 50',
+            coordinates: Coordinates(5.0750, -75.5100),
+          ),
+          locationService: fakeLocation,
+          bleService: fakeBle,
+          voiceService: fakeVoice,
+          arbiter: arbiter,
+          selectedSourceProvider: () => SelectedNavigationSourceType.auto,
+        );
+        expect(started, isTrue);
+
+        await tester.pumpWidget(
+          buildTestHost(
+            NavigationScreen(
+              locationService: fakeLocation,
+              tripperBleService: fakeBle,
+              voiceService: fakeVoice,
+            ),
+          ),
+        );
+        await tester.pump();
+
+        // 2. Emitir una sola posición GPS y verificar despacho único a BLE y TTS
+        fakeLocation.emit(
+          GpsPosition(
+            coordinates: Coordinates(5.0680, -75.5170),
+            accuracyMeters: 4.0,
+            speedMps: 8.0,
+            timestamp: DateTime.now(),
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 100));
+
+        expect(
+          fakeBle.dispatchedManeuvers.length,
+          equals(1),
+          reason: 'Solo InternalNavigationSessionManager debe despachar a BLE',
+        );
+        expect(
+          fakeVoice.guidanceCallCount,
+          equals(1),
+          reason: 'Solo InternalNavigationSessionManager debe despachar a TTS',
+        );
+
+        // 3. Desmontar NavigationScreen mientras la sesión interna sigue activa:
+        //    _voiceService.dispose() NO debe invocarse
+        await tester.pumpWidget(const SizedBox());
+        await tester.pumpAndSettle();
+
+        expect(manager.isNavigating, isTrue);
+        expect(fakeVoice.disposeCalled, isFalse);
+
+        // 4. Al finalizar la sesión interna y desmontar una nueva instancia en reposo, sí se libera _voiceService
+        await manager.stopSession();
+        expect(manager.isNavigating, isFalse);
+
+        await tester.pumpWidget(
+          buildTestHost(
+            NavigationScreen(
+              locationService: fakeLocation,
+              tripperBleService: fakeBle,
+              voiceService: fakeVoice,
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.pumpWidget(const SizedBox());
+        await tester.pumpAndSettle();
+
+        expect(fakeVoice.disposeCalled, isTrue);
       },
     );
   });

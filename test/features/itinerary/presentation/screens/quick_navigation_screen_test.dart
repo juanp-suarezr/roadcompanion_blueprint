@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:road_companion/road_companion.dart';
 
@@ -411,6 +412,41 @@ void main() {
           find.textContaining('Error de conexión al buscar destino'),
           findsOneWidget,
         );
+      },
+    );
+
+    testWidgets(
+      'Renderiza SimpleAttributionWidget y usa userAgentPackageName unificado en la vista previa del mapa',
+      (tester) async {
+        tester.view.physicalSize = const Size(800, 1200);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: QuickNavigationScreen(
+              locationService: fakeLocation,
+              geocodingService: fakeGeocoding,
+              navigationLauncher: fakeLauncher,
+              enableMapTiles: true,
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+
+        expect(find.byType(SimpleAttributionWidget), findsOneWidget);
+        expect(find.text('OpenStreetMap contributors'), findsOneWidget);
+
+        final tileLayer = tester.widget<TileLayer>(find.byType(TileLayer));
+        expect(
+          tileLayer.tileProvider.headers['User-Agent'],
+          equals('flutter_map (com.example.road_companion)'),
+        );
+
+        // Desmontar para comprobar dispose() limpio de _mapController
+        await tester.pumpWidget(const SizedBox());
+        await tester.pump();
       },
     );
   });

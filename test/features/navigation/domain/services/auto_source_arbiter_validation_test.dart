@@ -239,11 +239,11 @@ void main() {
         // Esperar breve microtask
         await Future<void>.delayed(const Duration(milliseconds: 50));
 
-        // Verificación: la instrucción interna llegó a BLE en modo AUTO
+        // Verificación: la instrucción interna llegó a BLE en modo AUTO omitiendo depart/0m
         expect(ble.sentManeuvers, isNotEmpty);
         expect(
           ble.sentManeuvers.first.maneuverType,
-          equals(TripperManeuverType.depart),
+          equals(TripperManeuverType.straight),
         );
 
         // Notificación externa entrante durante navegación interna es ignorada

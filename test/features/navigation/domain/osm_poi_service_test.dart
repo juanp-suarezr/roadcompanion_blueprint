@@ -148,5 +148,80 @@ void main() {
         expect(requestedQueries.last, contains('shop"="hairdresser"'));
       },
     );
+
+    test(
+      '4. Cada cláusula de categorías multi-selector incluye explícitamente (\$bbox) sin dejar cláusulas globales abiertas',
+      () async {
+        final capturedByCategory = <String, String>{};
+        String currentCategory = '';
+        final mockClient = MockClient((request) async {
+          capturedByCategory[currentCategory] =
+              request.url.queryParameters['data'] ?? '';
+          return http.Response(
+            jsonEncode({'elements': []}),
+            200,
+            headers: {'content-type': 'application/json'},
+          );
+        });
+
+        final service = OsmPoiService(client: mockClient);
+        const minLat = 4.75;
+        const minLon = -75.75;
+        const maxLat = 4.85;
+        const maxLon = -75.65;
+        const expectedBbox = '$minLat,$minLon,$maxLat,$maxLon';
+
+        final multiClauseCategories = <String, int>{
+          'motorcycle_repair': 3,
+          'tyres': 2,
+          'restaurant': 2,
+          'viewpoint': 2,
+          'hairdresser': 2,
+        };
+
+        for (final entry in multiClauseCategories.entries) {
+          currentCategory = entry.key;
+          await service.fetchCategoryPoisInBbox(
+            categoryKey: entry.key,
+            minLat: minLat,
+            minLon: minLon,
+            maxLat: maxLat,
+            maxLon: maxLon,
+            limit: 20,
+          );
+
+          final query = capturedByCategory[entry.key]!;
+          final clauseLines = query
+              .split('\n')
+              .map((l) => l.trim())
+              .where((l) => l.startsWith('nwr['))
+              .toList();
+
+          expect(
+            clauseLines.length,
+            equals(entry.value),
+            reason:
+                'Categoría ${entry.key} debe generar ${entry.value} cláusulas nwr independientes',
+          );
+
+          for (final line in clauseLines) {
+            expect(
+              line.endsWith('($expectedBbox);'),
+              isTrue,
+              reason:
+                  'Cláusula sin bounding box en ${entry.key}: "$line"',
+            );
+          }
+
+          // Verificar que ninguna cláusula nwr quede cerrada con "];" sin ($bbox) previo
+          expect(
+            RegExp(r'nwr\[[^\n]+\]\s*;').hasMatch(query),
+            isFalse,
+            reason:
+                'No debe existir ningún selector nwr cerrado con "];" sin bounding box en ${entry.key}: $query',
+          );
+        }
+      },
+    );
   });
 }

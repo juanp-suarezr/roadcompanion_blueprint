@@ -20,10 +20,18 @@ import '../../domain/services/osm_poi_service.dart';
 ///    - Conserva contexto regional/nacional sin restringir ciudades legítimamente lejanas (`bounded=0`).
 ///    - Construye subtítulos enriquecidos para desambiguar homónimos (municipio y departamento).
 class NominatimGeocodingService implements GeocodingService {
+  static const int _maxCacheEntries = 100;
+
   final http.Client _client;
   final String _userAgent;
   final OsmPoiService _osmPoiService;
   final Duration _requestTimeout;
+  final Duration _minRequestInterval;
+
+  final Map<String, List<Destination>> _searchCache = {};
+  final Map<String, Destination> _reverseGeocodeCache = {};
+  DateTime? _lastNominatimRequestAt;
+  Future<void> _rateLimitChain = Future<void>.value();
 
   NominatimGeocodingService({
     http.Client? client,
@@ -31,12 +39,96 @@ class NominatimGeocodingService implements GeocodingService {
         'REstelarNavigationApp/1.0 (contact: restelar@roadcompanion.app)',
     OsmPoiService? osmPoiService,
     Duration requestTimeout = const Duration(seconds: 8),
+    Duration minRequestInterval = const Duration(milliseconds: 1000),
   }) : _client = client ?? http.Client(),
        _userAgent = userAgent,
        _osmPoiService = osmPoiService ?? OsmPoiService(client: client),
-       _requestTimeout = requestTimeout;
+       _requestTimeout = requestTimeout,
+       _minRequestInterval = minRequestInterval;
 
   OsmPoiService get osmPoiService => _osmPoiService;
+
+  String _normalizeCacheTerm(String raw) {
+    return raw.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
+  }
+
+  String _buildSearchCacheKey(
+    String query, {
+    Coordinates? proximityHint,
+    required int limit,
+  }) {
+    final normalizedQuery = _normalizeCacheTerm(query);
+    final hintKey = proximityHint == null
+        ? 'none'
+        : '${proximityHint.latitude.toStringAsFixed(2)},${proximityHint.longitude.toStringAsFixed(2)}';
+    return 'search|$normalizedQuery|$limit|$hintKey';
+  }
+
+  String _buildNearbyCacheKey({
+    required String category,
+    required Coordinates center,
+    required int limit,
+  }) {
+    final normalizedCategory = _normalizeCacheTerm(category);
+    final centerKey =
+        '${center.latitude.toStringAsFixed(3)},${center.longitude.toStringAsFixed(3)}';
+    return 'nearby|$normalizedCategory|$limit|$centerKey';
+  }
+
+  void _storeInSearchCache(String key, List<Destination> results) {
+    if (_searchCache.length >= _maxCacheEntries &&
+        !_searchCache.containsKey(key)) {
+      _searchCache.remove(_searchCache.keys.first);
+    }
+    _searchCache[key] = List<Destination>.unmodifiable(results);
+  }
+
+  void _storeInReverseCache(String key, Destination destination) {
+    if (_reverseGeocodeCache.length >= _maxCacheEntries &&
+        !_reverseGeocodeCache.containsKey(key)) {
+      _reverseGeocodeCache.remove(_reverseGeocodeCache.keys.first);
+    }
+    _reverseGeocodeCache[key] = destination;
+  }
+
+  Future<void> _waitForNominatimSlot() {
+    if (_minRequestInterval <= Duration.zero) {
+      return Future<void>.value();
+    }
+
+    final previous = _rateLimitChain;
+    final completer = Completer<void>();
+    _rateLimitChain = completer.future;
+
+    () async {
+      try {
+        await previous;
+        final last = _lastNominatimRequestAt;
+        if (last != null) {
+          final elapsed = DateTime.now().difference(last);
+          if (elapsed < _minRequestInterval) {
+            await Future<void>.delayed(_minRequestInterval - elapsed);
+          }
+        }
+        _lastNominatimRequestAt = DateTime.now();
+      } finally {
+        completer.complete();
+      }
+    }();
+
+    return completer.future;
+  }
+
+  Future<http.Response> _getNominatim(
+    Uri uri, {
+    required Map<String, String> headers,
+    Duration? timeout,
+  }) async {
+    await _waitForNominatimSlot();
+    return _client
+        .get(uri, headers: headers)
+        .timeout(timeout ?? _requestTimeout);
+  }
 
   /// Expresión regular para detectar coordenadas decimales ingresadas directamente en la búsqueda
   /// (ej: "4.78389, -75.05948" o "4.78389 -75.05948").
@@ -107,6 +199,16 @@ class NominatimGeocodingService implements GeocodingService {
       return [];
     }
 
+    final cacheKey = _buildSearchCacheKey(
+      cleanQuery,
+      proximityHint: proximityHint,
+      limit: limit,
+    );
+    final cached = _searchCache[cacheKey];
+    if (cached != null) {
+      return List<Destination>.from(cached);
+    }
+
     final queryParams = <String, String>{
       'q': cleanQuery,
       'format': 'jsonv2',
@@ -155,12 +257,11 @@ class NominatimGeocodingService implements GeocodingService {
     );
 
     try {
-      final response = await _client
-          .get(
-            uri,
-            headers: {'User-Agent': _userAgent, 'Accept': 'application/json'},
-          )
-          .timeout(_requestTimeout);
+      final response = await _getNominatim(
+        uri,
+        headers: {'User-Agent': _userAgent, 'Accept': 'application/json'},
+        timeout: _requestTimeout,
+      );
 
       if (response.statusCode != 200) {
         // Fallback resiliente: Si Nominatim tiene sobrecarga (429) o error de servidor (5xx),
@@ -213,15 +314,11 @@ class NominatimGeocodingService implements GeocodingService {
             fallbackParams,
           );
           try {
-            final fallbackResp = await _client
-                .get(
-                  fallbackUri,
-                  headers: {
-                    'User-Agent': _userAgent,
-                    'Accept': 'application/json',
-                  },
-                )
-                .timeout(const Duration(seconds: 8));
+            final fallbackResp = await _getNominatim(
+              fallbackUri,
+              headers: {'User-Agent': _userAgent, 'Accept': 'application/json'},
+              timeout: _requestTimeout,
+            );
             if (fallbackResp.statusCode == 200) {
               final List<dynamic> fallbackList =
                   jsonDecode(fallbackResp.body) as List<dynamic>;
@@ -242,6 +339,8 @@ class NominatimGeocodingService implements GeocodingService {
           proximityHint: proximityHint,
         );
       }
+
+      _storeInSearchCache(cacheKey, results);
 
       NavigationDiagnosticLogger.logSearchResults(
         query: cleanQuery,
@@ -354,12 +453,22 @@ class NominatimGeocodingService implements GeocodingService {
     int limit = 15,
   }) async {
     final cleanCategory = category.trim().toLowerCase();
+    final cacheKey = _buildNearbyCacheKey(
+      category: cleanCategory,
+      center: center,
+      limit: limit,
+    );
+    final cached = _searchCache[cacheKey];
+    if (cached != null) {
+      return List<Destination>.from(cached);
+    }
 
     // Radios progresivos en grados (~5 km, ~15 km, ~30 km)
     const progressiveDeltas = [0.045, 0.135, 0.270];
 
     final accumulatedResults = <Destination>[];
     final seenIds = <String>{};
+    var hadPartialInterruption = false;
 
     for (int step = 0; step < progressiveDeltas.length; step++) {
       final delta = progressiveDeltas[step];
@@ -436,14 +545,17 @@ class NominatimGeocodingService implements GeocodingService {
       );
 
       try {
-        final response = await _client
-            .get(
-              uri,
-              headers: {'User-Agent': _userAgent, 'Accept': 'application/json'},
-            )
-            .timeout(const Duration(seconds: 8));
+        final response = await _getNominatim(
+          uri,
+          headers: {'User-Agent': _userAgent, 'Accept': 'application/json'},
+          timeout: _requestTimeout,
+        );
 
         if (response.statusCode != 200) {
+          if (accumulatedResults.isNotEmpty) {
+            hadPartialInterruption = true;
+            break;
+          }
           throw HttpException(
             'Error al consultar categoría en Nominatim (HTTP ${response.statusCode})',
             uri: uri,
@@ -479,7 +591,10 @@ class NominatimGeocodingService implements GeocodingService {
           break;
         }
       } on TimeoutException {
-        if (accumulatedResults.isNotEmpty) break;
+        if (accumulatedResults.isNotEmpty) {
+          hadPartialInterruption = true;
+          break;
+        }
         throw const SocketException(
           'Tiempo de espera agotado al consultar lugares cercanos.',
         );
@@ -500,7 +615,12 @@ class NominatimGeocodingService implements GeocodingService {
       userLocation: center,
     );
 
-    return accumulatedResults.take(limit).toList();
+    final limitedResults = accumulatedResults.take(limit).toList();
+    if (!hadPartialInterruption) {
+      _storeInSearchCache(cacheKey, limitedResults);
+    }
+
+    return limitedResults;
   }
 
   void _applyCategoryFilter(
@@ -652,6 +772,13 @@ class NominatimGeocodingService implements GeocodingService {
 
   @override
   Future<Destination?> reverseGeocode(Coordinates coordinates) async {
+    final cacheKey =
+        'reverse|${coordinates.latitude.toStringAsFixed(4)},${coordinates.longitude.toStringAsFixed(4)}';
+    final cached = _reverseGeocodeCache[cacheKey];
+    if (cached != null) {
+      return cached;
+    }
+
     final queryParams = {
       'lat': coordinates.latitude.toString(),
       'lon': coordinates.longitude.toString(),
@@ -667,9 +794,11 @@ class NominatimGeocodingService implements GeocodingService {
     );
 
     try {
-      final response = await _client
-          .get(uri, headers: {'User-Agent': _userAgent})
-          .timeout(const Duration(seconds: 8));
+      final response = await _getNominatim(
+        uri,
+        headers: {'User-Agent': _userAgent},
+        timeout: _requestTimeout,
+      );
 
       if (response.statusCode != 200) return null;
 
@@ -679,13 +808,15 @@ class NominatimGeocodingService implements GeocodingService {
 
       final subtitle = _buildSubtitle(data, displayName);
 
-      return Destination(
+      final result = Destination(
         id: data['place_id']?.toString() ?? 'rev_${coordinates.latitude}',
         title: name.isNotEmpty ? name : displayName.split(',').first.trim(),
         subtitle: subtitle,
         coordinates: coordinates,
         category: data['type'] as String?,
       );
+      _storeInReverseCache(cacheKey, result);
+      return result;
     } catch (_) {
       return null;
     }

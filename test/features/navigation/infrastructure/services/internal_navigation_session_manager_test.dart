@@ -319,6 +319,299 @@ void main() {
           expect(arbitration.shouldTransmitToBle, isTrue);
         },
       );
+
+      test(
+        'updateRouteAfterRecalculation resuelve la primera maniobra útil y evita atasco en depart/0m (0x3C)',
+        () async {
+          final manager = InternalNavigationSessionManager.instance;
+          await manager.startSession(
+            route: sampleRoute,
+            destination: Destination(
+              id: 'test_recalc',
+              title: 'Nevada',
+              coordinates: Coordinates(4.895, -75.322),
+            ),
+            locationService: fakeLocation,
+            bleService: fakeBle,
+            voiceService: fakeVoice,
+            arbiter: arbiter,
+            selectedSourceProvider: () => SelectedNavigationSourceType.auto,
+          );
+
+          final recalculatedOrigin = Coordinates(5.0500, -75.5000);
+          final recalculatedTurn = Coordinates(5.0545, -75.5000); // ~500m al norte
+          final recalculatedDest = Coordinates(5.0545, -75.5050); // ~555m al oeste
+
+          final recalculatedRoute = CalculatedRoute(
+            summary: 'Ruta recalculada',
+            routePlan: RoutePlan(
+              origin: recalculatedOrigin,
+              destination: recalculatedDest,
+              estimatedDuration: const Duration(minutes: 4),
+              geometry: [recalculatedOrigin, recalculatedTurn, recalculatedDest],
+              totalDistanceMeters: 1055.0,
+              maneuvers: [
+                Maneuver(
+                  instructionText: 'Sal hacia el norte',
+                  type: ManeuverType.depart,
+                  location: recalculatedOrigin,
+                  distanceMeters: 500.0,
+                  roadName: 'Calle 10',
+                ),
+                Maneuver(
+                  instructionText: 'Gira a la izquierda por Carrera 23',
+                  type: ManeuverType.left,
+                  location: recalculatedTurn,
+                  distanceMeters: 555.0,
+                  roadName: 'Carrera 23',
+                ),
+                Maneuver(
+                  instructionText: 'Llegada a destino',
+                  type: ManeuverType.arrive,
+                  location: recalculatedDest,
+                  distanceMeters: 0.0,
+                  roadName: 'Destino',
+                ),
+              ],
+            ),
+          );
+
+          fakeBle.sentManeuvers.clear();
+          await manager.updateRouteAfterRecalculation(recalculatedRoute);
+
+          // Debe resolver y enviar la primera maniobra real (index 1, left) sin quedar en depart/0m (0x3C)
+          expect(manager.lastResolvedStep, isNotNull);
+          expect(manager.lastResolvedStep!.maneuverIndex, equals(1));
+          expect(
+            manager.lastResolvedStep!.activeManeuver.type,
+            equals(ManeuverType.left),
+          );
+          expect(fakeBle.sentManeuvers, isNotEmpty);
+          expect(
+            fakeBle.sentManeuvers.every(
+              (p) =>
+                  p.maneuverType != TripperManeuverType.depart &&
+                  p.toProtocolPacket()[2] != 0x3C,
+            ),
+            isTrue,
+          );
+          expect(
+            fakeBle.sentManeuvers.last.maneuverType,
+            equals(TripperManeuverType.turnLeft),
+          );
+          expect(fakeBle.sentManeuvers.last.toProtocolPacket()[2], equals(0x14));
+          expect(fakeBle.sentManeuvers.last.distanceMeters, greaterThan(400));
+
+          // Al recibir un fix GPS en el origen exacto (distancia recorrida 0m), tampoco regresa a depart/0m
+          fakeLocation.emit(
+            GpsPosition(
+              coordinates: recalculatedOrigin,
+              accuracyMeters: 5.0,
+              speedMps: 0.0,
+              timestamp: DateTime.now(),
+            ),
+          );
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+
+          expect(
+            fakeBle.sentManeuvers.any(
+              (p) =>
+                  p.maneuverType == TripperManeuverType.depart ||
+                  p.toProtocolPacket()[2] == 0x3C,
+            ),
+            isFalse,
+          );
+        },
+      );
+
+      test(
+        'Con curveGuidanceEnabled == true en tramo recto prolongado (isHighwayStraightContinuation == true) despacha opcode de curva y distancia',
+        () async {
+          // Construir ruta de carretera > 2.2 km con una curva cerrada a la derecha (~60°, radio compacto)
+          // comenzando a ~40 m del origen y sin maniobras discretas intermedias.
+          final p0 = Coordinates(5.0000, -75.5000);
+          final p1 = p0.project(0.0, 40.0); // 40 m recto hacia el norte
+          final p2 = p1.project(15.0, 20.0);
+          final p3 = p2.project(35.0, 20.0);
+          final p4 = p3.project(60.0, 20.0);
+          final p5 = p4.project(60.0, 2200.0); // > 2 km hasta destino
+
+          final curvedHighwayRoute = CalculatedRoute(
+            summary: 'Autopista del Café',
+            routePlan: RoutePlan(
+              origin: p0,
+              destination: p5,
+              estimatedDuration: const Duration(minutes: 4),
+              geometry: [p0, p1, p2, p3, p4, p5],
+              totalDistanceMeters: 2300.0,
+              maneuvers: [
+                Maneuver(
+                  instructionText: 'Inicia por Autopista del Café',
+                  type: ManeuverType.depart,
+                  location: p0,
+                  distanceMeters: 2300.0,
+                  roadName: 'Autopista del Café',
+                ),
+                Maneuver(
+                  instructionText: 'Llegada a destino',
+                  type: ManeuverType.arrive,
+                  location: p5,
+                  distanceMeters: 0.0,
+                  roadName: 'Destino',
+                ),
+              ],
+            ),
+          );
+
+          final manager = InternalNavigationSessionManager.instance;
+          await manager.startSession(
+            route: curvedHighwayRoute,
+            destination: Destination(
+              id: 'dest_curve_1',
+              title: 'Destino Carretera',
+              coordinates: p5,
+            ),
+            locationService: fakeLocation,
+            bleService: fakeBle,
+            voiceService: fakeVoice,
+            arbiter: arbiter,
+            selectedSourceProvider: () => SelectedNavigationSourceType.auto,
+            curveGuidanceEnabled: true,
+          );
+
+          fakeLocation.emit(
+            GpsPosition(
+              coordinates: p0,
+              accuracyMeters: 4.0,
+              speedMps: 15.0,
+              headingDegrees: 0.0,
+              timestamp: DateTime.now(),
+            ),
+          );
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+
+          expect(manager.lastResolvedStep?.isHighwayStraightContinuation, isTrue);
+          expect(manager.currentCurvatureInfo?.hasActiveCurve, isTrue);
+          expect(fakeBle.sentManeuvers, isNotEmpty);
+
+          final curvePayload = fakeBle.sentManeuvers.last;
+          expect(
+            curvePayload.maneuverType,
+            equals(TripperManeuverType.sharpRight),
+          );
+          expect(curvePayload.toProtocolPacket()[2], equals(0x17));
+          expect(curvePayload.distanceMeters, lessThanOrEqualTo(120));
+
+          // Al desactivar curveGuidanceEnabled, prevalece estrictamente la continuación recta (0x09)
+          fakeBle.sentManeuvers.clear();
+          manager.curveGuidanceEnabled = false;
+          fakeLocation.emit(
+            GpsPosition(
+              coordinates: p0.project(0.0, 5.0),
+              accuracyMeters: 4.0,
+              speedMps: 15.0,
+              headingDegrees: 0.0,
+              timestamp: DateTime.now().add(const Duration(seconds: 2)),
+            ),
+          );
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+
+          expect(fakeBle.sentManeuvers, isNotEmpty);
+          expect(
+            fakeBle.sentManeuvers.last.maneuverType,
+            equals(TripperManeuverType.straight),
+          );
+          expect(fakeBle.sentManeuvers.last.toProtocolPacket()[2], equals(0x09));
+          expect(fakeBle.sentManeuvers.last.distanceMeters, greaterThan(1500));
+        },
+      );
+
+      test(
+        'Con maniobra discreta próxima (isHighwayStraightContinuation == false) prevalece la maniobra principal sobre cualquier curva',
+        () async {
+          final p0 = Coordinates(5.0000, -75.5000);
+          final p1 = p0.project(0.0, 35.0);
+          final p2 = p1.project(15.0, 20.0);
+          final p3 = p2.project(35.0, 20.0);
+          final p4 = p3.project(55.0, 20.0);
+          final pTurn = p4.project(55.0, 300.0); // Giro discreto a ~395 m (< 1500 m)
+          final pDest = pTurn.project(325.0, 400.0);
+
+          final routeWithUpcomingTurn = CalculatedRoute(
+            summary: 'Vía con giro próximo',
+            routePlan: RoutePlan(
+              origin: p0,
+              destination: pDest,
+              estimatedDuration: const Duration(minutes: 2),
+              geometry: [p0, p1, p2, p3, p4, pTurn, pDest],
+              totalDistanceMeters: 800.0,
+              maneuvers: [
+                Maneuver(
+                  instructionText: 'Salida',
+                  type: ManeuverType.depart,
+                  location: p0,
+                  distanceMeters: 395.0,
+                  roadName: 'Vía Local',
+                ),
+                Maneuver(
+                  instructionText: 'Gira a la izquierda en Calle 20',
+                  type: ManeuverType.left,
+                  location: pTurn,
+                  distanceMeters: 400.0,
+                  roadName: 'Calle 20',
+                ),
+                Maneuver(
+                  instructionText: 'Llegada',
+                  type: ManeuverType.arrive,
+                  location: pDest,
+                  distanceMeters: 0.0,
+                  roadName: 'Destino',
+                ),
+              ],
+            ),
+          );
+
+          final manager = InternalNavigationSessionManager.instance;
+          await manager.startSession(
+            route: routeWithUpcomingTurn,
+            destination: Destination(
+              id: 'dest_discrete_priority',
+              title: 'Calle 20',
+              coordinates: pDest,
+            ),
+            locationService: fakeLocation,
+            bleService: fakeBle,
+            voiceService: fakeVoice,
+            arbiter: arbiter,
+            selectedSourceProvider: () => SelectedNavigationSourceType.auto,
+            curveGuidanceEnabled: true,
+          );
+
+          fakeLocation.emit(
+            GpsPosition(
+              coordinates: p0,
+              accuracyMeters: 4.0,
+              speedMps: 12.0,
+              headingDegrees: 0.0,
+              timestamp: DateTime.now(),
+            ),
+          );
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+
+          expect(
+            manager.lastResolvedStep?.isHighwayStraightContinuation,
+            isFalse,
+          );
+          expect(manager.currentCurvatureInfo?.hasActiveCurve, isTrue);
+          expect(fakeBle.sentManeuvers, isNotEmpty);
+          expect(
+            fakeBle.sentManeuvers.last.maneuverType,
+            equals(TripperManeuverType.turnLeft),
+          );
+          expect(fakeBle.sentManeuvers.last.toProtocolPacket()[2], equals(0x14));
+          expect(fakeBle.sentManeuvers.last.distanceMeters, greaterThan(300));
+        },
+      );
     },
   );
 }

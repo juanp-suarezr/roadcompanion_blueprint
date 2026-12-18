@@ -660,6 +660,22 @@ class FlutterBluePlusTripperService implements TripperBleService {
     return _connectInternal(device, probeOnly: false, retryAttempt: 0);
   }
 
+  /// Conecta directamente al dispositivo identificado por [deviceId] (MAC)
+  /// reutilizando [connect] sin iniciar un escaneo BLE general.
+  Future<bool> connectByDeviceId(
+    String deviceId, {
+    String displayName = 'RE_DISP',
+  }) async {
+    final normalizedId = deviceId.trim();
+    if (normalizedId.isEmpty) return false;
+    final device = TripperDevice.evaluate(
+      id: normalizedId,
+      name: displayName.trim().isNotEmpty ? displayName.trim() : 'RE_DISP',
+      rssi: 0,
+    );
+    return connect(device);
+  }
+
   void _handleDeviceDisconnection({
     required bool wasLocal,
     DisconnectReason? reason,

@@ -1,5 +1,9 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:road_companion/domain/entities/coordinates.dart';
 import 'package:road_companion/features/navigation/presentation/widgets/real_map_tile_config.dart';
+import 'package:road_companion/features/navigation/presentation/widgets/real_map_widget.dart';
 
 void main() {
   group('RealMapTileConfig - Configuración y resolución de teselas cartográficas', () {
@@ -116,6 +120,60 @@ void main() {
         final stringRep = config.toString();
         expect(stringRep, isNot(contains('super_secret_token_never_log')));
         expect(stringRep, contains('hasValidKey: true'));
+      },
+    );
+
+    testWidgets(
+      '7. RealMapWidget reutiliza la misma instancia de NetworkTileProvider entre rebuilds sucesivos',
+      (tester) async {
+        final mapController = MapController();
+        addTearDown(mapController.dispose);
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: RealMapWidget(
+                mapController: mapController,
+                riderPosition: Coordinates(5.0689, -75.5174),
+                riderHeading: 45.0,
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+
+        final firstTileLayer = tester.widget<TileLayer>(find.byType(TileLayer));
+        final firstProvider = firstTileLayer.tileProvider;
+        expect(firstProvider, isA<NetworkTileProvider>());
+        expect(
+          firstTileLayer.tileProvider.headers['User-Agent'],
+          equals('flutter_map (com.example.road_companion)'),
+        );
+
+        // Forzar rebuild con nueva posición y rumbo GPS (simulando tick de 1 s)
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: RealMapWidget(
+                mapController: mapController,
+                riderPosition: Coordinates(5.0695, -75.5168),
+                riderHeading: 90.0,
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+
+        final secondTileLayer = tester.widget<TileLayer>(
+          find.byType(TileLayer),
+        );
+        final secondProvider = secondTileLayer.tileProvider;
+
+        expect(identical(firstProvider, secondProvider), isTrue);
+
+        // Desmontar el widget para verificar dispose limpio
+        await tester.pumpWidget(const SizedBox());
+        await tester.pump();
       },
     );
   });

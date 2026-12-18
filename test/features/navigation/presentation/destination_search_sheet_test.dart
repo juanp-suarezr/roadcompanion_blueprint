@@ -62,8 +62,11 @@ void main() {
         expect(searchField, findsOneWidget);
         await tester.enterText(searchField, 'gasolina');
 
-        // Avanzar el timer de debounce (500 ms)
+        // Avanzar el timer de debounce (1000 ms)
         await tester.pump(const Duration(milliseconds: 600));
+        expect(fakeService.searchCalls, equals(0));
+        expect(fakeService.searchNearbyCalls, equals(0));
+        await tester.pump(const Duration(milliseconds: 500));
         await tester.pumpAndSettle();
 
         // No debe haber llamado a la API global ni a la API de cercanos
@@ -113,7 +116,7 @@ void main() {
         final searchField = find.byType(TextField);
         await tester.enterText(searchField, 'gasolina');
 
-        await tester.pump(const Duration(milliseconds: 600));
+        await tester.pump(const Duration(milliseconds: 1100));
         await tester.pumpAndSettle();
 
         // Debe haber llamado exclusivamente a searchNearbyCategory
@@ -153,7 +156,7 @@ void main() {
         final searchField = find.byType(TextField);
         await tester.enterText(searchField, 'Guadalupe');
 
-        await tester.pump(const Duration(milliseconds: 600));
+        await tester.pump(const Duration(milliseconds: 1100));
         await tester.pumpAndSettle();
 
         // Debe mostrar error y botón Reintentar

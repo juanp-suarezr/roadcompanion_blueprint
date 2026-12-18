@@ -20,6 +20,7 @@ dependencies:
   flutter_blue_plus: ^2.3.14
   flutter_tts: ^4.2.5
   permission_handler: 11.3.1
+  in_app_purchase: ^3.2.0
 
 dev_dependencies:
   flutter_test:

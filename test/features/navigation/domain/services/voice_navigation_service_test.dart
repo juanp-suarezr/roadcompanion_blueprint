@@ -1,4 +1,6 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_tts/flutter_tts.dart';
 import 'package:road_companion/domain/entities/coordinates.dart';
 import 'package:road_companion/domain/entities/maneuver.dart';
 import 'package:road_companion/domain/entities/maneuver_type.dart';
@@ -141,4 +143,120 @@ void main() {
       expect(voiceService.lastSpokenText, equals('Atención, curva peligrosa.'));
     });
   });
+
+  group('FlutterTtsVoiceNavigationService - Atributos de navegación y Audio Ducking', () {
+    test(
+      'init() configura setAudioAttributesForNavigation() y speak() invoca focus: true',
+      () async {
+        final fakeTts = _FakeFlutterTts();
+        final service = FlutterTtsVoiceNavigationService(tts: fakeTts);
+
+        await service.init();
+
+        expect(service.isAvailable, isTrue);
+        expect(fakeTts.speechRate, equals(0.50));
+        expect(fakeTts.volume, equals(1.0));
+        expect(fakeTts.pitch, equals(1.0));
+        expect(fakeTts.audioAttributesForNavigationCalls, equals(1));
+
+        await service.speak('En 200 metros, gira a la derecha.');
+
+        expect(fakeTts.spokenCalls.length, equals(1));
+        expect(
+          fakeTts.spokenCalls.first.text,
+          equals('En 200 metros, gira a la derecha.'),
+        );
+        expect(fakeTts.spokenCalls.first.focus, isTrue);
+      },
+    );
+
+    test(
+      'init() continúa funcionando si setAudioAttributesForNavigation() falla en otra plataforma',
+      () async {
+        final fakeTts = _FakeFlutterTts(throwOnAudioAttributes: true);
+        final service = FlutterTtsVoiceNavigationService(tts: fakeTts);
+
+        await service.init();
+
+        expect(fakeTts.audioAttributesForNavigationCalls, equals(1));
+        expect(service.isAvailable, isTrue);
+      },
+    );
+  });
+}
+
+class _SpokenCall {
+  final String text;
+  final bool focus;
+
+  const _SpokenCall(this.text, this.focus);
+}
+
+class _FakeFlutterTts extends FlutterTts {
+  final bool throwOnAudioAttributes;
+
+  double? speechRate;
+  double? volume;
+  double? pitch;
+  String? language;
+  int audioAttributesForNavigationCalls = 0;
+  final List<_SpokenCall> spokenCalls = [];
+
+  _FakeFlutterTts({this.throwOnAudioAttributes = false});
+
+  @override
+  void setStartHandler(VoidCallback callback) {}
+
+  @override
+  void setCompletionHandler(VoidCallback callback) {}
+
+  @override
+  void setCancelHandler(VoidCallback callback) {}
+
+  @override
+  void setErrorHandler(ErrorHandler handler) {}
+
+  @override
+  Future<dynamic> setSpeechRate(double rate) async {
+    speechRate = rate;
+    return 1;
+  }
+
+  @override
+  Future<dynamic> setVolume(double volume) async {
+    this.volume = volume;
+    return 1;
+  }
+
+  @override
+  Future<dynamic> setPitch(double pitch) async {
+    this.pitch = pitch;
+    return 1;
+  }
+
+  @override
+  Future<void> setAudioAttributesForNavigation() async {
+    audioAttributesForNavigationCalls++;
+    if (throwOnAudioAttributes) {
+      throw UnimplementedError('Not supported on this platform');
+    }
+  }
+
+  @override
+  Future<dynamic> get getLanguages async => ['es-ES', 'en-US'];
+
+  @override
+  Future<dynamic> setLanguage(String language) async {
+    this.language = language;
+    return 1;
+  }
+
+  @override
+  Future<dynamic> speak(String text, {bool focus = false}) async {
+    spokenCalls.add(_SpokenCall(text, focus));
+    return 1;
+  }
+
+  @override
+  Future<dynamic> stop() async => 1;
 }

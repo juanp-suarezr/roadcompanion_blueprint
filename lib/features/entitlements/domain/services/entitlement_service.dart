@@ -1,0 +1,294 @@
+import 'package:flutter/foundation.dart';
+
+import '../../infrastructure/repositories/shared_preferences_entitlement_repository.dart';
+import '../entities/entitlement_snapshot.dart';
+import '../entities/feature_key.dart';
+import '../entities/user_tier.dart';
+import '../repositories/entitlement_repository.dart';
+
+/// Servicio central offline de entitlements, periodo de prueba y feature flags.
+///
+/// Gestiona el nivel de acceso del usuario (`free`, `trial`, `pro`, `plus`) con:
+/// - Periodo de prueba offline (7 días o 7 viajes, lo primero que se cumpla).
+/// - Protección básica contra manipulación del reloj hacia atrás (`maxSeenTimestamp`).
+/// - Hooks limpios para futura integración con Google Play Billing (`grantPro`, `revokeProToFree`).
+class EntitlementService extends ChangeNotifier {
+  static EntitlementService? _instance;
+
+  static EntitlementService get instance => _instance ??= EntitlementService(
+    repository: SharedPreferencesEntitlementRepository.instance,
+  );
+
+  @visibleForTesting
+  static void setMockInstance(EntitlementService? mock) {
+    _instance = mock;
+  }
+
+  @visibleForTesting
+  static void resetForTesting() {
+    _instance?.dispose();
+    _instance = null;
+  }
+
+  final EntitlementRepository _repository;
+  final DateTime Function() _clock;
+
+  EntitlementSnapshot _snapshot = EntitlementSnapshot.initial();
+  bool _initialized = false;
+  bool _isDisposed = false;
+
+  EntitlementService({
+    required EntitlementRepository repository,
+    DateTime Function()? clock,
+  }) : _repository = repository,
+       _clock = clock ?? DateTime.now;
+
+  EntitlementSnapshot get snapshot => _snapshot;
+  UserTier get currentTier => _snapshot.tier;
+  bool get isInitialized => _initialized;
+  bool get hasUsedTrial => _snapshot.trialStartedAt != null;
+
+  /// Hora efectiva monotónica que impide extender el Trial retrasando el reloj del dispositivo.
+  DateTime _effectiveNowFor(EntitlementSnapshot state) {
+    final now = _clock();
+    final maxSeen = state.maxSeenTimestamp;
+    if (maxSeen != null && now.isBefore(maxSeen)) {
+      return maxSeen;
+    }
+    return now;
+  }
+
+  bool _isTrialExpired(EntitlementSnapshot state, DateTime effectiveNow) {
+    if (state.tier != UserTier.trial) return false;
+    if (state.trialTripsUsed >= state.trialTripsLimit) return true;
+    final expiresAt = state.trialExpiresAt;
+    if (expiresAt == null) return true;
+    return effectiveNow.isAfter(expiresAt) ||
+        effectiveNow.isAtSameMomentAs(expiresAt);
+  }
+
+  /// Indica si el periodo de prueba está actualmente vigente.
+  bool get isTrialActive {
+    if (_snapshot.tier != UserTier.trial) return false;
+    final effectiveNow = _effectiveNowFor(_snapshot);
+    return !_isTrialExpired(_snapshot, effectiveNow);
+  }
+
+  /// Días calendario restantes del periodo de prueba (redondeo hacia arriba, 0 si expiró o no está en Trial).
+  int get trialDaysRemaining {
+    if (_snapshot.tier != UserTier.trial) return 0;
+    final expiresAt = _snapshot.trialExpiresAt;
+    if (expiresAt == null) return 0;
+    final effectiveNow = _effectiveNowFor(_snapshot);
+    if (_isTrialExpired(_snapshot, effectiveNow)) return 0;
+    final remaining = expiresAt.difference(effectiveNow);
+    if (remaining <= Duration.zero) return 0;
+    return ((remaining.inSeconds - 1) ~/ Duration.secondsPerDay) + 1;
+  }
+
+  /// Viajes restantes dentro del periodo de prueba (0 si expiró o no está en Trial).
+  int get trialTripsRemaining {
+    if (!isTrialActive) return 0;
+    return (_snapshot.trialTripsLimit - _snapshot.trialTripsUsed).clamp(
+      0,
+      _snapshot.trialTripsLimit,
+    );
+  }
+
+  /// Carga el estado persistido, actualiza `maxSeenTimestamp` y degrada automáticamente
+  /// cualquier Trial expirado por tiempo o por límite de viajes.
+  Future<void> initialize() async {
+    if (_isDisposed) return;
+
+    final loaded = await _repository.load();
+    var next = loaded ?? EntitlementSnapshot.initial();
+    var shouldPersist = loaded == null;
+
+    final now = _clock();
+    if (next.maxSeenTimestamp == null || now.isAfter(next.maxSeenTimestamp!)) {
+      next = next.copyWith(maxSeenTimestamp: now);
+      shouldPersist = true;
+    }
+
+    final effectiveNow = _effectiveNowFor(next);
+    if (_isTrialExpired(next, effectiveNow)) {
+      next = next.copyWith(tier: UserTier.free);
+      shouldPersist = true;
+    }
+
+    _snapshot = next;
+    _initialized = true;
+
+    if (shouldPersist) {
+      await _repository.save(_snapshot);
+    }
+
+    _safeNotifyListeners();
+  }
+
+  /// Inicia el periodo de prueba offline solo si nunca se ha usado y el tier actual es `free`.
+  Future<bool> startTrial({
+    Duration duration = const Duration(days: 7),
+    int tripsLimit = EntitlementSnapshot.defaultTrialTripsLimit,
+  }) async {
+    if (_isDisposed) return false;
+    if (_snapshot.trialStartedAt != null || _snapshot.tier != UserTier.free) {
+      return false;
+    }
+
+    final effectiveNow = _effectiveNowFor(_snapshot);
+    final safeLimit = tripsLimit < 1 ? 1 : tripsLimit;
+
+    _snapshot = _snapshot.copyWith(
+      tier: UserTier.trial,
+      trialStartedAt: effectiveNow,
+      trialExpiresAt: effectiveNow.add(duration),
+      trialTripsUsed: 0,
+      trialTripsLimit: safeLimit,
+      maxSeenTimestamp: effectiveNow,
+    );
+
+    await _repository.save(_snapshot);
+    _safeNotifyListeners();
+    return true;
+  }
+
+  /// Registra un viaje completado. Solo incrementa `trialTripsUsed` si el usuario está en `trial`
+  /// y degrada automáticamente a `free` si alcanzó el límite de viajes o tiempo.
+  Future<void> recordCompletedTrip() async {
+    if (_isDisposed) return;
+
+    final now = _clock();
+    var next = _snapshot;
+    var changed = false;
+
+    if (next.maxSeenTimestamp == null || now.isAfter(next.maxSeenTimestamp!)) {
+      next = next.copyWith(maxSeenTimestamp: now);
+      changed = true;
+    }
+
+    final effectiveNow = _effectiveNowFor(next);
+    if (next.tier == UserTier.trial) {
+      if (_isTrialExpired(next, effectiveNow)) {
+        next = next.copyWith(tier: UserTier.free);
+        changed = true;
+      } else {
+        final updatedTrips = next.trialTripsUsed + 1;
+        next = next.copyWith(trialTripsUsed: updatedTrips);
+        if (_isTrialExpired(next, effectiveNow)) {
+          next = next.copyWith(tier: UserTier.free);
+        }
+        changed = true;
+      }
+    }
+
+    if (changed) {
+      _snapshot = next;
+      await _repository.save(_snapshot);
+      _safeNotifyListeners();
+    }
+  }
+
+  /// Otorga acceso Pro (hook para futura integración con Google Play Billing).
+  Future<void> grantPro({DateTime? syncedAt}) async {
+    if (_isDisposed) return;
+    final now = syncedAt ?? _clock();
+    final updatedMaxSeen =
+        (_snapshot.maxSeenTimestamp == null ||
+            now.isAfter(_snapshot.maxSeenTimestamp!))
+        ? now
+        : _snapshot.maxSeenTimestamp;
+
+    _snapshot = _snapshot.copyWith(
+      tier: UserTier.pro,
+      lastBillingSyncAt: now,
+      maxSeenTimestamp: updatedMaxSeen,
+    );
+
+    await _repository.save(_snapshot);
+    _safeNotifyListeners();
+  }
+
+  /// Otorga acceso Plus (preparado para futura suscripción Plus).
+  Future<void> grantPlus({DateTime? syncedAt}) async {
+    if (_isDisposed) return;
+    final now = syncedAt ?? _clock();
+    final updatedMaxSeen =
+        (_snapshot.maxSeenTimestamp == null ||
+            now.isAfter(_snapshot.maxSeenTimestamp!))
+        ? now
+        : _snapshot.maxSeenTimestamp;
+
+    _snapshot = _snapshot.copyWith(
+      tier: UserTier.plus,
+      lastBillingSyncAt: now,
+      maxSeenTimestamp: updatedMaxSeen,
+    );
+
+    await _repository.save(_snapshot);
+    _safeNotifyListeners();
+  }
+
+  /// Revoca acceso Pro/Plus regresando al plan gratuito (hook para Play Billing).
+  Future<void> revokeProToFree({DateTime? syncedAt}) async {
+    if (_isDisposed) return;
+    final now = syncedAt ?? _clock();
+    final updatedMaxSeen =
+        (_snapshot.maxSeenTimestamp == null ||
+            now.isAfter(_snapshot.maxSeenTimestamp!))
+        ? now
+        : _snapshot.maxSeenTimestamp;
+
+    _snapshot = _snapshot.copyWith(
+      tier: UserTier.free,
+      lastBillingSyncAt: now,
+      maxSeenTimestamp: updatedMaxSeen,
+    );
+
+    await _repository.save(_snapshot);
+    _safeNotifyListeners();
+  }
+
+  /// Define o elimina un feature flag explícito para [key].
+  Future<void> setFeatureOverride(FeatureKey key, bool? enabled) async {
+    if (_isDisposed) return;
+    final updated = Map<FeatureKey, bool>.from(_snapshot.featureOverrides);
+    if (enabled == null) {
+      updated.remove(key);
+    } else {
+      updated[key] = enabled;
+    }
+    _snapshot = _snapshot.copyWith(featureOverrides: updated);
+    await _repository.save(_snapshot);
+    _safeNotifyListeners();
+  }
+
+  /// Evalúa si el usuario tiene acceso a [key] según overrides explícitos y su tier vigente.
+  bool hasAccess(FeatureKey key) {
+    final override = _snapshot.featureOverrides[key];
+    if (override != null) return override;
+
+    switch (_snapshot.tier) {
+      case UserTier.free:
+        return false;
+      case UserTier.trial:
+        return isTrialActive;
+      case UserTier.pro:
+      case UserTier.plus:
+        return true;
+    }
+  }
+
+  void _safeNotifyListeners() {
+    if (!_isDisposed) {
+      notifyListeners();
+    }
+  }
+
+  @override
+  void dispose() {
+    if (_isDisposed) return;
+    _isDisposed = true;
+    super.dispose();
+  }
+}

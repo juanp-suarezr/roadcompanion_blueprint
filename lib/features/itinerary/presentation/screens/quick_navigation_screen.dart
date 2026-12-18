@@ -73,6 +73,7 @@ class _QuickNavigationScreenState extends State<QuickNavigationScreen> {
   @override
   void dispose() {
     _searchController.dispose();
+    _mapController.dispose();
     super.dispose();
   }
 
@@ -921,9 +922,16 @@ class _QuickNavigationScreenState extends State<QuickNavigationScreen> {
           if (widget.enableMapTiles)
             TileLayer(
               urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-              userAgentPackageName: 'es.estela.restelar',
+              userAgentPackageName: 'com.example.road_companion',
             ),
           MarkerLayer(markers: markers),
+          SimpleAttributionWidget(
+            alignment: Alignment.bottomLeft,
+            source: const Text(
+              'OpenStreetMap contributors',
+              style: TextStyle(fontSize: 8.5, color: Colors.white70),
+            ),
+          ),
         ],
       ),
     );

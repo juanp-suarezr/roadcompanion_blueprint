@@ -129,5 +129,59 @@ void main() {
         expect(engine.currentRoute, isNull);
       },
     );
+
+    test(
+      'En el origen exacto (riderDist == 0) con >= 2 maniobras omite depart/0m y entrega la primera maniobra útil',
+      () {
+        engine.setRoute(testRoute);
+
+        // Posición exacta en el origen (distancia recorrida 0m)
+        final step = engine.resolveStep(
+          currentCoordinates: Coordinates(4.8000, -75.6900),
+        );
+
+        expect(step, isNotNull);
+        expect(step!.maneuverIndex, equals(1));
+        expect(step.activeManeuver.type, equals(ManeuverType.left));
+        expect(step.activeManeuver.type, isNot(equals(ManeuverType.depart)));
+        expect(step.distanceToManeuverMeters, closeTo(555.0, 20.0));
+      },
+    );
+
+    test(
+      'Conserva depart únicamente cuando la ruta solo tiene ese único paso',
+      () {
+        final singleStepRoute = CalculatedRoute(
+          summary: 'Solo salida',
+          routePlan: RoutePlan(
+            origin: Coordinates(4.8000, -75.6900),
+            destination: Coordinates(4.8050, -75.6900),
+            geometry: [
+              Coordinates(4.8000, -75.6900),
+              Coordinates(4.8050, -75.6900),
+            ],
+            totalDistanceMeters: 555.0,
+            estimatedDuration: const Duration(minutes: 1),
+            maneuvers: [
+              Maneuver(
+                instructionText: 'Inicia el recorrido',
+                type: ManeuverType.depart,
+                location: Coordinates(4.8000, -75.6900),
+                distanceMeters: 555.0,
+              ),
+            ],
+          ),
+        );
+
+        engine.setRoute(singleStepRoute);
+        final step = engine.resolveStep(
+          currentCoordinates: Coordinates(4.8000, -75.6900),
+        );
+
+        expect(step, isNotNull);
+        expect(step!.maneuverIndex, equals(0));
+        expect(step.activeManeuver.type, equals(ManeuverType.depart));
+      },
+    );
   });
 }

@@ -245,7 +245,7 @@ void main() {
 
       // Escribir en el campo de búsqueda
       await tester.enterText(find.byType(TextField), 'Nevado');
-      await tester.pump(const Duration(milliseconds: 600)); // Esperar debounce
+      await tester.pump(const Duration(milliseconds: 1100)); // Esperar debounce
       await tester.pumpAndSettle();
 
       // Verificar que el resultado de búsqueda se visualiza
@@ -381,7 +381,7 @@ void main() {
       await tester.tap(find.text('Buscar destino o municipio...'));
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField), 'Nevado');
-      await tester.pump(const Duration(milliseconds: 600));
+      await tester.pump(const Duration(milliseconds: 1100));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Nevado del Ruiz'));
       await tester.pumpAndSettle();
@@ -473,7 +473,7 @@ void main() {
       await tester.tap(find.text('Buscar destino o municipio...'));
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField), 'Nevado');
-      await tester.pump(const Duration(milliseconds: 600));
+      await tester.pump(const Duration(milliseconds: 1100));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Nevado del Ruiz'));
       await tester.pumpAndSettle();
@@ -524,7 +524,7 @@ void main() {
       await tester.tap(find.text('Buscar destino o municipio...'));
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField), 'Nevado');
-      await tester.pump(const Duration(milliseconds: 600));
+      await tester.pump(const Duration(milliseconds: 1100));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Nevado del Ruiz'));
       await tester.pumpAndSettle();

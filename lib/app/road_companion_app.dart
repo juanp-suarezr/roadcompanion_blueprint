@@ -1,9 +1,13 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 
 import 'state/app_settings_state.dart';
 import 'theme/app_theme.dart';
+import '../features/entitlements/domain/entities/feature_key.dart';
+import '../features/entitlements/domain/services/entitlement_service.dart';
 import '../features/home/presentation/home_screen.dart';
 import '../features/navigation/infrastructure/services/navigation_instruction_bridge.dart';
+import '../features/navigation/infrastructure/services/tripper_reconnection_coordinator.dart';
 import '../features/navigation/presentation/state/imported_route_state.dart';
 
 /// Aplicación raíz de REstelar — Navegador de ruta complementario.
@@ -36,10 +40,36 @@ class _RoadCompanionAppState extends State<RoadCompanionApp> {
     } catch (_) {
       // Tolerar ausencia de canal nativo o fallos no fatales al iniciar el puente global
     }
+    try {
+      EntitlementService.instance.addListener(_syncAutoReconnectEntitlement);
+      unawaited(_initializeEntitlementsAndReconnection());
+    } catch (_) {
+      // Tolerar fallos no fatales al cargar entitlements y dispositivos emparejados
+    }
+  }
+
+  Future<void> _initializeEntitlementsAndReconnection() async {
+    try {
+      await EntitlementService.instance.initialize();
+      await TripperReconnectionCoordinator.instance.initialize();
+      _syncAutoReconnectEntitlement();
+    } catch (_) {
+      // Tolerar entornos de prueba sin almacenamiento o plataforma nativa
+    }
+  }
+
+  void _syncAutoReconnectEntitlement() {
+    try {
+      TripperReconnectionCoordinator.instance.autoReconnectEnabled =
+          EntitlementService.instance.hasAccess(FeatureKey.autoReconnectBle);
+    } catch (_) {}
   }
 
   @override
   void dispose() {
+    try {
+      EntitlementService.instance.removeListener(_syncAutoReconnectEntitlement);
+    } catch (_) {}
     if (widget.routeState == null) {
       _routeState.dispose();
     }

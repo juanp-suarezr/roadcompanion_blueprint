@@ -183,15 +183,19 @@ class NavigationManeuverEngine {
     String reason = 'Seguimiento continuo de maniobra';
 
     // Regla 1: Tratamiento de salida (depart).
-    // Si estamos en maniobra 0 y es 'depart', tan pronto el vehículo recorre más de 15 metros,
-    // fijamos el objetivo en la maniobra 1 (el primer giro real por delante).
+    // Cuando la ruta tiene más de una maniobra y el paso 0 es 'depart' en el origen (~0 m),
+    // avanzar directamente a la maniobra 1 (primer giro o continuación real) para evitar
+    // quedar retenido emitiendo 'depart / 0m' (0x3C) al iniciar o tras un recálculo.
+    // Se conserva 'depart' únicamente si la ruta solo tiene ese paso.
     if (_activeManeuverIndex == 0 &&
         maneuvers.length > 1 &&
         maneuvers[0].type == ManeuverType.depart) {
-      if (riderDistAlongRoute >= 15.0) {
+      final departDistRemaining =
+          _maneuverDistancesAlongRoute[0] - riderDistAlongRoute;
+      if (departDistRemaining <= 15.0) {
         _activeManeuverIndex = 1;
         reason =
-            'Salida inicial superada (avance >= 15m) -> fijando primer giro';
+            'Salida inicial (depart ~0m) omitida -> fijando primera maniobra útil';
       }
     }
 

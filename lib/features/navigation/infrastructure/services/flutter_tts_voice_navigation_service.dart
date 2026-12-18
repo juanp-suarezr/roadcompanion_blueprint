@@ -113,6 +113,13 @@ class FlutterTtsVoiceNavigationService implements VoiceNavigationService {
       await _tts.setSpeechRate(0.50);
       await _tts.setVolume(1.0);
       await _tts.setPitch(1.0);
+      try {
+        await _tts.setAudioAttributesForNavigation();
+      } catch (e) {
+        debugPrint(
+          'Aviso TTS: no se pudieron configurar atributos de navegación: $e',
+        );
+      }
 
       // Comprobar disponibilidad de idioma español (es-ES, es-419, es-US, es)
       String chosenLanguage = 'es-ES';
@@ -227,7 +234,7 @@ class FlutterTtsVoiceNavigationService implements VoiceNavigationService {
       _isSpeaking = true;
       _speakStartedAt = DateTime.now();
       _lastSpokenText = text;
-      await _tts.speak(text);
+      await _tts.speak(text, focus: true);
     } catch (e) {
       _isSpeaking = false;
       _speakStartedAt = null;

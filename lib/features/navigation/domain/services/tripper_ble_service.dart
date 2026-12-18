@@ -132,3 +132,22 @@ abstract class TripperBleService {
   /// Genera y exporta un informe técnico completo de diagnóstico BLE sin credenciales.
   String exportFullDiagnosticReport() => '';
 }
+
+/// Extensión de conexión directa por identificador de dispositivo BLE sin escaneo masivo.
+extension TripperBleServiceDirectConnectExtension on TripperBleService {
+  /// Intenta conectar directamente al Tripper Pod identificado por [deviceId]
+  /// (MAC en Android) reutilizando [connect] sin iniciar un escaneo general.
+  Future<bool> connectByDeviceId(
+    String deviceId, {
+    String displayName = 'RE_DISP',
+  }) {
+    final normalizedId = deviceId.trim();
+    if (normalizedId.isEmpty) return Future<bool>.value(false);
+    final device = TripperDevice.evaluate(
+      id: normalizedId,
+      name: displayName.trim().isNotEmpty ? displayName.trim() : 'RE_DISP',
+      rssi: 0,
+    );
+    return connect(device);
+  }
+}

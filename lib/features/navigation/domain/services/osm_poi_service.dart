@@ -38,20 +38,17 @@ class OsmPoiService {
       return _cache[cacheKey]!;
     }
 
-    final tagSelector = _resolveTagSelector(categoryKey);
-    if (tagSelector == null) {
+    final tagSelectors = _resolveTagSelectors(categoryKey);
+    if (tagSelectors.isEmpty) {
       return [];
     }
 
     final bbox = '$minLat,$minLon,$maxLat,$maxLon';
+    final clauses = tagSelectors
+        .map((selector) => '  $selector($bbox);')
+        .join('\n');
     final overpassQuery =
-        '''
-[out:json][timeout:6];
-(
-  $tagSelector($bbox);
-);
-out center $limit;
-''';
+        '[out:json][timeout:6];\n(\n$clauses\n);\nout center $limit;\n';
 
     try {
       final uri = Uri.parse(
@@ -154,36 +151,52 @@ out center $limit;
     );
   }
 
-  String? _resolveTagSelector(String categoryKey) {
+  List<String> _resolveTagSelectors(String categoryKey) {
     switch (categoryKey.toLowerCase()) {
       case 'fuel':
       case 'gasolina':
       case 'gasolinera':
-        return 'nwr["amenity"="fuel"]';
+        return const ['nwr["amenity"="fuel"]'];
       case 'motorcycle_repair':
       case 'motorcycle':
-        return 'nwr["shop"="motorcycle"]; nwr["amenity"="motorcycle_repair"]; nwr["shop"="motorcycle_repair"]';
+        return const [
+          'nwr["shop"="motorcycle"]',
+          'nwr["amenity"="motorcycle_repair"]',
+          'nwr["shop"="motorcycle_repair"]',
+        ];
       case 'tyres':
       case 'montallantas':
-        return 'nwr["shop"="tyres"]; nwr["service"="tyres"]';
+        return const [
+          'nwr["shop"="tyres"]',
+          'nwr["service"="tyres"]',
+        ];
       case 'restaurant':
       case 'restaurante':
       case 'cafe':
-        return 'nwr["amenity"="restaurant"]; nwr["amenity"="cafe"]';
+        return const [
+          'nwr["amenity"="restaurant"]',
+          'nwr["amenity"="cafe"]',
+        ];
       case 'viewpoint':
       case 'mirador':
       case 'attraction':
-        return 'nwr["tourism"="viewpoint"]; nwr["tourism"="attraction"]';
+        return const [
+          'nwr["tourism"="viewpoint"]',
+          'nwr["tourism"="attraction"]',
+        ];
       case 'mall':
       case 'shopping_mall':
-        return 'nwr["shop"="mall"]';
+        return const ['nwr["shop"="mall"]'];
       case 'hairdresser':
       case 'barber':
-        return 'nwr["shop"="hairdresser"]; nwr["shop"="beauty"]';
+        return const [
+          'nwr["shop"="hairdresser"]',
+          'nwr["shop"="beauty"]',
+        ];
       case 'place_of_worship':
-        return 'nwr["amenity"="place_of_worship"]';
+        return const ['nwr["amenity"="place_of_worship"]'];
       default:
-        return null;
+        return const [];
     }
   }
 

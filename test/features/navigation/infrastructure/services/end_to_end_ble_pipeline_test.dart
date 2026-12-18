@@ -463,12 +463,15 @@ void main() {
         expect(logSteps, contains('gatt_write_started'));
         expect(logSteps, contains('gatt_write_confirmed'));
 
-        // Inspección de bytes para salida (depart -> 0x3c)
+        // Inspección de bytes para la primera maniobra útil (omite depart/0m -> turnLeft 0x14)
         final firstPacket = transport.transmittedPackets.first;
+        final expectedDistMeters = internalRoute.geometry[0]
+            .distanceTo(internalRoute.geometry[1])
+            .round();
         verifyTripperPacket(
           firstPacket,
-          expectedOpcode: TripperProtocol.maneuverDepart,
-          expectedDistanceMeters: 0,
+          expectedOpcode: TripperProtocol.maneuverTurnLeft,
+          expectedDistanceMeters: expectedDistMeters,
         );
 
         // Limpiar sesión

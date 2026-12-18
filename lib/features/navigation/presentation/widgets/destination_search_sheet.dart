@@ -76,7 +76,7 @@ class _DestinationSearchSheetState extends State<DestinationSearchSheet> {
       return;
     }
 
-    _debounceTimer = Timer(const Duration(milliseconds: 500), () {
+    _debounceTimer = Timer(const Duration(milliseconds: 1000), () {
       _executeSearch(query);
     });
   }

@@ -139,6 +139,12 @@ class _TripPlannerScreenState extends State<TripPlannerScreen> {
     }
   }
 
+  @override
+  void dispose() {
+    _mapController.dispose();
+    super.dispose();
+  }
+
   /// Consulta la posición GPS actual del dispositivo de manera no bloqueante.
   Future<void> _fetchGpsOrigin({bool force = false}) async {
     if (_isOriginManual && !force) return;
@@ -293,6 +299,7 @@ class _TripPlannerScreenState extends State<TripPlannerScreen> {
         destination: _itinerary.destination.coordinates,
       );
 
+      if (!mounted) return;
       setState(() {
         _itinerary = _itinerary.copyWith(
           calculatedRoute: route,
@@ -302,6 +309,7 @@ class _TripPlannerScreenState extends State<TripPlannerScreen> {
             'Itinerario calculado: ${route.totalDistanceKm.toStringAsFixed(1)} km (${route.formattedDuration})';
       });
     } catch (e) {
+      if (!mounted) return;
       setState(() {
         _statusFeedback = 'Error al calcular itinerario: $e';
       });

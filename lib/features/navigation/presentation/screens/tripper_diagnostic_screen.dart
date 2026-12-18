@@ -10,15 +10,19 @@ import '../../../bridge/infrastructure/services/bridge_native_channel.dart';
 import '../../domain/entities/tripper_connection_state.dart';
 import '../../domain/entities/tripper_device.dart';
 import '../../domain/entities/tripper_gatt_info.dart';
+import '../../domain/repositories/paired_device_repository.dart';
 import '../../domain/services/tripper_ble_service.dart';
 import '../../domain/services/tripper_protocol.dart';
 import '../../domain/services/voice_navigation_service.dart';
 import '../../domain/services/navigation_simulator_service.dart';
+import '../../infrastructure/repositories/shared_preferences_paired_device_repository.dart';
 import '../../infrastructure/services/flutter_blue_plus_tripper_service.dart';
 import '../../infrastructure/services/navigation_instruction_bridge.dart';
+import '../../infrastructure/services/tripper_reconnection_coordinator.dart';
 import '../state/gpx_route_tracker.dart';
 import '../widgets/background_tracking_info_dialog.dart';
 import '../widgets/navigation_simulation_panel.dart';
+import '../widgets/tripper_quick_reconnect_card.dart';
 
 /// Pantalla de laboratorio y diagnóstico experimental para GPS en segundo plano,
 /// audio TTS y comunicación BLE con el Royal Enfield Tripper Pod.
@@ -28,6 +32,8 @@ class TripperDiagnosticScreen extends StatefulWidget {
   final VoiceNavigationService? voiceService;
   final NavigationInstructionBridge? navigationBridge;
   final NavigationSimulatorService? simulatorService;
+  final PairedDeviceRepository? pairedDeviceRepository;
+  final TripperReconnectionCoordinator? reconnectionCoordinator;
   final bool autoCheckHardware;
 
   const TripperDiagnosticScreen({
@@ -37,6 +43,8 @@ class TripperDiagnosticScreen extends StatefulWidget {
     this.voiceService,
     this.navigationBridge,
     this.simulatorService,
+    this.pairedDeviceRepository,
+    this.reconnectionCoordinator,
     this.autoCheckHardware = true,
   });
 
@@ -74,6 +82,10 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
   late final NavigationSimulatorService _simulator;
   bool _ownsSimulator = false;
 
+  // Coordinador de dispositivos emparejados y reconexión rápida
+  late final TripperReconnectionCoordinator _reconnectionCoordinator;
+  bool _ownsReconnectionCoordinator = false;
+
   // Estado de voz
   bool _isTestingVoice = false;
   String? _voiceTestResult;
@@ -110,6 +122,25 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
       _simulator = NavigationSimulatorService(bleService: widget.bleService);
       _ownsSimulator = true;
     }
+
+    if (widget.reconnectionCoordinator != null) {
+      _reconnectionCoordinator = widget.reconnectionCoordinator!;
+      _ownsReconnectionCoordinator = false;
+    } else if (widget.pairedDeviceRepository == null &&
+        widget.bleService is FlutterBluePlusTripperService) {
+      _reconnectionCoordinator = TripperReconnectionCoordinator.instance;
+      _ownsReconnectionCoordinator = false;
+    } else {
+      _reconnectionCoordinator = TripperReconnectionCoordinator(
+        bleService: widget.bleService,
+        repository:
+            widget.pairedDeviceRepository ??
+            SharedPreferencesPairedDeviceRepository.instance,
+      );
+      _ownsReconnectionCoordinator = true;
+    }
+    _reconnectionCoordinator.addListener(_onReconnectionCoordinatorChanged);
+    unawaited(_reconnectionCoordinator.initialize());
 
     _bridgeSub = _bridge.events.listen((_) {
       if (mounted) setState(() {});
@@ -159,7 +190,49 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
         }
       });
       _refreshHardwareAndPermissions();
+    } else {
+      unawaited(_refreshBluetoothAvailabilityOnly());
     }
+  }
+
+  void _onReconnectionCoordinatorChanged() {
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _refreshBluetoothAvailabilityOnly() async {
+    try {
+      final btAvail = await widget.bleService.isBluetoothAvailable().timeout(
+        const Duration(milliseconds: 500),
+        onTimeout: () => false,
+      );
+      if (mounted) {
+        setState(() {
+          _isBluetoothAvailable = btAvail;
+          if (btAvail && _adapterState == BluetoothAdapterState.unknown) {
+            _adapterState = BluetoothAdapterState.on;
+          }
+        });
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _handleQuickReconnect() async {
+    setState(() => _scanError = null);
+    final bool hasPerm = await _requestBlePermissions();
+    if (!hasPerm && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Se requieren permisos de Dispositivos Cercanos para reconectar con tu Tripper.',
+          ),
+          backgroundColor: AppColors.error,
+          duration: Duration(seconds: 3),
+        ),
+      );
+      return;
+    }
+
+    await _reconnectionCoordinator.reconnectPrimaryDevice();
   }
 
   @override
@@ -171,6 +244,10 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
     }
     if (_ownsSimulator) {
       _simulator.dispose();
+    }
+    _reconnectionCoordinator.removeListener(_onReconnectionCoordinatorChanged);
+    if (_ownsReconnectionCoordinator) {
+      _reconnectionCoordinator.dispose();
     }
     _adapterStateSub?.cancel();
     _errorSub?.cancel();
@@ -2074,6 +2151,19 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
             ],
           ),
           const SizedBox(height: 14),
+          // Reconexión rápida en 1 toque cuando hay Tripper guardado, Bluetooth ON y desconectado
+          if (_reconnectionCoordinator.primaryDevice != null &&
+              !isConnected &&
+              (_isBluetoothAvailable ||
+                  _adapterState == BluetoothAdapterState.on)) ...[
+            TripperQuickReconnectCard(
+              device: _reconnectionCoordinator.primaryDevice!,
+              isConnecting: isConnecting || _reconnectionCoordinator.isConnecting,
+              statusMessage: _reconnectionCoordinator.lastReconnectMessage,
+              onReconnectPressed: _handleQuickReconnect,
+            ),
+            const SizedBox(height: 12),
+          ],
           // Botones de acción principales
           Row(
             children: [

@@ -1,0 +1,801 @@
+import 'dart:async';
+import 'package:flutter/material.dart';
+
+import '../../../../app/theme/app_colors.dart';
+import '../../../../app/theme/app_typography.dart';
+import '../../../entitlements/domain/services/billing_sync_controller.dart';
+import '../../../entitlements/presentation/screens/estela_pro_paywall_screen.dart';
+import '../../domain/entities/fuel_log.dart';
+import '../../domain/services/fuel_tracker_service.dart';
+
+/// Pantalla de registro y consulta de tanqueadas de combustible (`fuel_tracker`).
+class FuelTrackerScreen extends StatefulWidget {
+  final FuelTrackerService? fuelTrackerService;
+  final BillingSyncController? billingController;
+
+  const FuelTrackerScreen({
+    super.key,
+    this.fuelTrackerService,
+    this.billingController,
+  });
+
+  @override
+  State<FuelTrackerScreen> createState() => _FuelTrackerScreenState();
+}
+
+class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
+  late final FuelTrackerService _service;
+
+  @override
+  void initState() {
+    super.initState();
+    _service = widget.fuelTrackerService ?? FuelTrackerService.instance;
+    _service.addListener(_onServiceChanged);
+    unawaited(_bootstrap());
+  }
+
+  Future<void> _bootstrap() async {
+    if (!_service.entitlementService.isInitialized) {
+      await _service.entitlementService.initialize();
+    }
+    if (!_service.isInitialized) {
+      await _service.initialize();
+    }
+  }
+
+  void _onServiceChanged() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    _service.removeListener(_onServiceChanged);
+    super.dispose();
+  }
+
+  void _openPaywall() {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => EstelaProPaywallScreen(
+          entitlementService: _service.entitlementService,
+          billingController: widget.billingController,
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openAddFuelSheet() async {
+    final added = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => _AddFuelLogSheet(service: _service),
+    );
+
+    if (added == true && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Tanqueada registrada correctamente.'),
+          backgroundColor: AppColors.deepBlue,
+        ),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final consumption = _service.latestConsumption;
+    final latestOdo = _service.latestOdometerKm;
+    final visibleLogs = _service.visibleLogs;
+    final hiddenCount = _service.hiddenLogsCount;
+
+    return Scaffold(
+      backgroundColor: AppColors.nightBlue,
+      appBar: AppBar(
+        backgroundColor: AppColors.stormNavy,
+        foregroundColor: AppColors.whiteSurface,
+        elevation: 0,
+        title: const Text(
+          'Combustible',
+          style: TextStyle(fontWeight: FontWeight.w800),
+        ),
+      ),
+      floatingActionButton: FloatingActionButton.extended(
+        backgroundColor: AppColors.cyanLuminous,
+        foregroundColor: AppColors.nightBlue,
+        icon: const Icon(Icons.local_gas_station_rounded),
+        label: const Text(
+          'Registrar tanqueada',
+          style: TextStyle(fontWeight: FontWeight.w800),
+        ),
+        onPressed: _openAddFuelSheet,
+      ),
+      body: SafeArea(
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(20, 16, 20, 96),
+          children: [
+            _buildSummaryCard(
+              consumption: consumption,
+              latestOdometerKm: latestOdo,
+              totalCount: _service.totalLogsCount,
+            ),
+            if (hiddenCount > 0) ...[
+              const SizedBox(height: 14),
+              _buildHiddenLogsProBanner(hiddenCount),
+            ],
+            const SizedBox(height: 20),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text(
+                  'HISTORIAL DE TANQUEADAS',
+                  style: AppTypography.badgeLabel.copyWith(
+                    color: AppColors.silver,
+                    letterSpacing: 1.1,
+                  ),
+                ),
+                Text(
+                  _service.hasUnlimitedHistory
+                      ? 'Historial ilimitado'
+                      : 'Gratis: máx. ${FuelTrackerService.freeMaxVisibleLogs} / ${FuelTrackerService.freeMaxHistoryDays} días',
+                  style: const TextStyle(
+                    color: AppColors.cyanLuminous,
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            if (visibleLogs.isEmpty)
+              _buildEmptyState()
+            else
+              for (final log in visibleLogs) ...[
+                _buildFuelLogTile(log),
+                const SizedBox(height: 10),
+              ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSummaryCard({
+    required FuelConsumptionSummary? consumption,
+    required double? latestOdometerKm,
+    required int totalCount,
+  }) {
+    return Container(
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          colors: [
+            AppColors.stormNavy,
+            AppColors.cardNavy.withValues(alpha: 0.95),
+          ],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: AppColors.cyanLuminous.withValues(alpha: 0.4),
+          width: 1.2,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'ÚLTIMO CONSUMO REAL',
+            style: AppTypography.badgeLabel.copyWith(
+              color: AppColors.cyanLuminous,
+              letterSpacing: 1.1,
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            consumption != null ? consumption.formatted : 'Sin cálculo aún',
+            style: const TextStyle(
+              color: AppColors.whiteSurface,
+              fontSize: 28,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            consumption != null
+                ? 'Calculado sobre ${consumption.distanceKm.toStringAsFixed(0)} km (${consumption.volumeUsed.toStringAsFixed(2)} ${consumption.unitLabel == 'km/L' ? 'L' : 'gal'})'
+                : 'Registra al menos 2 tanqueos con tanque lleno para ver tu rendimiento real.',
+            style: const TextStyle(
+              color: AppColors.silver,
+              fontSize: 12,
+              height: 1.3,
+            ),
+          ),
+          const SizedBox(height: 14),
+          Row(
+            children: [
+              Expanded(
+                child: _buildMetricBox(
+                  label: 'Último odómetro',
+                  value: latestOdometerKm != null
+                      ? '${latestOdometerKm.toStringAsFixed(1)} km'
+                      : '—',
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: _buildMetricBox(
+                  label: 'Tanqueadas',
+                  value: '$totalCount',
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildMetricBox({required String label, required String value}) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: AppColors.nightBlue.withValues(alpha: 0.6),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: const Color(0xFF223C54)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            label,
+            style: const TextStyle(
+              color: AppColors.secondaryTextDark,
+              fontSize: 11,
+            ),
+          ),
+          const SizedBox(height: 3),
+          Text(
+            value,
+            style: const TextStyle(
+              color: AppColors.whiteSurface,
+              fontSize: 15,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildHiddenLogsProBanner(int hiddenCount) {
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: AppColors.electricBlue.withValues(alpha: 0.14),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: AppColors.cyanLuminous.withValues(alpha: 0.45),
+        ),
+      ),
+      child: Row(
+        children: [
+          const Icon(
+            Icons.workspace_premium_rounded,
+            color: AppColors.cyanLuminous,
+            size: 22,
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              'Tienes $hiddenCount ${hiddenCount == 1 ? "registro anterior guardado" : "registros anteriores guardados"} protegido${hiddenCount == 1 ? "" : "s"} con Estela Pro. Tus datos nunca se borran.',
+              style: const TextStyle(
+                color: AppColors.whiteSurface,
+                fontSize: 12,
+                height: 1.35,
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          TextButton(
+            style: TextButton.styleFrom(
+              foregroundColor: AppColors.cyanLuminous,
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            ),
+            onPressed: _openPaywall,
+            child: const Text(
+              'Estela Pro',
+              style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildEmptyState() {
+    return Container(
+      padding: const EdgeInsets.all(24),
+      decoration: BoxDecoration(
+        color: AppColors.stormNavy,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0xFF223C54)),
+      ),
+      child: const Column(
+        children: [
+          Icon(
+            Icons.local_gas_station_outlined,
+            color: AppColors.cyanLuminous,
+            size: 36,
+          ),
+          SizedBox(height: 10),
+          Text(
+            'Aún no tienes tanqueadas registradas',
+            style: TextStyle(
+              color: AppColors.whiteSurface,
+              fontSize: 15,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          SizedBox(height: 6),
+          Text(
+            'Pulsa "Registrar tanqueada" para llevar tu control de odómetro, volumen y rendimiento real.',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: AppColors.silver,
+              fontSize: 12.5,
+              height: 1.35,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildFuelLogTile(FuelLog log) {
+    final dateStr = _formatDate(log.timestamp);
+    final station = log.stationName?.isNotEmpty == true
+        ? log.stationName!
+        : 'Estación sin nombre';
+
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: AppColors.stormNavy,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0xFF223C54)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  station,
+                  style: const TextStyle(
+                    color: AppColors.whiteSurface,
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: (log.isFullTank
+                          ? AppColors.cyanLuminous
+                          : AppColors.primaryGold)
+                      .withValues(alpha: 0.16),
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Text(
+                  log.isFullTank ? 'Lleno' : 'Parcial',
+                  style: TextStyle(
+                    color: log.isFullTank
+                        ? AppColors.cyanLuminous
+                        : AppColors.primaryGold,
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              IconButton(
+                tooltip: 'Eliminar tanqueada',
+                visualDensity: VisualDensity.compact,
+                icon: const Icon(
+                  Icons.delete_outline_rounded,
+                  color: AppColors.secondaryTextDark,
+                  size: 18,
+                ),
+                onPressed: () => _service.deleteLog(log.id),
+              ),
+            ],
+          ),
+          Text(
+            dateStr,
+            style: const TextStyle(
+              color: AppColors.secondaryTextDark,
+              fontSize: 11.5,
+            ),
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 14,
+            runSpacing: 6,
+            children: [
+              _buildInlineMetric(
+                Icons.speed_rounded,
+                '${log.odometerKm.toStringAsFixed(1)} km',
+              ),
+              _buildInlineMetric(
+                Icons.local_gas_station_rounded,
+                '${log.volumeAmount.toStringAsFixed(2)} ${log.volumeUnit}',
+              ),
+              _buildInlineMetric(
+                Icons.payments_outlined,
+                '${log.totalCost.toStringAsFixed(0)} ${log.currency}',
+              ),
+            ],
+          ),
+          if (log.notes != null && log.notes!.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Text(
+              log.notes!,
+              style: const TextStyle(
+                color: AppColors.silver,
+                fontSize: 12,
+                fontStyle: FontStyle.italic,
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildInlineMetric(IconData icon, String text) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(icon, size: 14, color: AppColors.cyanLuminous),
+        const SizedBox(width: 4),
+        Text(
+          text,
+          style: const TextStyle(
+            color: AppColors.whiteSurface,
+            fontSize: 12.5,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      ],
+    );
+  }
+
+  String _formatDate(DateTime dt) {
+    final day = dt.day.toString().padLeft(2, '0');
+    final month = dt.month.toString().padLeft(2, '0');
+    final hour = dt.hour.toString().padLeft(2, '0');
+    final minute = dt.minute.toString().padLeft(2, '0');
+    return '$day/$month/${dt.year} · $hour:$minute';
+  }
+}
+
+class _AddFuelLogSheet extends StatefulWidget {
+  final FuelTrackerService service;
+
+  const _AddFuelLogSheet({required this.service});
+
+  @override
+  State<_AddFuelLogSheet> createState() => _AddFuelLogSheetState();
+}
+
+class _AddFuelLogSheetState extends State<_AddFuelLogSheet> {
+  final _odometerCtrl = TextEditingController();
+  final _volumeCtrl = TextEditingController();
+  final _costCtrl = TextEditingController();
+  final _stationCtrl = TextEditingController();
+  final _notesCtrl = TextEditingController();
+
+  String _volumeUnit = FuelLog.unitGallons;
+  bool _isFullTank = true;
+  bool _isSaving = false;
+  String? _validationError;
+  OdometerRegressionException? _pendingRegression;
+
+  @override
+  void dispose() {
+    _odometerCtrl.dispose();
+    _volumeCtrl.dispose();
+    _costCtrl.dispose();
+    _stationCtrl.dispose();
+    _notesCtrl.dispose();
+    super.dispose();
+  }
+
+  double? _parseNumber(String raw) {
+    final normalized = raw.trim().replaceAll(',', '.');
+    if (normalized.isEmpty) return null;
+    return double.tryParse(normalized);
+  }
+
+  Future<void> _submit({bool allowOdometerReset = false}) async {
+    final odo = _parseNumber(_odometerCtrl.text);
+    final vol = _parseNumber(_volumeCtrl.text);
+    final cost = _parseNumber(_costCtrl.text);
+
+    if (odo == null || odo < 0) {
+      setState(() {
+        _validationError = 'Ingresa un odómetro válido en kilómetros.';
+        _pendingRegression = null;
+      });
+      return;
+    }
+    if (vol == null || vol <= 0) {
+      setState(() {
+        _validationError = 'Ingresa un volumen mayor a 0.';
+        _pendingRegression = null;
+      });
+      return;
+    }
+    if (cost == null || cost < 0) {
+      setState(() {
+        _validationError = 'Ingresa un costo total válido.';
+        _pendingRegression = null;
+      });
+      return;
+    }
+
+    setState(() {
+      _isSaving = true;
+      _validationError = null;
+    });
+
+    final now = DateTime.now();
+    final log = FuelLog(
+      id: 'fuel_${now.microsecondsSinceEpoch}',
+      timestamp: now,
+      odometerKm: odo,
+      volumeAmount: vol,
+      volumeUnit: _volumeUnit,
+      totalCost: cost,
+      isFullTank: _isFullTank,
+      stationName: _stationCtrl.text.trim().isEmpty
+          ? null
+          : _stationCtrl.text.trim(),
+      notes: _notesCtrl.text.trim().isEmpty ? null : _notesCtrl.text.trim(),
+    );
+
+    try {
+      await widget.service.addLog(log, allowOdometerReset: allowOdometerReset);
+      if (mounted) {
+        Navigator.of(context).pop(true);
+      }
+    } on OdometerRegressionException catch (e) {
+      if (mounted) {
+        setState(() {
+          _isSaving = false;
+          _pendingRegression = e;
+          _validationError = e.message;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _isSaving = false;
+          _pendingRegression = null;
+          _validationError = 'No se pudo guardar el registro: $e';
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: EdgeInsets.only(
+        left: 20,
+        right: 20,
+        top: 16,
+        bottom: MediaQuery.of(context).viewInsets.bottom + 20,
+      ),
+      decoration: const BoxDecoration(
+        color: AppColors.stormNavy,
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+        border: Border(top: BorderSide(color: Color(0xFF2B4B68))),
+      ),
+      child: Material(
+        type: MaterialType.transparency,
+        child: SingleChildScrollView(
+          child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const Text(
+              'Nueva tanqueada',
+              style: TextStyle(
+                color: AppColors.whiteSurface,
+                fontSize: 18,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            const SizedBox(height: 14),
+            TextField(
+              key: const Key('fuel_odometer_field'),
+              controller: _odometerCtrl,
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
+              style: const TextStyle(color: AppColors.whiteSurface),
+              decoration: _inputDecoration('Odómetro (km)', hint: 'Ej. 12450'),
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    key: const Key('fuel_volume_field'),
+                    controller: _volumeCtrl,
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                    ),
+                    style: const TextStyle(color: AppColors.whiteSurface),
+                    decoration: _inputDecoration(
+                      'Volumen ($_volumeUnit)',
+                      hint: 'Ej. 2.5',
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                SegmentedButton<String>(
+                  segments: const [
+                    ButtonSegment(value: FuelLog.unitGallons, label: Text('gal')),
+                    ButtonSegment(value: FuelLog.unitLiters, label: Text('L')),
+                  ],
+                  selected: {_volumeUnit},
+                  onSelectionChanged: (selection) {
+                    setState(() => _volumeUnit = selection.first);
+                  },
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              key: const Key('fuel_cost_field'),
+              controller: _costCtrl,
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
+              style: const TextStyle(color: AppColors.whiteSurface),
+              decoration: _inputDecoration(
+                'Costo total (COP)',
+                hint: 'Ej. 38000',
+              ),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              key: const Key('fuel_station_field'),
+              controller: _stationCtrl,
+              style: const TextStyle(color: AppColors.whiteSurface),
+              decoration: _inputDecoration(
+                'Estación (opcional)',
+                hint: 'Ej. Terpel El Cable',
+              ),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              key: const Key('fuel_notes_field'),
+              controller: _notesCtrl,
+              style: const TextStyle(color: AppColors.whiteSurface),
+              decoration: _inputDecoration(
+                'Notas (opcional)',
+                hint: 'Ej. Corriente / Extra',
+              ),
+            ),
+            const SizedBox(height: 8),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              activeThumbColor: AppColors.cyanLuminous,
+              title: const Text(
+                'Tanque lleno',
+                style: TextStyle(
+                  color: AppColors.whiteSurface,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              subtitle: const Text(
+                'Necesario para calcular el rendimiento real tanque a tanque.',
+                style: TextStyle(
+                  color: AppColors.secondaryTextDark,
+                  fontSize: 11.5,
+                ),
+              ),
+              value: _isFullTank,
+              onChanged: (v) => setState(() => _isFullTank = v),
+            ),
+            if (_validationError != null) ...[
+              const SizedBox(height: 8),
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: AppColors.primaryGold.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                    color: AppColors.primaryGold.withValues(alpha: 0.5),
+                  ),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      _validationError!,
+                      style: const TextStyle(
+                        color: AppColors.primaryGold,
+                        fontSize: 12,
+                        height: 1.35,
+                      ),
+                    ),
+                    if (_pendingRegression != null) ...[
+                      const SizedBox(height: 8),
+                      OutlinedButton(
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: AppColors.primaryGold,
+                          side: const BorderSide(color: AppColors.primaryGold),
+                        ),
+                        onPressed: _isSaving
+                            ? null
+                            : () => _submit(allowOdometerReset: true),
+                        child: const Text('Confirmar reinicio de odómetro'),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+            const SizedBox(height: 14),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.cyanLuminous,
+                foregroundColor: AppColors.nightBlue,
+                minimumSize: const Size.fromHeight(48),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+              ),
+              onPressed: _isSaving ? null : () => _submit(),
+              child: const Text(
+                'Guardar tanqueada',
+                style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5),
+              ),
+            ),
+          ],
+        ),
+        ),
+      ),
+    );
+  }
+
+  InputDecoration _inputDecoration(String label, {String? hint}) {
+    return InputDecoration(
+      labelText: label,
+      hintText: hint,
+      labelStyle: const TextStyle(color: AppColors.silver),
+      hintStyle: const TextStyle(color: AppColors.secondaryTextDark),
+      filled: true,
+      fillColor: AppColors.nightBlue.withValues(alpha: 0.65),
+      border: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(10),
+        borderSide: const BorderSide(color: Color(0xFF2B4B68)),
+      ),
+      enabledBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(10),
+        borderSide: const BorderSide(color: Color(0xFF2B4B68)),
+      ),
+      focusedBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(10),
+        borderSide: const BorderSide(color: AppColors.cyanLuminous),
+      ),
+    );
+  }
+}

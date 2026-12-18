@@ -19,6 +19,7 @@ import '../../domain/services/location_service.dart';
 import '../../domain/services/navigation_diagnostic_logger.dart';
 import '../../domain/services/navigation_maneuver_engine.dart';
 import '../../domain/services/navigation_source.dart';
+import '../../domain/services/road_curvature_estimator.dart';
 import '../../domain/services/tripper_ble_service.dart';
 import '../../domain/services/tripper_protocol.dart';
 import '../../domain/services/voice_navigation_service.dart';
@@ -65,6 +66,7 @@ class InternalNavigationSessionManager extends ChangeNotifier {
   SelectedNavigationSourceType Function()? _selectedSourceProvider;
 
   bool _isNavigating = false;
+  bool _curveGuidanceEnabled = true;
   NavigationManeuverStep? _lastResolvedStep;
   GpsPosition? _lastGpsPosition;
   double? _riderHeading;
@@ -84,6 +86,13 @@ class InternalNavigationSessionManager extends ChangeNotifier {
 
   // Getters
   bool get isNavigating => _isNavigating;
+  bool get curveGuidanceEnabled => _curveGuidanceEnabled;
+  set curveGuidanceEnabled(bool value) {
+    if (_curveGuidanceEnabled == value) return;
+    _curveGuidanceEnabled = value;
+    notifyListeners();
+  }
+
   CalculatedRoute? get activeRoute => _activeRoute;
   Destination? get activeDestination => _activeDestination;
   GpxRouteTracker? get activeTracker => _activeTracker;
@@ -107,10 +116,14 @@ class InternalNavigationSessionManager extends ChangeNotifier {
     RouteProgressCalculator calculator = const RouteProgressCalculator(),
     SessionRepository? sessionRepository,
     RoadCurvatureInfo? curvatureInfo,
+    bool? curveGuidanceEnabled,
   }) async {
     _activeRoute = route;
     _activeDestination = destination;
     _currentCurvatureInfo = curvatureInfo;
+    if (curveGuidanceEnabled != null) {
+      _curveGuidanceEnabled = curveGuidanceEnabled;
+    }
     _locationService = locationService ?? _locationService;
     _tripperBleService = bleService ?? _tripperBleService;
     _voiceService = voiceService ?? _voiceService;
@@ -218,6 +231,21 @@ class InternalNavigationSessionManager extends ChangeNotifier {
         );
       }
 
+      final activeGeom =
+          _activeRoute?.geometry ?? _activeTracker!.route.allCoordinates;
+      _currentCurvatureInfo = RoadCurvatureEstimator.estimate(
+        geometry: activeGeom,
+        traveledDistanceMeters: _activeTracker!.distanceTraveledMeters,
+        lookaheadMeters: 120.0,
+        maneuvers: _activeRoute?.routePlan.maneuvers ?? const [],
+        upcomingManeuver: step?.activeManeuver,
+        distanceToManeuverMeters: step?.distanceToManeuverMeters,
+        geometrySource: _activeRoute != null
+            ? GeometrySource.internalRouteOsrm
+            : GeometrySource.gpxTrack,
+        routeVersion: _activeRouteVersion,
+      );
+
       _dispatchCurrentManeuverToBle();
     }
 
@@ -253,19 +281,32 @@ class InternalNavigationSessionManager extends ChangeNotifier {
     final step = _lastResolvedStep ?? _fallbackStraightStep();
     if (step == null) return;
 
-    final opcode = TripperProtocol.mapManeuverToTripperCode(
-      step.activeManeuver.type,
-    );
+    ManeuverType effectiveType = step.activeManeuver.type;
+    double effectiveDistanceMeters = step.distanceToManeuverMeters;
+    final String effectiveRoadName = step.activeManeuver.roadName ?? '';
+
+    // Guía opcional curva por curva: solo en tramos rectos prolongados sin maniobra
+    // discreta próxima (isHighwayStraightContinuation == true).
+    if (_curveGuidanceEnabled &&
+        step.isHighwayStraightContinuation &&
+        _currentCurvatureInfo != null) {
+      final curveType = _resolveCurveManeuverType(_currentCurvatureInfo!);
+      if (curveType != null) {
+        effectiveType = curveType;
+        effectiveDistanceMeters = _currentCurvatureInfo!.distanceToCurveMeters;
+      }
+    }
+
+    final opcode = TripperProtocol.mapManeuverToTripperCode(effectiveType);
 
     if (opcode == null) {
       _tripperBleService.clearActiveNavPacket(
-        reason:
-            'Maniobra interna desconocida (${step.activeManeuver.type.name})',
+        reason: 'Maniobra interna desconocida (${effectiveType.name})',
       );
       return;
     }
 
-    final dist = step.distanceToManeuverMeters.round().clamp(0, 99999);
+    final dist = effectiveDistanceMeters.round().clamp(0, 99999);
     final now = DateTime.now();
 
     // Comprobar política de cadencia:
@@ -275,7 +316,7 @@ class InternalNavigationSessionManager extends ChangeNotifier {
     // - Enviar si force == true (ej. reconexión BLE)
     final stepChanged =
         _lastBleStepIndex != step.maneuverIndex ||
-        _lastBleManeuverType != step.activeManeuver.type;
+        _lastBleManeuverType != effectiveType;
     final distDelta = (_lastBleDistanceMeters != null)
         ? (dist - _lastBleDistanceMeters!).abs()
         : 9999;
@@ -285,14 +326,14 @@ class InternalNavigationSessionManager extends ChangeNotifier {
 
     if (force || stepChanged || distDelta >= 10 || elapsedMs >= 1500) {
       _lastBleStepIndex = step.maneuverIndex;
-      _lastBleManeuverType = step.activeManeuver.type;
+      _lastBleManeuverType = effectiveType;
       _lastBleDistanceMeters = dist;
       _lastBleSentAt = now;
 
       final payload = TripperManeuverPayload.fromManeuver(
-        type: step.activeManeuver.type,
+        type: effectiveType,
         distanceMeters: dist,
-        nextStreet: step.activeManeuver.roadName ?? '',
+        nextStreet: effectiveRoadName,
         timestamp: now,
       );
 
@@ -306,6 +347,53 @@ class InternalNavigationSessionManager extends ChangeNotifier {
             'opcode=0x${opcode.toRadixString(16).padLeft(2, "0")}, dist=${dist}m, road="${payload.nextStreet}"',
         result: 'dispatched_to_ble',
       );
+    }
+  }
+
+  /// Mapea una curvatura geométrica activa al [ManeuverType] direccional equivalente
+  /// para el Tripper Pod, sin alterar maniobras discretas de navegación.
+  ManeuverType? _resolveCurveManeuverType(RoadCurvatureInfo curvature) {
+    if (!curvature.hasActiveCurve) return null;
+    if (curvature.isOutdated(activeRouteVersion: _activeRouteVersion)) {
+      return null;
+    }
+
+    final bool isRight;
+    if (curvature.curveDirection == CurveDirection.right) {
+      isRight = true;
+    } else if (curvature.curveDirection == CurveDirection.left) {
+      isRight = false;
+    } else if ((curvature.curveClass == CurveClass.consecutive ||
+            curvature.curveClass == CurveClass.winding) &&
+        curvature.bearingDeltaDegrees.abs() >=
+            RoadCurvatureEstimator.gentleCurveThresholdDegrees) {
+      isRight = curvature.bearingDeltaDegrees > 0;
+    } else {
+      return null;
+    }
+
+    switch (curvature.curveClass) {
+      case CurveClass.gentle:
+      case CurveClass.moderate:
+        return isRight ? ManeuverType.slightRight : ManeuverType.slightLeft;
+      case CurveClass.sharp:
+      case CurveClass.hairpin:
+        return isRight ? ManeuverType.sharpRight : ManeuverType.sharpLeft;
+      case CurveClass.consecutive:
+      case CurveClass.winding:
+        final isSevere =
+            curvature.bearingDeltaDegrees.abs() >=
+                RoadCurvatureEstimator.sharpCurveThresholdDegrees &&
+            (curvature.estimatedRadiusMeters == null ||
+                curvature.estimatedRadiusMeters! <=
+                    RoadCurvatureEstimator.sharpCurveMaxRadiusMeters);
+        if (isSevere) {
+          return isRight ? ManeuverType.sharpRight : ManeuverType.sharpLeft;
+        }
+        return isRight ? ManeuverType.slightRight : ManeuverType.slightLeft;
+      case CurveClass.straight:
+      case CurveClass.insufficientData:
+        return null;
     }
   }
 
@@ -331,6 +419,8 @@ class InternalNavigationSessionManager extends ChangeNotifier {
     _activeRoute = newRoute;
     _activeRouteVersion++;
     _maneuverEngine.setRoute(newRoute);
+    _lastResolvedStep = null;
+    _currentCurvatureInfo = null;
 
     final gpxCompatible = ImportedGpxRoute.fromCalculatedRoute(newRoute);
     _activeTracker?.removeListener(_onTrackerProgress);
@@ -350,6 +440,22 @@ class InternalNavigationSessionManager extends ChangeNotifier {
     _lastBleManeuverType = null;
     _lastBleDistanceMeters = null;
     _lastBleSentAt = null;
+
+    // Resolver y despachar la primera maniobra útil de la ruta recalculada
+    // evitando emitir depart/0m (0x3C) al reiniciar el tracker tras un desvío.
+    if (_isNavigating) {
+      final referenceCoords = _lastGpsPosition?.coordinates ?? newRoute.origin;
+      final initialStep = _maneuverEngine.resolveStep(
+        currentCoordinates: referenceCoords,
+        gpsAccuracy: _lastGpsPosition?.accuracyMeters,
+        gpsSpeed: _lastGpsPosition?.speedKmh,
+        movementHeading: _lastGpsPosition?.headingDegrees,
+      );
+      if (initialStep != null) {
+        _lastResolvedStep = initialStep;
+        _dispatchCurrentManeuverToBle(force: true);
+      }
+    }
 
     NavigationDiagnosticLogger.logCorrelatedEvent(
       step: CorrelatedBridgeTraceStep.internalRecalculationStarted,
