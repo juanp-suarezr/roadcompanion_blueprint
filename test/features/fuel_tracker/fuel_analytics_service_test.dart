@@ -1,12 +1,14 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:road_companion/domain/entities/coordinates.dart';
 import 'package:road_companion/features/entitlements/domain/entities/entitlement_snapshot.dart';
 import 'package:road_companion/features/entitlements/domain/repositories/entitlement_repository.dart';
 import 'package:road_companion/features/entitlements/domain/services/entitlement_service.dart';
 import 'package:road_companion/features/fuel_tracker/domain/entities/fuel_log.dart';
+import 'package:road_companion/features/fuel_tracker/domain/entities/odometer_anchor.dart';
 import 'package:road_companion/features/fuel_tracker/domain/entities/trip_session.dart';
 import 'package:road_companion/features/fuel_tracker/domain/repositories/fuel_log_repository.dart';
 import 'package:road_companion/features/fuel_tracker/domain/repositories/trip_session_repository.dart';
@@ -414,6 +416,132 @@ void main() {
 
         expect(find.text('ANALÍTICA Y AUTONOMÍA'), findsOneWidget);
         expect(find.text('~450 km'), findsOneWidget);
+      },
+    );
+
+    test(
+      '5. adjustOdometer actualiza estimatedOdometerKm, guarda deltaKm, pide confirmación al bajar, descuenta autonomía y NO altera averageConsumption',
+      () async {
+        SharedPreferences.setMockInitialValues({});
+        final prefs = await SharedPreferences.getInstance();
+        final persistedAnalytics = FuelAnalyticsService(
+          fuelTrackerService: fuelService,
+          tripDistanceTracker: tripTracker,
+          entitlementService: entitlementService,
+          tankCapacityLiters: 15.0,
+          prefs: prefs,
+          clock: () => now,
+        );
+        await persistedAnalytics.initialize();
+        addTearDown(persistedAnalytics.dispose);
+
+        // Dos tanqueos completos: 1000 -> 1300 km con 10 L = 30 km/L, autonomía inicial 450 km
+        await fuelService.addLog(
+          FuelLog(
+            id: 'a1',
+            timestamp: now.subtract(const Duration(days: 5)),
+            odometerKm: 1000.0,
+            volumeAmount: 10.0,
+            volumeUnit: FuelLog.unitLiters,
+            totalCost: 40000,
+            isFullTank: true,
+          ),
+        );
+        await fuelService.addLog(
+          FuelLog(
+            id: 'a2',
+            timestamp: now.subtract(const Duration(days: 2)),
+            odometerKm: 1300.0,
+            volumeAmount: 10.0,
+            volumeUnit: FuelLog.unitLiters,
+            totalCost: 40000,
+            isFullTank: true,
+          ),
+        );
+
+        final avgBefore = persistedAnalytics.averageConsumption!.value;
+        expect(avgBefore, closeTo(30.0, 0.01));
+        expect(persistedAnalytics.estimatedRangeKm, closeTo(450.0, 0.1));
+
+        // Ajuste manual +150 km (trayectos sin la app)
+        final anchor = await persistedAnalytics.adjustOdometer(1450.0);
+        expect(anchor.source, equals(OdometerAnchorSource.manualAdjust));
+        expect(anchor.previousEstimatedKm, closeTo(1300.0, 0.01));
+        expect(anchor.deltaKm, closeTo(150.0, 0.01));
+        expect(persistedAnalytics.estimatedOdometerKm, closeTo(1450.0, 0.01));
+
+        // No crea tanqueadas falsas ni altera el promedio real de consumo
+        expect(fuelService.totalLogsCount, equals(2));
+        expect(
+          persistedAnalytics.averageConsumption!.value,
+          closeTo(avgBefore, 0.01),
+        );
+
+        // La autonomía restante descuenta los 150 km ajustados (450 - 150 = 300 km)
+        expect(persistedAnalytics.estimatedRangeKm, closeTo(300.0, 0.5));
+
+        // Intentar bajar el odómetro sin confirmación explícita lanza excepción
+        await expectLater(
+          persistedAnalytics.adjustOdometer(1400.0),
+          throwsA(isA<OdometerDecreaseConfirmationRequiredException>()),
+        );
+        expect(persistedAnalytics.estimatedOdometerKm, closeTo(1450.0, 0.01));
+
+        // Con confirmación explícita sí actualiza el ancla
+        final lowered = await persistedAnalytics.adjustOdometer(
+          1400.0,
+          allowDecrease: true,
+        );
+        expect(lowered.deltaKm, closeTo(-50.0, 0.01));
+        expect(persistedAnalytics.estimatedOdometerKm, closeTo(1400.0, 0.01));
+
+        // Verificar persistencia en rc_odometer_anchor_v1
+        final reloaded = FuelAnalyticsService(
+          fuelTrackerService: fuelService,
+          tripDistanceTracker: tripTracker,
+          entitlementService: entitlementService,
+          prefs: prefs,
+          clock: () => now,
+        );
+        await reloaded.initialize();
+        addTearDown(reloaded.dispose);
+        expect(reloaded.odometerAnchor?.odometerKm, closeTo(1400.0, 0.01));
+      },
+    );
+
+    test(
+      '6. Tramos GPS posteriores al ajuste manual se suman sobre el nuevo ancla sin doble conteo del ajuste',
+      () async {
+        // Ancla inicial manual en 250 km
+        final initAnchor = await analytics.adjustOdometer(250.0);
+        expect(initAnchor.source, equals(OdometerAnchorSource.initial));
+        expect(analytics.estimatedOdometerKm, closeTo(250.0, 0.01));
+
+        // Ajuste manual posterior a 350 km (+100 km, registra TripSession manualAdjustment)
+        now = now.add(const Duration(hours: 1));
+        await analytics.adjustOdometer(350.0);
+        expect(analytics.estimatedOdometerKm, closeTo(350.0, 0.01));
+        expect(
+          tripTracker.sessions.any(
+            (s) => s.mode == TripRecordingMode.manualAdjustment,
+          ),
+          isTrue,
+        );
+
+        // Tramo GPS real posterior (+27.5 km) -> se suma sobre 350.0 sin sumar doble los 100 km
+        await tripRepo.save(
+          TripSession(
+            id: 'gps_after_adjust',
+            startedAt: now.add(const Duration(minutes: 30)),
+            endedAt: now.add(const Duration(hours: 1)),
+            distanceKm: 27.5,
+            durationSeconds: 1800,
+            mode: TripRecordingMode.freeRide,
+          ),
+        );
+        await tripTracker.refresh();
+
+        expect(analytics.estimatedOdometerKm, closeTo(377.5, 0.01));
       },
     );
   });

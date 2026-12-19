@@ -209,7 +209,7 @@ void main() {
 
         expect(tracker.isRecording, isTrue);
         expect(tracker.activeMode, equals(TripRecordingMode.freeRide));
-        expect(locationProvider.lastDistanceFilterMeters, equals(35));
+        expect(locationProvider.lastDistanceFilterMeters, equals(25));
 
         // 3 puntos separados por 500 m cada 30 s (~60 km/h) -> total 1000 m = 1.0 km
         final p0 = origin;
@@ -247,11 +247,12 @@ void main() {
         expect(tracker.activeDistanceKm, closeTo(1.0, 0.02));
         expect(tracker.activePointCount, equals(3));
 
-        // Desconectar BLE -> entra en periodo de gracia y luego persiste
+        // Desconectar BLE -> entra en periodo de gracia y guarda checkpoint defensivo inmediato
         bleController.add(TripperConnectionState.disconnected);
         await Future<void>.delayed(const Duration(milliseconds: 20));
         expect(tracker.isInGracePeriod, isTrue);
-        expect(tracker.sessions, isEmpty);
+        expect(tracker.sessions.length, equals(1));
+        expect(tracker.sessions.first.distanceKm, closeTo(1.0, 0.02));
 
         await Future<void>.delayed(const Duration(milliseconds: 150));
 
@@ -364,11 +365,12 @@ void main() {
         );
         await Future<void>.delayed(const Duration(milliseconds: 20));
 
-        // Breve corte BLE (< graceDuration de 120 ms)
+        // Breve corte BLE (< graceDuration de 120 ms) -> checkpoint guardado con el mismo id
         bleController.add(TripperConnectionState.disconnected);
         await Future<void>.delayed(const Duration(milliseconds: 40));
         expect(tracker.isInGracePeriod, isTrue);
-        expect(tracker.sessions, isEmpty);
+        expect(tracker.sessions.length, equals(1));
+        final checkpointId = tracker.sessions.first.id;
 
         // Reconecta antes de vencer el periodo de gracia
         fakeNow = fakeNow.add(const Duration(seconds: 30));
@@ -393,13 +395,15 @@ void main() {
         bleController.add(TripperConnectionState.disconnected);
         await Future<void>.delayed(const Duration(milliseconds: 180));
 
+        // Se actualiza el mismo registro (1 solo tramo, no partido en dos)
         expect(tracker.sessions.length, equals(1));
+        expect(tracker.sessions.first.id, equals(checkpointId));
         expect(tracker.sessions.first.distanceKm, closeTo(0.7, 0.02));
       },
     );
 
     test(
-      '5. Descarta ruido (accuracy > 50 m, saltos > 160 km/h, movimientos < 15 m y tramos < 50 m)',
+      '5. Descarta ruido (accuracy > 65 m, saltos > 160 km/h, movimientos < 15 m y tramos < 50 m) y registra contadores de diagnóstico',
       () async {
         await entitlementService.grantPro();
 
@@ -408,12 +412,12 @@ void main() {
         await Future<void>.delayed(const Duration(milliseconds: 30));
 
         final p0 = origin;
-        // Muestra inicial con accuracy > 50 m -> ignorada
+        // Muestra inicial con accuracy > 65 m -> ignorada
         locationProvider.emit(
           TripLocationSample(
             latitude: p0.latitude,
             longitude: p0.longitude,
-            accuracyMeters: 65.0,
+            accuracyMeters: 72.0,
             timestamp: fakeNow,
           ),
         );
@@ -461,12 +465,200 @@ void main() {
         );
         await Future<void>.delayed(const Duration(milliseconds: 20));
         expect(tracker.activeDistanceMeters, closeTo(30.0, 3.0));
+        expect(tracker.receivedPointCount, equals(5));
+        expect(tracker.acceptedPointCount, equals(2));
+        expect(tracker.discardedByAccuracyCount, equals(1));
+        expect(tracker.discardedByMinMoveCount, equals(1));
+        expect(tracker.discardedBySpeedCount, equals(1));
+        expect(tracker.lastAccuracyMeters, equals(10.0));
 
         bleController.add(TripperConnectionState.disconnected);
         await Future<void>.delayed(const Duration(milliseconds: 180));
 
         // Al ser < 50 m (0.05 km), el tramo se descarta completamente
         expect(tracker.sessions, isEmpty);
+      },
+    );
+
+    test(
+      '6. Acepta muestras entre 51 y 65 m, descarta > 65 m y persiste checkpoint al iniciar ventana de gracia sin esperar 2 min',
+      () async {
+        // Tracker con ventana de gracia larga (2 minutos reales) para verificar checkpoint inmediato
+        final longGraceRepo = _InMemoryTripSessionRepo();
+        final longGraceTracker = TripDistanceTracker(
+          repository: longGraceRepo,
+          entitlementService: entitlementService,
+          locationProvider: locationProvider,
+          bleStateStream: bleController.stream,
+          graceDuration: const Duration(minutes: 2),
+          clock: () => fakeNow,
+        );
+        await longGraceTracker.initialize();
+        addTearDown(longGraceTracker.dispose);
+
+        await entitlementService.grantPro();
+        bleController.add(TripperConnectionState.connected);
+        await Future<void>.delayed(const Duration(milliseconds: 30));
+
+        final p0 = origin;
+        final p1 = p0.project(0.0, 120.0);
+        final p2 = p1.project(0.0, 80.0);
+        final p3 = p2.project(0.0, 100.0);
+
+        // Muestra con 58 m (dentro de 51-65 m) -> ACEPTADA
+        locationProvider.emit(
+          TripLocationSample(
+            latitude: p0.latitude,
+            longitude: p0.longitude,
+            accuracyMeters: 58.0,
+            timestamp: fakeNow,
+          ),
+        );
+        // Muestra con 65 m (límite exacto) -> ACEPTADA (+120 m)
+        fakeNow = fakeNow.add(const Duration(seconds: 12));
+        locationProvider.emit(
+          TripLocationSample(
+            latitude: p1.latitude,
+            longitude: p1.longitude,
+            accuracyMeters: 65.0,
+            timestamp: fakeNow,
+          ),
+        );
+        // Muestra con 66 m (> 65 m) -> DESCARTADA
+        fakeNow = fakeNow.add(const Duration(seconds: 8));
+        locationProvider.emit(
+          TripLocationSample(
+            latitude: p2.latitude,
+            longitude: p2.longitude,
+            accuracyMeters: 66.0,
+            timestamp: fakeNow,
+          ),
+        );
+        // Muestra válida con 52 m -> ACEPTADA (+~180 m desde p1)
+        fakeNow = fakeNow.add(const Duration(seconds: 12));
+        locationProvider.emit(
+          TripLocationSample(
+            latitude: p3.latitude,
+            longitude: p3.longitude,
+            accuracyMeters: 52.0,
+            timestamp: fakeNow,
+          ),
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 30));
+
+        expect(longGraceTracker.receivedPointCount, equals(4));
+        expect(longGraceTracker.acceptedPointCount, equals(3));
+        expect(longGraceTracker.discardedByAccuracyCount, equals(1));
+        expect(longGraceTracker.lastAccuracyMeters, equals(52.0));
+        expect(longGraceTracker.activeDistanceMeters, closeTo(300.0, 10.0));
+
+        // Al desconectar BLE, incluso con timer de gracia de 2 min aún activo,
+        // el tramo ya queda guardado defensivamente en el repositorio
+        bleController.add(TripperConnectionState.disconnected);
+        await Future<void>.delayed(const Duration(milliseconds: 30));
+
+        expect(longGraceTracker.isInGracePeriod, isTrue);
+        final persistedNow = await longGraceRepo.loadAll();
+        expect(persistedNow.length, equals(1));
+        expect(persistedNow.first.distanceKm, closeTo(0.3, 0.02));
+      },
+    );
+
+    test(
+      '7. Inicio manual en plan Gratis NO arranca GPS ni crea tramo',
+      () async {
+        expect(tracker.hasTrackingAccess, isFalse);
+
+        final started = await tracker.startManualTrip();
+
+        expect(started, isFalse);
+        expect(tracker.isRecording, isFalse);
+        expect(locationProvider.accessCheckCalls, equals(0));
+        expect(locationProvider.streamStartCalls, equals(0));
+      },
+    );
+
+    test(
+      '8. Inicio manual en Trial/Pro acumula puntos sin BLE, guarda checkpoint, tolera conexión/desconexión BLE y stopManualTrip persiste de inmediato',
+      () async {
+        final manualRepo = _InMemoryTripSessionRepo();
+        final manualTracker = TripDistanceTracker(
+          repository: manualRepo,
+          entitlementService: entitlementService,
+          locationProvider: locationProvider,
+          bleStateStream: bleController.stream,
+          graceDuration: const Duration(minutes: 2),
+          clock: () => fakeNow,
+        );
+        await manualTracker.initialize();
+        addTearDown(manualTracker.dispose);
+
+        await entitlementService.startTrial();
+
+        // Iniciar tramo manualmente sin ningún evento BLE
+        final started = await manualTracker.startManualTrip();
+        expect(started, isTrue);
+        expect(manualTracker.isRecording, isTrue);
+        expect(manualTracker.isManualTrip, isTrue);
+        expect(manualTracker.activeMode, equals(TripRecordingMode.freeRide));
+        final initialTripId = manualTracker.activeTripId;
+
+        final p0 = origin;
+        final p1 = p0.project(0.0, 300.0);
+        final p2 = p1.project(0.0, 400.0);
+
+        locationProvider.emit(
+          TripLocationSample(
+            latitude: p0.latitude,
+            longitude: p0.longitude,
+            accuracyMeters: 10.0,
+            timestamp: fakeNow,
+          ),
+        );
+        fakeNow = fakeNow.add(const Duration(seconds: 25));
+        locationProvider.emit(
+          TripLocationSample(
+            latitude: p1.latitude,
+            longitude: p1.longitude,
+            accuracyMeters: 10.0,
+            timestamp: fakeNow,
+          ),
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 30));
+
+        // Checkpoint ya guardado tras 300 m (>= 250 m)
+        expect((await manualRepo.loadAll()).length, equals(1));
+
+        // Conectar y desconectar BLE durante el tramo manual no duplica ni interrumpe el control
+        bleController.add(TripperConnectionState.connected);
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        expect(manualTracker.activeTripId, equals(initialTripId));
+
+        bleController.add(TripperConnectionState.disconnected);
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        expect(manualTracker.isRecording, isTrue);
+        expect(manualTracker.isInGracePeriod, isFalse);
+
+        // Sigue acumulando tras desconexión BLE
+        fakeNow = fakeNow.add(const Duration(seconds: 30));
+        locationProvider.emit(
+          TripLocationSample(
+            latitude: p2.latitude,
+            longitude: p2.longitude,
+            accuracyMeters: 10.0,
+            timestamp: fakeNow,
+          ),
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+
+        // Finalizar manualmente persiste de inmediato sin esperar 2 min de gracia
+        final saved = await manualTracker.stopManualTrip();
+        expect(saved, isNotNull);
+        expect(saved!.id, equals(initialTripId));
+        expect(saved.distanceKm, closeTo(0.7, 0.02));
+        expect(manualTracker.isRecording, isFalse);
+        expect(manualTracker.isInGracePeriod, isFalse);
+        expect(manualTracker.sessions.length, equals(1));
       },
     );
   });
@@ -527,21 +719,35 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        // En plan Gratis muestra la sección y el banner discreto de Estela Pro
+        // En plan Gratis muestra la sección y el banner discreto de Estela Pro (sin botón manual)
         expect(find.text('TRAMOS REGISTRADOS'), findsOneWidget);
         expect(
           find.textContaining('rastreo automático de tramos'),
           findsOneWidget,
         );
+        expect(find.text('Iniciar tramo manual'), findsNothing);
 
-        // Activar Pro y conectar BLE -> muestra tarjeta en vivo "Solo Tripper"
+        // Activar Pro -> aparece botón "Iniciar tramo manual" y permite iniciar y finalizar tramo
         await entitlementService.grantPro();
-        bleCtrl.add(TripperConnectionState.connected);
+        await tester.pumpAndSettle();
+
+        expect(find.text('Iniciar tramo manual'), findsOneWidget);
+        await tester.ensureVisible(find.text('Iniciar tramo manual'));
+        await tester.tap(find.text('Iniciar tramo manual'));
         await tester.pump(const Duration(milliseconds: 50));
         await tester.pumpAndSettle();
 
         expect(find.text('Grabando en vivo'), findsOneWidget);
         expect(find.text('Solo Tripper'), findsOneWidget);
+        expect(find.text('Finalizar tramo'), findsOneWidget);
+
+        await tester.ensureVisible(find.text('Finalizar tramo'));
+        await tester.tap(find.text('Finalizar tramo'));
+        await tester.pump(const Duration(milliseconds: 50));
+        await tester.pumpAndSettle();
+
+        expect(tracker.isRecording, isFalse);
+        expect(find.text('Iniciar tramo manual'), findsOneWidget);
       },
     );
   });

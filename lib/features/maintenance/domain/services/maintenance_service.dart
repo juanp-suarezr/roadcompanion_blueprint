@@ -1,10 +1,13 @@
+import 'dart:convert';
 import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../entitlements/domain/entities/feature_key.dart';
 import '../../../entitlements/domain/services/entitlement_service.dart';
 import '../../../fuel_tracker/domain/services/fuel_analytics_service.dart';
 import '../../infrastructure/repositories/shared_preferences_maintenance_repository.dart';
 import '../entities/maintenance_reminder.dart';
+import '../entities/moto_profile.dart';
 import '../repositories/maintenance_repository.dart';
 
 /// Excepción lanzada cuando un usuario en plan Gratis intenta crear más de 2
@@ -44,6 +47,7 @@ enum MaintenanceTemplate {
 
 /// Servicio central de recordatorios de mantenimiento ligados al odómetro estimado y fecha.
 class MaintenanceService extends ChangeNotifier {
+  static const String motoProfileStorageKey = 'rc_moto_profile_v1';
   static const int freeMaxActiveReminders = 2;
   static const double upcomingKmThreshold = 250.0;
   static const int upcomingDaysThreshold = 15;
@@ -72,8 +76,11 @@ class MaintenanceService extends ChangeNotifier {
   final FuelAnalyticsService? _analyticsService;
   final double Function()? _odometerProvider;
   final DateTime Function() _clock;
+  SharedPreferences? _prefs;
+  bool _prefsUnavailable = false;
 
   List<MaintenanceReminder> _reminders = const [];
+  MotoProfile _motoProfile;
   bool _initialized = false;
   bool _isDisposed = false;
 
@@ -82,11 +89,15 @@ class MaintenanceService extends ChangeNotifier {
     required EntitlementService entitlementService,
     FuelAnalyticsService? analyticsService,
     double Function()? odometerProvider,
+    MotoProfile? initialMotoProfile,
+    SharedPreferences? prefs,
     DateTime Function()? clock,
   }) : _repository = repository,
        _entitlementService = entitlementService,
        _analyticsService = analyticsService,
        _odometerProvider = odometerProvider,
+       _motoProfile = initialMotoProfile ?? MotoProfile.royalEnfieldDefault(),
+       _prefs = prefs,
        _clock = clock ?? DateTime.now {
     _entitlementService.addListener(_onDependencyChanged);
     _analyticsService?.addListener(_onDependencyChanged);
@@ -94,6 +105,8 @@ class MaintenanceService extends ChangeNotifier {
 
   bool get isInitialized => _initialized;
   EntitlementService get entitlementService => _entitlementService;
+  FuelAnalyticsService? get analyticsService => _analyticsService;
+  MotoProfile get motoProfile => _motoProfile;
 
   double get currentEstimatedOdometerKm =>
       _odometerProvider?.call() ?? _analyticsService?.estimatedOdometerKm ?? 0.0;
@@ -126,11 +139,55 @@ class MaintenanceService extends ChangeNotifier {
     return List.unmodifiable(items);
   }
 
-  /// Carga los recordatorios persistidos desde [MaintenanceRepository].
+  Future<SharedPreferences?> _resolvePrefs() async {
+    if (_prefs != null) return _prefs;
+    if (_prefsUnavailable) return null;
+    try {
+      _prefs = await SharedPreferences.getInstance();
+      return _prefs;
+    } catch (_) {
+      _prefsUnavailable = true;
+      return null;
+    }
+  }
+
+  /// Carga los recordatorios y el [MotoProfile] persistidos.
   Future<void> initialize() async {
     if (_isDisposed) return;
     _reminders = List.unmodifiable(await _repository.loadAll());
+
+    final prefs = await _resolvePrefs();
+    if (prefs != null) {
+      final rawProfile = prefs.getString(motoProfileStorageKey);
+      if (rawProfile != null && rawProfile.trim().isNotEmpty) {
+        try {
+          final decoded = jsonDecode(rawProfile);
+          if (decoded is Map<String, dynamic>) {
+            _motoProfile = MotoProfile.fromJson(decoded);
+          } else if (decoded is Map) {
+            _motoProfile = MotoProfile.fromJson(
+              Map<String, dynamic>.from(decoded),
+            );
+          }
+        } catch (_) {}
+      }
+    }
+
     _initialized = true;
+    _safeNotifyListeners();
+  }
+
+  /// Actualiza y persiste el [MotoProfile] del vehículo.
+  Future<void> updateMotoProfile(MotoProfile profile) async {
+    if (_isDisposed) return;
+    _motoProfile = profile;
+    final prefs = await _resolvePrefs();
+    if (prefs != null) {
+      await prefs.setString(
+        motoProfileStorageKey,
+        jsonEncode(profile.toJson()),
+      );
+    }
     _safeNotifyListeners();
   }
 
@@ -254,7 +311,7 @@ class MaintenanceService extends ChangeNotifier {
     _safeNotifyListeners();
   }
 
-  /// Crea y guarda en 1 toque una de las plantillas rápidas comunes.
+  /// Crea y guarda en 1 toque una de las plantillas rápidas comunes respetando [motoProfile].
   Future<MaintenanceReminder> addTemplate(MaintenanceTemplate template) async {
     final odo = currentEstimatedOdometerKm;
     final now = _clock();
@@ -263,37 +320,59 @@ class MaintenanceService extends ChangeNotifier {
     final MaintenanceReminder reminder;
     switch (template) {
       case MaintenanceTemplate.service500Km:
-        final nextKm = odo < 500.0 ? 500.0 : odo + 500.0;
-        reminder = MaintenanceReminder(
-          id: id,
-          title: template.title,
-          category: MaintenanceReminder.categoryService,
-          triggerType: MaintenanceReminder.triggerKm,
-          lastServiceKm: odo < 500.0 ? 0.0 : odo,
-          intervalKm: 500.0,
-          nextDueKm: nextKm,
-        );
+        final useFirstService =
+            _motoProfile.hasFirstService && odo < _motoProfile.firstServiceKm;
+        if (useFirstService) {
+          reminder = MaintenanceReminder(
+            id: id,
+            title: _motoProfile.firstServiceKm == 500.0
+                ? template.title
+                : '1.ª revisión (${_motoProfile.firstServiceKm.toStringAsFixed(0)} km)',
+            category: MaintenanceReminder.categoryService,
+            triggerType: MaintenanceReminder.triggerKm,
+            lastServiceKm: 0.0,
+            intervalKm: _motoProfile.firstServiceKm,
+            nextDueKm: _motoProfile.firstServiceKm,
+            nextOverrideDueKm: _motoProfile.recurringServiceIntervalKm,
+            recurringIntervalKm: _motoProfile.recurringServiceIntervalKm,
+          );
+        } else {
+          final recurring = _motoProfile.recurringServiceIntervalKm;
+          reminder = MaintenanceReminder(
+            id: id,
+            title: _motoProfile.hasFirstService
+                ? 'Revisión periódica'
+                : 'Revisión general',
+            category: MaintenanceReminder.categoryService,
+            triggerType: MaintenanceReminder.triggerKm,
+            lastServiceKm: odo,
+            intervalKm: recurring,
+            nextDueKm: odo + recurring,
+          );
+        }
         break;
       case MaintenanceTemplate.oilChange:
+        final oilInterval = _motoProfile.recurringServiceIntervalKm;
         reminder = MaintenanceReminder(
           id: id,
           title: template.title,
           category: MaintenanceReminder.categoryOil,
           triggerType: MaintenanceReminder.triggerKm,
           lastServiceKm: odo,
-          intervalKm: 3000.0,
-          nextDueKm: odo + 3000.0,
+          intervalKm: oilInterval,
+          nextDueKm: odo + oilInterval,
         );
         break;
       case MaintenanceTemplate.chainTension:
+        final chainInterval = _motoProfile.chainIntervalKm;
         reminder = MaintenanceReminder(
           id: id,
           title: template.title,
           category: MaintenanceReminder.categoryChain,
           triggerType: MaintenanceReminder.triggerKm,
           lastServiceKm: odo,
-          intervalKm: 1000.0,
-          nextDueKm: odo + 1000.0,
+          intervalKm: chainInterval,
+          nextDueKm: odo + chainInterval,
         );
         break;
       case MaintenanceTemplate.soat:
@@ -312,6 +391,7 @@ class MaintenanceService extends ChangeNotifier {
   }
 
   /// Marca un recordatorio como completado, actualizando `lastServiceKm`, `nextDueKm`
+  /// (aplicando el salto `nextOverrideDueKm` / `recurringIntervalKm` tras una 1.ª revisión)
   /// y/o avanzando `nextDueDate` en 1 año para renovaciones periódicas.
   Future<MaintenanceReminder?> completeReminder(
     String id, {
@@ -327,16 +407,35 @@ class MaintenanceService extends ChangeNotifier {
     final effectiveDate = completedAtDate ?? _clock();
 
     double? updatedNextKm = current.nextDueKm;
+    double? updatedIntervalKm = current.intervalKm;
+    bool clearOverride = false;
+
     if (current.usesKm) {
-      final interval = (current.intervalKm != null && current.intervalKm! > 0)
-          ? current.intervalKm!
-          : ((current.nextDueKm != null && current.lastServiceKm != null)
-                ? (current.nextDueKm! - current.lastServiceKm!)
-                : 0.0);
-      if (interval > 0) {
-        updatedNextKm = effectiveKm + interval;
+      if (current.nextOverrideDueKm != null) {
+        final nextRecurring =
+            current.recurringIntervalKm ?? current.nextOverrideDueKm!;
+        updatedIntervalKm = nextRecurring;
+        updatedNextKm = current.nextOverrideDueKm! > effectiveKm
+            ? current.nextOverrideDueKm!
+            : effectiveKm + nextRecurring;
+        clearOverride = true;
       } else {
-        updatedNextKm = effectiveKm;
+        final interval =
+            (current.recurringIntervalKm != null &&
+                current.recurringIntervalKm! > 0)
+            ? current.recurringIntervalKm!
+            : ((current.intervalKm != null && current.intervalKm! > 0)
+                  ? current.intervalKm!
+                  : ((current.nextDueKm != null &&
+                            current.lastServiceKm != null)
+                        ? (current.nextDueKm! - current.lastServiceKm!)
+                        : 0.0));
+        if (interval > 0) {
+          updatedIntervalKm = interval;
+          updatedNextKm = effectiveKm + interval;
+        } else {
+          updatedNextKm = effectiveKm;
+        }
       }
     }
 
@@ -351,7 +450,9 @@ class MaintenanceService extends ChangeNotifier {
 
     final updated = current.copyWith(
       lastServiceKm: current.usesKm ? effectiveKm : current.lastServiceKm,
+      intervalKm: updatedIntervalKm,
       nextDueKm: updatedNextKm,
+      clearNextOverrideDueKm: clearOverride,
       nextDueDate: updatedNextDate,
     );
 

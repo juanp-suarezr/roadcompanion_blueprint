@@ -6,6 +6,7 @@ import 'package:road_companion/features/entitlements/domain/entities/entitlement
 import 'package:road_companion/features/entitlements/domain/repositories/entitlement_repository.dart';
 import 'package:road_companion/features/entitlements/domain/services/entitlement_service.dart';
 import 'package:road_companion/features/maintenance/domain/entities/maintenance_reminder.dart';
+import 'package:road_companion/features/maintenance/domain/entities/moto_profile.dart';
 import 'package:road_companion/features/maintenance/domain/repositories/maintenance_repository.dart';
 import 'package:road_companion/features/maintenance/domain/services/maintenance_service.dart';
 import 'package:road_companion/features/maintenance/infrastructure/repositories/shared_preferences_maintenance_repository.dart';
@@ -243,6 +244,112 @@ void main() {
         await tester.pumpAndSettle();
         expect(service.activeRemindersCount, equals(2));
         expect(find.text('Estela Pro'), findsOneWidget);
+      },
+    );
+
+    test(
+      '4. Persiste MotoProfile y aplica el salto exacto 500 km -> 5.000 km -> 10.000 km en preset Royal Enfield',
+      () async {
+        SharedPreferences.setMockInitialValues({});
+        final prefs = await SharedPreferences.getInstance();
+        double odo = 120.0;
+
+        final reService = MaintenanceService(
+          repository: _InMemoryMaintenanceRepo(),
+          entitlementService: entitlementService,
+          odometerProvider: () => odo,
+          prefs: prefs,
+          clock: () => now,
+        );
+        await reService.initialize();
+        addTearDown(reService.dispose);
+
+        await reService.updateMotoProfile(
+          MotoProfile.royalEnfieldDefault(modelName: 'Meteor 350'),
+        );
+
+        // Recargar en una nueva instancia para verificar persistencia en rc_moto_profile_v1
+        final reloaded = MaintenanceService(
+          repository: _InMemoryMaintenanceRepo(),
+          entitlementService: entitlementService,
+          odometerProvider: () => odo,
+          prefs: prefs,
+          clock: () => now,
+        );
+        await reloaded.initialize();
+        addTearDown(reloaded.dispose);
+        expect(
+          reloaded.motoProfile.brandPreset,
+          equals(MotoBrandPreset.royalEnfield),
+        );
+        expect(reloaded.motoProfile.modelName, equals('Meteor 350'));
+        expect(reloaded.motoProfile.firstServiceKm, equals(500.0));
+        expect(reloaded.motoProfile.recurringServiceIntervalKm, equals(5000.0));
+        expect(reloaded.motoProfile.chainIntervalKm, equals(500.0));
+
+        // Crear plantilla de 1.ª revisión con odómetro en 120 km (< 500 km)
+        final firstService = await reloaded.addTemplate(
+          MaintenanceTemplate.service500Km,
+        );
+        expect(firstService.nextDueKm, equals(500.0));
+        expect(firstService.nextOverrideDueKm, equals(5000.0));
+
+        // Completar 1.ª revisión al llegar a 500 km -> salta exactamente a 5.000 km (no 5.500)
+        odo = 500.0;
+        final afterFirst = await reloaded.completeReminder(firstService.id);
+        expect(afterFirst, isNotNull);
+        expect(afterFirst!.lastServiceKm, equals(500.0));
+        expect(afterFirst.nextDueKm, equals(5000.0));
+        expect(afterFirst.intervalKm, equals(5000.0));
+        expect(afterFirst.nextOverrideDueKm, isNull);
+
+        // Completar revisión de 5.000 km -> programa la siguiente en 10.000 km
+        odo = 5000.0;
+        final afterSecond = await reloaded.completeReminder(firstService.id);
+        expect(afterSecond, isNotNull);
+        expect(afterSecond!.lastServiceKm, equals(5000.0));
+        expect(afterSecond.nextDueKm, equals(10000.0));
+      },
+    );
+
+    test(
+      '5. Respeta intervalo independiente de cadena (500 km) y preset Otra moto con intervalos personalizados',
+      () async {
+        await entitlementService.grantPro();
+        double odo = 1000.0;
+
+        final customService = MaintenanceService(
+          repository: _InMemoryMaintenanceRepo(),
+          entitlementService: entitlementService,
+          odometerProvider: () => odo,
+          clock: () => now,
+        );
+        await customService.initialize();
+        addTearDown(customService.dispose);
+
+        await customService.updateMotoProfile(
+          MotoProfile.generalDefault(modelName: 'Yamaha FZ 25').copyWith(
+            recurringServiceIntervalKm: 2500.0,
+            chainIntervalKm: 500.0,
+          ),
+        );
+
+        final chain = await customService.addTemplate(
+          MaintenanceTemplate.chainTension,
+        );
+        expect(chain.intervalKm, equals(500.0));
+        expect(chain.nextDueKm, equals(1500.0));
+
+        odo = 1520.0;
+        final completedChain = await customService.completeReminder(chain.id);
+        expect(completedChain!.lastServiceKm, equals(1520.0));
+        expect(completedChain.nextDueKm, equals(2020.0));
+
+        final oil = await customService.addTemplate(
+          MaintenanceTemplate.oilChange,
+        );
+        expect(oil.intervalKm, equals(2500.0));
+        expect(oil.nextDueKm, equals(4020.0));
       },
     );
   });

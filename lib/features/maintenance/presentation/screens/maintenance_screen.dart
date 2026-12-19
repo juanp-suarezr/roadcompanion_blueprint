@@ -5,7 +5,10 @@ import '../../../../app/theme/app_colors.dart';
 import '../../../../app/theme/app_typography.dart';
 import '../../../entitlements/domain/services/billing_sync_controller.dart';
 import '../../../entitlements/presentation/screens/estela_pro_paywall_screen.dart';
+import '../../../fuel_tracker/domain/services/fuel_analytics_service.dart';
+import '../../../fuel_tracker/presentation/widgets/adjust_odometer_sheet.dart';
 import '../../domain/entities/maintenance_reminder.dart';
+import '../../domain/entities/moto_profile.dart';
 import '../../domain/services/maintenance_service.dart';
 
 /// Pantalla de recordatorios de mantenimiento por kilometraje y fecha (`maintenance`).
@@ -109,6 +112,51 @@ class _MaintenanceScreenState extends State<MaintenanceScreen> {
     }
   }
 
+  Future<void> _openAdjustOdometerSheet() async {
+    final analytics =
+        _service.analyticsService ?? FuelAnalyticsService.instance;
+    if (!analytics.isInitialized) {
+      await analytics.initialize();
+    }
+    if (!mounted) return;
+    final anchor = await showAdjustOdometerSheet(
+      context,
+      analyticsService: analytics,
+    );
+    if (anchor != null && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Odómetro actualizado a ${anchor.odometerKm.toStringAsFixed(1)} km.',
+          ),
+          backgroundColor: AppColors.deepBlue,
+        ),
+      );
+    }
+  }
+
+  Future<void> _openMotoProfileSheet() async {
+    final updated = await showModalBottomSheet<MotoProfile>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => _MotoProfileSheet(initialProfile: _service.motoProfile),
+    );
+    if (updated != null) {
+      await _service.updateMotoProfile(updated);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Perfil de moto actualizado (${updated.brandPreset.displayLabel} · ${updated.modelName}).',
+            ),
+            backgroundColor: AppColors.deepBlue,
+          ),
+        );
+      }
+    }
+  }
+
   Future<void> _completeReminder(MaintenanceEvaluation eval) async {
     await _service.completeReminder(eval.reminder.id);
     if (!mounted) return;
@@ -160,6 +208,8 @@ class _MaintenanceScreenState extends State<MaintenanceScreen> {
               activeCount: activeCount,
               hasUnlimited: hasUnlimited,
             ),
+            const SizedBox(height: 12),
+            _buildMotoProfileCard(_service.motoProfile),
             if (_showFreeLimitBanner || atFreeLimit) ...[
               const SizedBox(height: 14),
               _buildFreeLimitBanner(),
@@ -261,12 +311,33 @@ class _MaintenanceScreenState extends State<MaintenanceScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            'ODÓMETRO ESTIMADO ACTUAL',
-            style: AppTypography.badgeLabel.copyWith(
-              color: AppColors.cyanLuminous,
-              letterSpacing: 1.1,
-            ),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                'ODÓMETRO ESTIMADO ACTUAL',
+                style: AppTypography.badgeLabel.copyWith(
+                  color: AppColors.cyanLuminous,
+                  letterSpacing: 1.1,
+                ),
+              ),
+              TextButton.icon(
+                style: TextButton.styleFrom(
+                  foregroundColor: AppColors.cyanLuminous,
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 2,
+                  ),
+                ),
+                icon: const Icon(Icons.edit_road_rounded, size: 15),
+                label: const Text(
+                  'Ajustar odómetro',
+                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 11.5),
+                ),
+                onPressed: _openAdjustOdometerSheet,
+              ),
+            ],
           ),
           const SizedBox(height: 6),
           Text(
@@ -286,6 +357,65 @@ class _MaintenanceScreenState extends State<MaintenanceScreen> {
               color: AppColors.silver,
               fontSize: 12,
               height: 1.3,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildMotoProfileCard(MotoProfile profile) {
+    final serviceSummary = profile.hasFirstService
+        ? '1.ª rev. ${profile.firstServiceKm.toStringAsFixed(0)} km → cada ${profile.recurringServiceIntervalKm.toStringAsFixed(0)} km'
+        : 'Revisiones cada ${profile.recurringServiceIntervalKm.toStringAsFixed(0)} km';
+
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: AppColors.stormNavy,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0xFF223C54)),
+      ),
+      child: Row(
+        children: [
+          const Icon(
+            Icons.two_wheeler_rounded,
+            color: AppColors.cyanLuminous,
+            size: 22,
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Perfil de moto · ${profile.brandPreset.displayLabel} (${profile.modelName})',
+                  style: const TextStyle(
+                    color: AppColors.whiteSurface,
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  '$serviceSummary · Cadena ${profile.chainIntervalKm.toStringAsFixed(0)} km',
+                  style: const TextStyle(
+                    color: AppColors.silver,
+                    fontSize: 11.5,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          TextButton(
+            style: TextButton.styleFrom(
+              foregroundColor: AppColors.cyanLuminous,
+              visualDensity: VisualDensity.compact,
+            ),
+            onPressed: _openMotoProfileSheet,
+            child: const Text(
+              'Editar',
+              style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12),
             ),
           ),
         ],
@@ -755,6 +885,244 @@ class _CreateMaintenanceSheetState extends State<_CreateMaintenanceSheet> {
                 onPressed: _saving ? null : _submit,
                 child: const Text(
                   'Guardar recordatorio',
+                  style: TextStyle(fontWeight: FontWeight.w800),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _MotoProfileSheet extends StatefulWidget {
+  final MotoProfile initialProfile;
+
+  const _MotoProfileSheet({required this.initialProfile});
+
+  @override
+  State<_MotoProfileSheet> createState() => _MotoProfileSheetState();
+}
+
+class _MotoProfileSheetState extends State<_MotoProfileSheet> {
+  late MotoBrandPreset _preset;
+  late bool _hasFirstService;
+  late final TextEditingController _modelCtrl;
+  late final TextEditingController _firstKmCtrl;
+  late final TextEditingController _recurringKmCtrl;
+  late final TextEditingController _chainKmCtrl;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    final p = widget.initialProfile;
+    _preset = p.brandPreset;
+    _hasFirstService = p.hasFirstService;
+    _modelCtrl = TextEditingController(text: p.modelName);
+    _firstKmCtrl = TextEditingController(
+      text: p.firstServiceKm.toStringAsFixed(0),
+    );
+    _recurringKmCtrl = TextEditingController(
+      text: p.recurringServiceIntervalKm.toStringAsFixed(0),
+    );
+    _chainKmCtrl = TextEditingController(
+      text: p.chainIntervalKm.toStringAsFixed(0),
+    );
+  }
+
+  @override
+  void dispose() {
+    _modelCtrl.dispose();
+    _firstKmCtrl.dispose();
+    _recurringKmCtrl.dispose();
+    _chainKmCtrl.dispose();
+    super.dispose();
+  }
+
+  void _applyPreset(MotoBrandPreset preset) {
+    final defaults = preset == MotoBrandPreset.royalEnfield
+        ? MotoProfile.royalEnfieldDefault()
+        : MotoProfile.generalDefault();
+    setState(() {
+      _preset = preset;
+      _hasFirstService = defaults.hasFirstService;
+      _modelCtrl.text = defaults.modelName;
+      _firstKmCtrl.text = defaults.firstServiceKm.toStringAsFixed(0);
+      _recurringKmCtrl.text = defaults.recurringServiceIntervalKm
+          .toStringAsFixed(0);
+      _chainKmCtrl.text = defaults.chainIntervalKm.toStringAsFixed(0);
+      _error = null;
+    });
+  }
+
+  void _save() {
+    final model = _modelCtrl.text.trim();
+    final firstKm = double.tryParse(
+      _firstKmCtrl.text.trim().replaceAll(',', '.'),
+    );
+    final recurringKm = double.tryParse(
+      _recurringKmCtrl.text.trim().replaceAll(',', '.'),
+    );
+    final chainKm = double.tryParse(
+      _chainKmCtrl.text.trim().replaceAll(',', '.'),
+    );
+
+    if (model.isEmpty) {
+      setState(() => _error = 'Ingresa el nombre o modelo de la moto.');
+      return;
+    }
+    if (_hasFirstService && (firstKm == null || firstKm <= 0)) {
+      setState(() => _error = 'Ingresa un kilometraje válido para 1.ª revisión.');
+      return;
+    }
+    if (recurringKm == null || recurringKm <= 0) {
+      setState(() => _error = 'Ingresa un intervalo válido para revisiones.');
+      return;
+    }
+    if (chainKm == null || chainKm <= 0) {
+      setState(() => _error = 'Ingresa un intervalo válido para cadena.');
+      return;
+    }
+
+    Navigator.of(context).pop(
+      MotoProfile(
+        brandPreset: _preset,
+        modelName: model,
+        hasFirstService: _hasFirstService,
+        firstServiceKm: firstKm ?? 500.0,
+        recurringServiceIntervalKm: recurringKm,
+        chainIntervalKm: chainKm,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bottomInset = MediaQuery.of(context).viewInsets.bottom;
+
+    return Container(
+      padding: EdgeInsets.fromLTRB(20, 18, 20, 20 + bottomInset),
+      decoration: const BoxDecoration(
+        color: AppColors.stormNavy,
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      child: Material(
+        type: MaterialType.transparency,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text(
+                'Perfil de moto',
+                style: TextStyle(
+                  color: AppColors.whiteSurface,
+                  fontSize: 17,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  ChoiceChip(
+                    label: const Text('Royal Enfield'),
+                    selected: _preset == MotoBrandPreset.royalEnfield,
+                    onSelected: (_) =>
+                        _applyPreset(MotoBrandPreset.royalEnfield),
+                  ),
+                  const SizedBox(width: 8),
+                  ChoiceChip(
+                    label: const Text('Otra moto'),
+                    selected: _preset == MotoBrandPreset.other,
+                    onSelected: (_) => _applyPreset(MotoBrandPreset.other),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _modelCtrl,
+                style: const TextStyle(color: AppColors.whiteSurface),
+                decoration: const InputDecoration(
+                  labelText: 'Modelo (ej. Meteor 350, Himalayan)',
+                  labelStyle: TextStyle(color: AppColors.silver),
+                ),
+              ),
+              const SizedBox(height: 8),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                activeThumbColor: AppColors.cyanLuminous,
+                title: const Text(
+                  'Incluir 1.ª revisión inicial',
+                  style: TextStyle(
+                    color: AppColors.whiteSurface,
+                    fontSize: 13.5,
+                  ),
+                ),
+                value: _hasFirstService,
+                onChanged: (v) => setState(() => _hasFirstService = v),
+              ),
+              if (_hasFirstService) ...[
+                TextField(
+                  controller: _firstKmCtrl,
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
+                  style: const TextStyle(color: AppColors.whiteSurface),
+                  decoration: const InputDecoration(
+                    labelText: 'Kilometraje 1.ª revisión',
+                    labelStyle: TextStyle(color: AppColors.silver),
+                    suffixText: 'km',
+                  ),
+                ),
+                const SizedBox(height: 10),
+              ],
+              TextField(
+                controller: _recurringKmCtrl,
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
+                style: const TextStyle(color: AppColors.whiteSurface),
+                decoration: const InputDecoration(
+                  labelText: 'Intervalo revisiones periódicas',
+                  labelStyle: TextStyle(color: AppColors.silver),
+                  suffixText: 'km',
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: _chainKmCtrl,
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
+                style: const TextStyle(color: AppColors.whiteSurface),
+                decoration: const InputDecoration(
+                  labelText: 'Intervalo tensión/lubricación cadena',
+                  labelStyle: TextStyle(color: AppColors.silver),
+                  suffixText: 'km',
+                ),
+              ),
+              if (_error != null) ...[
+                const SizedBox(height: 10),
+                Text(
+                  _error!,
+                  style: const TextStyle(
+                    color: Color(0xFFFF6B6B),
+                    fontSize: 12,
+                  ),
+                ),
+              ],
+              const SizedBox(height: 16),
+              ElevatedButton(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppColors.cyanLuminous,
+                  foregroundColor: AppColors.nightBlue,
+                  padding: const EdgeInsets.symmetric(vertical: 14),
+                ),
+                onPressed: _save,
+                child: const Text(
+                  'Guardar perfil',
                   style: TextStyle(fontWeight: FontWeight.w800),
                 ),
               ),

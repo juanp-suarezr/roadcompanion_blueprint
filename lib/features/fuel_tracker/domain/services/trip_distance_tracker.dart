@@ -29,13 +29,13 @@ class TripLocationSample {
   });
 }
 
-/// Proveedor desacoplado de ubicación orientado a bajo consumo para [TripDistanceTracker].
+/// Proveedor desacoplado de ubicación para [TripDistanceTracker].
 abstract class TripLocationProvider {
   /// Comprueba si el GPS está activo y existe permiso concedido sin abrir diálogos.
   Future<bool> hasLocationAccess();
 
-  /// Stream de ubicación de bajo consumo (`LocationAccuracy.balanced`, `distanceFilter: 35`).
-  Stream<TripLocationSample> getPositionStream({int distanceFilterMeters = 35});
+  /// Stream de ubicación (`LocationAccuracy.high`, `distanceFilter: 25` m).
+  Stream<TripLocationSample> getPositionStream({int distanceFilterMeters = 25});
 }
 
 /// Servicio de registro automático de tramos (`trip_sessions`) ligado al enlace BLE
@@ -46,17 +46,20 @@ abstract class TripLocationProvider {
 /// - **Modo Solo Tripper (`freeRide`)** por defecto al conectarse a `RE_DISP`.
 /// - **Promoción automática a `guidedBridge`** si se detecta navegación externa activa (Maps/Waze)
 ///   sin reiniciar los kilómetros acumulados.
-/// - **Periodo de gracia de 2 minutos** tras desconexión BLE para unir breves cortes sin partir el tramo.
-/// - **Filtros anti-ruido**: descarta `accuracy > 50 m`, saltos `> 160 km/h`, desplazamientos `< 15 m`
+/// - **Periodo de gracia de 2 minutos** tras desconexión BLE con persistencia defensiva inmediata
+///   (checkpoint) para no perder tramos si Android detiene el proceso antes de vencer la gracia.
+/// - **Filtros anti-ruido**: descarta `accuracy > 65 m`, saltos `> 160 km/h`, desplazamientos `< 15 m`
 ///   y tramos finales menores a `50 m` (`0.05 km`).
 /// - **Cero consumo en plan Gratis**: nunca abre el stream GPS si `FeatureKey.gpsTripTracking` es `false`.
 class TripDistanceTracker extends ChangeNotifier {
   static const Duration defaultGraceDuration = Duration(minutes: 2);
-  static const int defaultDistanceFilterMeters = 35;
-  static const double maxAccuracyMeters = 50.0;
+  static const int defaultDistanceFilterMeters = 25;
+  static const double maxAccuracyMeters = 65.0;
   static const double maxPlausibleSpeedKmh = 160.0;
   static const double minMovementMeters = 15.0;
   static const double minPersistableDistanceMeters = 50.0;
+  static const double checkpointDistanceStepMeters = 250.0;
+  static const Duration checkpointInterval = Duration(seconds: 15);
 
   static TripDistanceTracker? _instance;
 
@@ -129,6 +132,7 @@ class TripDistanceTracker extends ChangeNotifier {
   // Estado del tramo en curso
   bool _isRecording = false;
   bool _inGracePeriod = false;
+  bool _isManualTrip = false;
   DateTime? _graceStartedAt;
   String? _activeTripId;
   DateTime? _activeTripStartedAt;
@@ -137,6 +141,22 @@ class TripDistanceTracker extends ChangeNotifier {
   TripLocationSample? _lastValidSample;
   TripRecordingMode _activeMode = TripRecordingMode.freeRide;
   bool _hadExternalNavigation = false;
+
+  // Checkpoint defensivo en curso
+  double _lastCheckpointMeters = 0.0;
+  DateTime? _lastCheckpointAt;
+  bool _checkpointInFlight = false;
+  bool _checkpointPending = false;
+  DateTime? _pendingCheckpointEndedAt;
+
+  // Diagnóstico en memoria (conservado al cierre para inspección post-ruta)
+  String? _statusMessage;
+  int _receivedPointCount = 0;
+  int _acceptedPointCount = 0;
+  int _discardedByAccuracyCount = 0;
+  int _discardedBySpeedCount = 0;
+  int _discardedByMinMoveCount = 0;
+  double? _lastAccuracyMeters;
 
   TripDistanceTracker({
     required TripSessionRepository repository,
@@ -168,6 +188,8 @@ class TripDistanceTracker extends ChangeNotifier {
 
   bool get isRecording => _isRecording;
   bool get isInGracePeriod => _inGracePeriod;
+  bool get isManualTrip => _isManualTrip;
+  String? get activeTripId => _activeTripId;
   double get activeDistanceKm => _accumulatedMeters / 1000.0;
   double get activeDistanceMeters => _accumulatedMeters;
   TripRecordingMode get activeMode => _activeMode;
@@ -175,6 +197,15 @@ class TripDistanceTracker extends ChangeNotifier {
   int get activePointCount => _pointCount;
   DateTime? get activeTripStartedAt => _activeTripStartedAt;
   List<TripSession> get sessions => List<TripSession>.unmodifiable(_sessions);
+
+  // Getters de diagnóstico en solo lectura
+  String? get statusMessage => _statusMessage;
+  int get receivedPointCount => _receivedPointCount;
+  int get acceptedPointCount => _acceptedPointCount;
+  int get discardedByAccuracyCount => _discardedByAccuracyCount;
+  int get discardedBySpeedCount => _discardedBySpeedCount;
+  int get discardedByMinMoveCount => _discardedByMinMoveCount;
+  double? get lastAccuracyMeters => _lastAccuracyMeters;
 
   /// Inicializa la carga del historial y las suscripciones de solo lectura sobre BLE y puente.
   Future<void> initialize() async {
@@ -215,6 +246,38 @@ class TripDistanceTracker extends ChangeNotifier {
     if (!_isDisposed) notifyListeners();
   }
 
+  /// Inicia manualmente un tramo GPS (sin depender de conexión BLE al Tripper Pod)
+  /// para usuarios con acceso a [FeatureKey.gpsTripTracking].
+  ///
+  /// Reutiliza exactamente la misma lógica de filtros anti-ruido, checkpoints y
+  /// `foregroundNotificationConfig`. Si ya existe un tramo en curso, lo mantiene sin duplicarlo.
+  Future<bool> startManualTrip() async {
+    if (_isDisposed || !hasTrackingAccess) {
+      return false;
+    }
+
+    if (_isRecording) {
+      _isManualTrip = true;
+      if (_inGracePeriod) {
+        _resumeFromGracePeriod();
+      } else {
+        notifyListeners();
+      }
+      return true;
+    }
+
+    return _startNewTrip(isManual: true);
+  }
+
+  /// Finaliza y persiste inmediatamente el tramo activo (manual o automático),
+  /// cancelando cualquier ventana de gracia pendiente y liberando el stream GPS.
+  Future<TripSession?> stopManualTrip() async {
+    if (_isDisposed || (!_isRecording && !_inGracePeriod)) {
+      return null;
+    }
+    return _finalizeActiveTrip();
+  }
+
   /// Elimina un tramo guardado por [id].
   Future<void> deleteSession(String id) async {
     if (_isDisposed) return;
@@ -232,6 +295,10 @@ class TripDistanceTracker extends ChangeNotifier {
     _hadExternalNavigation = true;
     _activeMode = TripRecordingMode.guidedBridge;
     if (changed) {
+      if (_lastCheckpointAt != null &&
+          _accumulatedMeters >= minPersistableDistanceMeters) {
+        unawaited(_persistCheckpoint());
+      }
       notifyListeners();
     }
   }
@@ -299,25 +366,31 @@ class TripDistanceTracker extends ChangeNotifier {
         state == TripperConnectionState.bluetoothDisabled ||
         state == TripperConnectionState.error) {
       _lastKnownBleReady = false;
-      if (_isRecording && !_inGracePeriod) {
+      // Si el usuario inició el tramo manualmente, conserva el control hasta pulsar "Finalizar tramo".
+      if (_isRecording && !_inGracePeriod && !_isManualTrip) {
         _enterGracePeriod();
       }
     }
   }
 
-  Future<void> _startNewTrip() async {
+  Future<bool> _startNewTrip({bool isManual = false}) async {
     if (_isDisposed || _startingTrip || _isRecording || !hasTrackingAccess) {
-      return;
+      return false;
     }
 
     _startingTrip = true;
     try {
       final hasLocation = await _locationProvider.hasLocationAccess();
       if (_isDisposed ||
-          !hasLocation ||
           !hasTrackingAccess ||
-          !_lastKnownBleReady) {
-        return;
+          (!isManual && !_lastKnownBleReady)) {
+        return false;
+      }
+      if (!hasLocation) {
+        _statusMessage =
+            'GPS apagado o permiso de ubicación pendiente para registrar tramos.';
+        notifyListeners();
+        return false;
       }
 
       final now = _clock();
@@ -326,6 +399,7 @@ class TripDistanceTracker extends ChangeNotifier {
 
       _isRecording = true;
       _inGracePeriod = false;
+      _isManualTrip = isManual;
       _graceStartedAt = null;
       _activeTripId = 'trip_${now.millisecondsSinceEpoch}';
       _activeTripStartedAt = now;
@@ -339,10 +413,23 @@ class TripDistanceTracker extends ChangeNotifier {
                 ? TripRecordingMode.internalNav
                 : TripRecordingMode.freeRide);
 
+      _lastCheckpointMeters = 0.0;
+      _lastCheckpointAt = null;
+      _receivedPointCount = 0;
+      _acceptedPointCount = 0;
+      _discardedByAccuracyCount = 0;
+      _discardedBySpeedCount = 0;
+      _discardedByMinMoveCount = 0;
+      _lastAccuracyMeters = null;
+      _statusMessage = 'Escuchando GPS (filtro $defaultDistanceFilterMeters m)';
+
       _subscribeLocationStream();
       notifyListeners();
-    } catch (_) {
-      // Tolerar fallos de plataforma sin afectar la sesión BLE
+      return true;
+    } catch (e) {
+      _statusMessage = 'Error al iniciar captura GPS: $e';
+      if (!_isDisposed) notifyListeners();
+      return false;
     } finally {
       _startingTrip = false;
     }
@@ -353,6 +440,7 @@ class TripDistanceTracker extends ChangeNotifier {
     _graceTimer = null;
     _inGracePeriod = false;
     _graceStartedAt = null;
+    _statusMessage = 'Reanudado tras reconexión BLE';
 
     if (_isExternalNavigationActiveProvider?.call() ?? false) {
       _hadExternalNavigation = true;
@@ -366,8 +454,15 @@ class TripDistanceTracker extends ChangeNotifier {
   void _enterGracePeriod() {
     _inGracePeriod = true;
     _graceStartedAt = _clock();
+    _statusMessage = 'En pausa (esperando reconexión BLE)';
     _positionSubscription?.cancel();
     _positionSubscription = null;
+
+    // Persistencia defensiva inmediata al desconectar BLE para evitar pérdida
+    // si Android detiene el proceso durante la ventana de gracia de 2 min.
+    if (_accumulatedMeters >= minPersistableDistanceMeters) {
+      unawaited(_persistCheckpoint(endedAt: _graceStartedAt));
+    }
 
     _graceTimer?.cancel();
     _graceTimer = Timer(_graceDuration, () {
@@ -380,11 +475,23 @@ class TripDistanceTracker extends ChangeNotifier {
     _positionSubscription?.cancel();
     _positionSubscription = _locationProvider
         .getPositionStream(distanceFilterMeters: defaultDistanceFilterMeters)
-        .listen(_onLocationSample, onError: (_) {});
+        .listen(
+          _onLocationSample,
+          onError: (Object error) {
+            if (_isDisposed) return;
+            _statusMessage = 'Error en stream GPS: $error';
+            notifyListeners();
+          },
+        );
   }
 
   void _onLocationSample(TripLocationSample sample) {
     if (_isDisposed || !_isRecording || _inGracePeriod) return;
+
+    _receivedPointCount += 1;
+    if (sample.accuracyMeters.isFinite && sample.accuracyMeters >= 0.0) {
+      _lastAccuracyMeters = sample.accuracyMeters;
+    }
 
     // Validar coordenadas finitas en rango geográfico
     if (!sample.latitude.isFinite ||
@@ -393,12 +500,15 @@ class TripDistanceTracker extends ChangeNotifier {
         sample.latitude > 90.0 ||
         sample.longitude < -180.0 ||
         sample.longitude > 180.0) {
+      notifyListeners();
       return;
     }
 
-    // Filtro 1: descartar muestras con baja precisión (> 50 m)
+    // Filtro 1: descartar muestras con baja precisión (> 65 m)
     if (!sample.accuracyMeters.isFinite ||
         sample.accuracyMeters > maxAccuracyMeters) {
+      _discardedByAccuracyCount += 1;
+      notifyListeners();
       return;
     }
 
@@ -406,6 +516,8 @@ class TripDistanceTracker extends ChangeNotifier {
     if (prev == null) {
       _lastValidSample = sample;
       _pointCount = 1;
+      _acceptedPointCount += 1;
+      _statusMessage = null;
       notifyListeners();
       return;
     }
@@ -417,6 +529,8 @@ class TripDistanceTracker extends ChangeNotifier {
 
     // Filtro 2: descartar micro-ruido estacionario (< 15 m)
     if (deltaMeters < minMovementMeters) {
+      _discardedByMinMoveCount += 1;
+      notifyListeners();
       return;
     }
 
@@ -424,23 +538,119 @@ class TripDistanceTracker extends ChangeNotifier {
     final dtSeconds =
         sample.timestamp.difference(prev.timestamp).inMilliseconds / 1000.0;
     if (dtSeconds <= 0.0) {
+      _discardedBySpeedCount += 1;
+      notifyListeners();
       return;
     }
     final speedKmh = (deltaMeters / dtSeconds) * 3.6;
     if (speedKmh > maxPlausibleSpeedKmh) {
+      _discardedBySpeedCount += 1;
+      notifyListeners();
       return;
     }
 
     _accumulatedMeters += deltaMeters;
     _lastValidSample = sample;
     _pointCount += 1;
+    _acceptedPointCount += 1;
+    _statusMessage = null;
+
+    // Checkpoint defensivo periódico (cada 250 m o cada 15 s con puntos válidos)
+    if (_accumulatedMeters >= minPersistableDistanceMeters) {
+      final deltaSinceCheckpoint = _accumulatedMeters - _lastCheckpointMeters;
+      final elapsedSinceCheckpoint = _lastCheckpointAt != null
+          ? sample.timestamp.difference(_lastCheckpointAt!)
+          : checkpointInterval;
+      if (_lastCheckpointAt == null ||
+          deltaSinceCheckpoint >= checkpointDistanceStepMeters ||
+          elapsedSinceCheckpoint >= checkpointInterval) {
+        unawaited(_persistCheckpoint(endedAt: sample.timestamp));
+      }
+    }
+
     notifyListeners();
   }
 
-  Future<void> _finalizeActiveTrip() async {
+  TripSession? _buildSessionSnapshot({
+    required String? id,
+    required DateTime? startedAt,
+    required DateTime endedAt,
+    required double totalMeters,
+    required int pointCount,
+    required TripRecordingMode mode,
+    required bool hadExternalNav,
+  }) {
+    if (id == null ||
+        startedAt == null ||
+        totalMeters < minPersistableDistanceMeters) {
+      return null;
+    }
+
+    final distanceKm = totalMeters / 1000.0;
+    final rawDurationSec = endedAt.difference(startedAt).inSeconds;
+    final durationSeconds = math.max(1, rawDurationSec);
+    final avgSpeedKmh = distanceKm / (durationSeconds / 3600.0);
+
+    return TripSession(
+      id: id,
+      startedAt: startedAt,
+      endedAt: endedAt,
+      distanceKm: distanceKm,
+      durationSeconds: durationSeconds,
+      mode: mode,
+      hadExternalNavigation: hadExternalNav,
+      pointCount: pointCount,
+      estimatedAvgSpeedKmh: avgSpeedKmh.isFinite ? avgSpeedKmh : 0.0,
+    );
+  }
+
+  Future<void> _persistCheckpoint({DateTime? endedAt}) async {
+    if (_isDisposed || !_isRecording) return;
+    if (_checkpointInFlight) {
+      _checkpointPending = true;
+      _pendingCheckpointEndedAt = endedAt;
+      return;
+    }
+
+    final effectiveEnd = endedAt ?? _clock();
+    final session = _buildSessionSnapshot(
+      id: _activeTripId,
+      startedAt: _activeTripStartedAt,
+      endedAt: effectiveEnd,
+      totalMeters: _accumulatedMeters,
+      pointCount: _pointCount,
+      mode: _activeMode,
+      hadExternalNav: _hadExternalNavigation,
+    );
+    if (session == null) return;
+
+    _checkpointInFlight = true;
+    try {
+      await _repository.save(session);
+      if (_isDisposed) return;
+      _lastCheckpointMeters = _accumulatedMeters;
+      _lastCheckpointAt = effectiveEnd;
+      _sessions = await _repository.loadAll();
+      if (!_isDisposed) {
+        notifyListeners();
+      }
+    } catch (_) {
+      // No interrumpir la captura GPS si falla un checkpoint intermedio
+    } finally {
+      _checkpointInFlight = false;
+      if (_checkpointPending && !_isDisposed && _isRecording) {
+        _checkpointPending = false;
+        final nextEnd = _pendingCheckpointEndedAt;
+        _pendingCheckpointEndedAt = null;
+        unawaited(_persistCheckpoint(endedAt: nextEnd));
+      }
+    }
+  }
+
+  Future<TripSession?> _finalizeActiveTrip() async {
     _graceTimer?.cancel();
     _graceTimer = null;
-    await _positionSubscription?.cancel();
+    final sub = _positionSubscription;
     _positionSubscription = null;
 
     final id = _activeTripId;
@@ -453,6 +663,7 @@ class TripDistanceTracker extends ChangeNotifier {
 
     _isRecording = false;
     _inGracePeriod = false;
+    _isManualTrip = false;
     _graceStartedAt = null;
     _activeTripId = null;
     _activeTripStartedAt = null;
@@ -461,39 +672,45 @@ class TripDistanceTracker extends ChangeNotifier {
     _lastValidSample = null;
     _activeMode = TripRecordingMode.freeRide;
     _hadExternalNavigation = false;
+    _lastCheckpointMeters = 0.0;
+    _lastCheckpointAt = null;
+    _checkpointPending = false;
+    _pendingCheckpointEndedAt = null;
 
-    // Descartar tramos vacíos o ruido menores a 50 m (0.05 km)
-    if (id == null ||
-        startedAt == null ||
-        totalMeters < minPersistableDistanceMeters) {
-      if (!_isDisposed) notifyListeners();
-      return;
+    if (!_isDisposed) {
+      notifyListeners();
     }
 
-    final distanceKm = totalMeters / 1000.0;
-    final rawDurationSec = endedAt.difference(startedAt).inSeconds;
-    final durationSeconds = math.max(1, rawDurationSec);
-    final avgSpeedKmh = distanceKm / (durationSeconds / 3600.0);
+    try {
+      await sub?.cancel();
+    } catch (_) {
+      // No impedir el guardado del tramo si falla la cancelación del canal nativo
+    }
 
-    final session = TripSession(
+    final session = _buildSessionSnapshot(
       id: id,
       startedAt: startedAt,
       endedAt: endedAt,
-      distanceKm: distanceKm,
-      durationSeconds: durationSeconds,
-      mode: mode,
-      hadExternalNavigation: hadExternalNav,
+      totalMeters: totalMeters,
       pointCount: pointCount,
-      estimatedAvgSpeedKmh: avgSpeedKmh.isFinite ? avgSpeedKmh : 0.0,
+      mode: mode,
+      hadExternalNav: hadExternalNav,
     );
 
+    // Descartar tramos vacíos o ruido menores a 50 m (0.05 km)
+    if (session == null) {
+      if (!_isDisposed) notifyListeners();
+      return null;
+    }
+
     await _repository.save(session);
-    if (_isDisposed) return;
+    if (_isDisposed) return session;
 
     _sessions = await _repository.loadAll();
     if (!_isDisposed) {
       notifyListeners();
     }
+    return session;
   }
 
   @override

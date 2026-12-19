@@ -11,6 +11,7 @@ import '../../domain/entities/trip_session.dart';
 import '../../domain/services/fuel_analytics_service.dart';
 import '../../domain/services/fuel_tracker_service.dart';
 import '../../domain/services/trip_distance_tracker.dart';
+import '../widgets/adjust_odometer_sheet.dart';
 
 /// Pantalla de registro y consulta de tanqueadas de combustible (`fuel_tracker`)
 /// y tramos automáticos registrados con el Tripper Pod (`trip_sessions`).
@@ -104,6 +105,23 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
         ),
       ),
     );
+  }
+
+  Future<void> _openAdjustOdometerSheet() async {
+    final anchor = await showAdjustOdometerSheet(
+      context,
+      analyticsService: _analytics,
+    );
+    if (anchor != null && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Odómetro actualizado a ${anchor.odometerKm.toStringAsFixed(1)} km.',
+          ),
+          backgroundColor: AppColors.deepBlue,
+        ),
+      );
+    }
   }
 
   Future<void> _openAddFuelSheet() async {
@@ -263,9 +281,10 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
             children: [
               Expanded(
                 child: _buildMetricBox(
-                  label: 'Último odómetro',
-                  value: latestOdometerKm != null
-                      ? '${latestOdometerKm.toStringAsFixed(1)} km'
+                  label: 'Odómetro actual',
+                  value: latestOdometerKm != null ||
+                          _analytics.estimatedOdometerKm > 0
+                      ? '${_analytics.estimatedOdometerKm.toStringAsFixed(1)} km'
                       : '—',
                 ),
               ),
@@ -277,6 +296,23 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
                 ),
               ),
             ],
+          ),
+          const SizedBox(height: 10),
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton.icon(
+              style: TextButton.styleFrom(
+                foregroundColor: AppColors.cyanLuminous,
+                visualDensity: VisualDensity.compact,
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              ),
+              icon: const Icon(Icons.edit_road_rounded, size: 16),
+              label: const Text(
+                'Ajustar odómetro',
+                style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12),
+              ),
+              onPressed: _openAdjustOdometerSheet,
+            ),
           ),
         ],
       ),
@@ -804,6 +840,14 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
         : _service.entitlementService.hasAccess(FeatureKey.gpsTripTracking);
     final sessions = _tripTracker.sessions;
 
+    final activeId = _tripTracker.isRecording
+        ? _tripTracker.activeTripId
+        : null;
+    final completedSessions = activeId == null
+        ? sessions
+        : sessions.where((s) => s.id != activeId).toList();
+    final diagnosticSummary = _buildTripDiagnosticLine();
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -821,7 +865,7 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
               hasAccess
                   ? (_tripTracker.isRecording
                         ? 'Grabando en vivo'
-                        : '${sessions.length} ${sessions.length == 1 ? "tramo" : "tramos"}')
+                        : '${completedSessions.length} ${completedSessions.length == 1 ? "tramo" : "tramos"}')
                   : 'Estela Pro',
               style: TextStyle(
                 color: _tripTracker.isRecording
@@ -836,20 +880,139 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
         const SizedBox(height: 10),
         if (!hasAccess) ...[
           _buildTripTrackingProBanner(),
-          if (sessions.isNotEmpty) const SizedBox(height: 10),
+          if (completedSessions.isNotEmpty) const SizedBox(height: 10),
         ],
         if (hasAccess && _tripTracker.isRecording) ...[
-          _buildLiveTripCard(),
+          _buildLiveTripCard(diagnosticSummary: diagnosticSummary),
           const SizedBox(height: 10),
+        ] else ...[
+          if (hasAccess) ...[
+            _buildStartManualTripButton(),
+            const SizedBox(height: 10),
+          ],
+          if (hasAccess && diagnosticSummary != null) ...[
+            _buildTripDiagnosticBanner(diagnosticSummary),
+            const SizedBox(height: 10),
+          ],
         ],
-        if (sessions.isEmpty) ...[
+        if (completedSessions.isEmpty) ...[
           if (hasAccess && !_tripTracker.isRecording) _buildEmptyTripsCard(),
         ] else
-          for (final session in sessions) ...[
+          for (final session in completedSessions) ...[
             _buildTripSessionTile(session),
             const SizedBox(height: 10),
           ],
       ],
+    );
+  }
+
+  Future<void> _onStartManualTrip() async {
+    final started = await _tripTracker.startManualTrip();
+    if (!mounted) return;
+    if (!started && _tripTracker.statusMessage != null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(_tripTracker.statusMessage!),
+          backgroundColor: AppColors.deepBlue,
+        ),
+      );
+    }
+  }
+
+  Future<void> _onStopManualTrip() async {
+    final saved = await _tripTracker.stopManualTrip();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          saved != null
+              ? 'Tramo finalizado y guardado (${saved.distanceKm.toStringAsFixed(2)} km).'
+              : 'Tramo finalizado (menos de 50 m recorridos, no guardado).',
+        ),
+        backgroundColor: AppColors.deepBlue,
+      ),
+    );
+  }
+
+  Widget _buildStartManualTripButton() {
+    return SizedBox(
+      width: double.infinity,
+      child: OutlinedButton.icon(
+        style: OutlinedButton.styleFrom(
+          foregroundColor: AppColors.cyanLuminous,
+          side: BorderSide(
+            color: AppColors.cyanLuminous.withValues(alpha: 0.55),
+          ),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
+        ),
+        icon: const Icon(Icons.play_arrow_rounded, size: 19),
+        label: const Text(
+          'Iniciar tramo manual',
+          style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
+        ),
+        onPressed: _onStartManualTrip,
+      ),
+    );
+  }
+
+  String? _buildTripDiagnosticLine() {
+    final received = _tripTracker.receivedPointCount;
+    final accepted = _tripTracker.acceptedPointCount;
+    final lastAcc = _tripTracker.lastAccuracyMeters;
+    final status = _tripTracker.statusMessage;
+
+    if (received > 0) {
+      final accStr = lastAcc != null ? ' · ±${lastAcc.toStringAsFixed(0)} m' : '';
+      final accDisc = _tripTracker.discardedByAccuracyCount;
+      final spdDisc = _tripTracker.discardedBySpeedCount;
+      final minDisc = _tripTracker.discardedByMinMoveCount;
+      final totalDisc = accDisc + spdDisc + minDisc;
+      final discStr = totalDisc > 0
+          ? ' · desc: $totalDisc'
+          : '';
+      return 'GPS: $received recibidos · $accepted válidos$accStr$discStr';
+    }
+
+    if (status != null && status.isNotEmpty) {
+      return status;
+    }
+
+    return null;
+  }
+
+  Widget _buildTripDiagnosticBanner(String message) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: AppColors.stormNavy,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(
+          color: AppColors.cyanLuminous.withValues(alpha: 0.3),
+        ),
+      ),
+      child: Row(
+        children: [
+          const Icon(
+            Icons.gps_fixed_rounded,
+            color: AppColors.cyanLuminous,
+            size: 16,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              message,
+              style: const TextStyle(
+                color: AppColors.silver,
+                fontSize: 11.5,
+                height: 1.3,
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -898,7 +1061,7 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
     );
   }
 
-  Widget _buildLiveTripCard() {
+  Widget _buildLiveTripCard({String? diagnosticSummary}) {
     final modeLabel = _tripTracker.activeMode.displayLabel;
     final inGrace = _tripTracker.isInGracePeriod;
     final distanceStr = '${_tripTracker.activeDistanceKm.toStringAsFixed(2)} km';
@@ -914,54 +1077,99 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
           width: 1.2,
         ),
       ),
-      child: Row(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(
-            inGrace ? Icons.pause_circle_outline_rounded : Icons.sensors_rounded,
-            color: inGrace ? AppColors.primaryGold : const Color(0xFF4CD97B),
-            size: 24,
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  inGrace
-                      ? 'Tramo en pausa (esperando reconexión Tripper)'
-                      : 'Tramo en curso · $distanceStr',
-                  style: const TextStyle(
-                    color: AppColors.whiteSurface,
-                    fontSize: 13.5,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-                const SizedBox(height: 3),
-                Text(
-                  inGrace
-                      ? '$distanceStr acumulados · $modeLabel'
-                      : 'Grabando automáticamente · $modeLabel',
-                  style: const TextStyle(
-                    color: AppColors.silver,
-                    fontSize: 11.5,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-            decoration: BoxDecoration(
-              color: AppColors.cyanLuminous.withValues(alpha: 0.16),
-              borderRadius: BorderRadius.circular(6),
-            ),
-            child: Text(
-              modeLabel,
-              style: const TextStyle(
-                color: AppColors.cyanLuminous,
-                fontSize: 10.5,
-                fontWeight: FontWeight.w700,
+          Row(
+            children: [
+              Icon(
+                inGrace
+                    ? Icons.pause_circle_outline_rounded
+                    : Icons.sensors_rounded,
+                color: inGrace
+                    ? AppColors.primaryGold
+                    : const Color(0xFF4CD97B),
+                size: 24,
               ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      inGrace
+                          ? 'Tramo en pausa (esperando reconexión Tripper)'
+                          : 'Tramo en curso · $distanceStr',
+                      style: const TextStyle(
+                        color: AppColors.whiteSurface,
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      inGrace
+                          ? '$distanceStr acumulados · $modeLabel'
+                          : 'Grabando automáticamente · $modeLabel',
+                      style: const TextStyle(
+                        color: AppColors.silver,
+                        fontSize: 11.5,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                decoration: BoxDecoration(
+                  color: AppColors.cyanLuminous.withValues(alpha: 0.16),
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Text(
+                  modeLabel,
+                  style: const TextStyle(
+                    color: AppColors.cyanLuminous,
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          if (diagnosticSummary != null) ...[
+            const SizedBox(height: 8),
+            Text(
+              diagnosticSummary,
+              style: const TextStyle(
+                color: AppColors.secondaryTextDark,
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
+          const SizedBox(height: 10),
+          SizedBox(
+            width: double.infinity,
+            child: OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(
+                foregroundColor: const Color(0xFFFF6B6B),
+                side: BorderSide(
+                  color: const Color(0xFFFF6B6B).withValues(alpha: 0.6),
+                ),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 9,
+                ),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(10),
+                ),
+              ),
+              icon: const Icon(Icons.stop_circle_outlined, size: 17),
+              label: const Text(
+                'Finalizar tramo',
+                style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5),
+              ),
+              onPressed: _onStopManualTrip,
             ),
           ),
         ],

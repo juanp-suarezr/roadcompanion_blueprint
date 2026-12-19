@@ -62,6 +62,8 @@ class MaintenanceReminder {
   final double? lastServiceKm;
   final double? intervalKm;
   final double? nextDueKm;
+  final double? nextOverrideDueKm;
+  final double? recurringIntervalKm;
   final DateTime? nextDueDate;
   final bool isActive;
 
@@ -73,6 +75,8 @@ class MaintenanceReminder {
     this.lastServiceKm,
     this.intervalKm,
     this.nextDueKm,
+    this.nextOverrideDueKm,
+    this.recurringIntervalKm,
     this.nextDueDate,
     this.isActive = true,
   });
@@ -122,6 +126,10 @@ class MaintenanceReminder {
     bool clearIntervalKm = false,
     double? nextDueKm,
     bool clearNextDueKm = false,
+    double? nextOverrideDueKm,
+    bool clearNextOverrideDueKm = false,
+    double? recurringIntervalKm,
+    bool clearRecurringIntervalKm = false,
     DateTime? nextDueDate,
     bool clearNextDueDate = false,
     bool? isActive,
@@ -136,6 +144,12 @@ class MaintenanceReminder {
           : (lastServiceKm ?? this.lastServiceKm),
       intervalKm: clearIntervalKm ? null : (intervalKm ?? this.intervalKm),
       nextDueKm: clearNextDueKm ? null : (nextDueKm ?? this.nextDueKm),
+      nextOverrideDueKm: clearNextOverrideDueKm
+          ? null
+          : (nextOverrideDueKm ?? this.nextOverrideDueKm),
+      recurringIntervalKm: clearRecurringIntervalKm
+          ? null
+          : (recurringIntervalKm ?? this.recurringIntervalKm),
       nextDueDate: clearNextDueDate ? null : (nextDueDate ?? this.nextDueDate),
       isActive: isActive ?? this.isActive,
     );
@@ -149,6 +163,8 @@ class MaintenanceReminder {
     'lastServiceKm': lastServiceKm,
     'intervalKm': intervalKm,
     'nextDueKm': nextDueKm,
+    if (nextOverrideDueKm != null) 'nextOverrideDueKm': nextOverrideDueKm,
+    if (recurringIntervalKm != null) 'recurringIntervalKm': recurringIntervalKm,
     'nextDueDate': nextDueDate?.toIso8601String(),
     'isActive': isActive,
   };
@@ -175,6 +191,8 @@ class MaintenanceReminder {
       lastServiceKm: (json['lastServiceKm'] as num?)?.toDouble(),
       intervalKm: (json['intervalKm'] as num?)?.toDouble(),
       nextDueKm: (json['nextDueKm'] as num?)?.toDouble(),
+      nextOverrideDueKm: (json['nextOverrideDueKm'] as num?)?.toDouble(),
+      recurringIntervalKm: (json['recurringIntervalKm'] as num?)?.toDouble(),
       nextDueDate: dateRaw != null ? DateTime.tryParse(dateRaw) : null,
       isActive: json['isActive'] as bool? ?? true,
     );
@@ -191,6 +209,8 @@ class MaintenanceReminder {
         other.lastServiceKm == lastServiceKm &&
         other.intervalKm == intervalKm &&
         other.nextDueKm == nextDueKm &&
+        other.nextOverrideDueKm == nextOverrideDueKm &&
+        other.recurringIntervalKm == recurringIntervalKm &&
         other.nextDueDate == nextDueDate &&
         other.isActive == isActive;
   }
@@ -204,6 +224,8 @@ class MaintenanceReminder {
     lastServiceKm,
     intervalKm,
     nextDueKm,
+    nextOverrideDueKm,
+    recurringIntervalKm,
     nextDueDate,
     isActive,
   );

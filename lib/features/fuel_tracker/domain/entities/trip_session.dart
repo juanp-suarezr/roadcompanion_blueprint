@@ -7,7 +7,10 @@ enum TripRecordingMode {
   guidedBridge,
 
   /// Tramo con navegación interna de Estela activa.
-  internalNav;
+  internalNav,
+
+  /// Ajuste manual de kilometraje para sincronizar el odómetro real del tablero.
+  manualAdjustment;
 
   /// Identificador estable para persistencia JSON.
   String get wireValue {
@@ -18,6 +21,8 @@ enum TripRecordingMode {
         return 'guided_bridge';
       case TripRecordingMode.internalNav:
         return 'internal_nav';
+      case TripRecordingMode.manualAdjustment:
+        return 'manual_adjustment';
     }
   }
 
@@ -30,6 +35,8 @@ enum TripRecordingMode {
         return 'Con Maps/Waze';
       case TripRecordingMode.internalNav:
         return 'Navegación Estela';
+      case TripRecordingMode.manualAdjustment:
+        return 'Ajuste manual';
     }
   }
 
@@ -41,6 +48,9 @@ enum TripRecordingMode {
       case 'internal_nav':
       case 'internalNav':
         return TripRecordingMode.internalNav;
+      case 'manual_adjustment':
+      case 'manualAdjustment':
+        return TripRecordingMode.manualAdjustment;
       case 'free_ride':
       case 'freeRide':
       default:
