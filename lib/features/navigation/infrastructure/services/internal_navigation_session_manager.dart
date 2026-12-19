@@ -207,6 +207,13 @@ class InternalNavigationSessionManager extends ChangeNotifier {
     if (!_isNavigating || _activeTracker == null) return;
 
     final pos = _activeTracker!.currentPosition;
+    final isValidTracking =
+        _activeTracker!.status == GpxTrackingStatus.tracking;
+
+    if (!isValidTracking) {
+      _currentCurvatureInfo = null;
+    }
+
     if (pos != null) {
       _lastGpsPosition = pos;
       _riderHeading = pos.headingDegrees;
@@ -231,21 +238,26 @@ class InternalNavigationSessionManager extends ChangeNotifier {
         );
       }
 
-      final activeGeom =
-          _activeRoute?.geometry ?? _activeTracker!.route.allCoordinates;
-      _currentCurvatureInfo = RoadCurvatureEstimator.estimate(
-        geometry: activeGeom,
-        traveledDistanceMeters: _activeTracker!.distanceTraveledMeters,
-        lookaheadMeters: 120.0,
-        maneuvers: _activeRoute?.routePlan.maneuvers ?? const [],
-        upcomingManeuver: step?.activeManeuver,
-        distanceToManeuverMeters: step?.distanceToManeuverMeters,
-        geometrySource: _activeRoute != null
-            ? GeometrySource.internalRouteOsrm
-            : GeometrySource.gpxTrack,
-        routeVersion: _activeRouteVersion,
-      );
+      if (isValidTracking) {
+        final activeGeom =
+            _activeRoute?.geometry ?? _activeTracker!.route.allCoordinates;
+        _currentCurvatureInfo = RoadCurvatureEstimator.estimate(
+          geometry: activeGeom,
+          traveledDistanceMeters: _activeTracker!.distanceTraveledMeters,
+          riderPosition: pos.coordinates,
+          lookaheadMeters: 120.0,
+          maneuvers: _activeRoute?.routePlan.maneuvers ?? const [],
+          upcomingManeuver: step?.activeManeuver,
+          distanceToManeuverMeters: step?.distanceToManeuverMeters,
+          geometrySource: _activeRoute != null
+              ? GeometrySource.internalRouteOsrm
+              : GeometrySource.gpxTrack,
+          routeVersion: _activeRouteVersion,
+        );
+      }
 
+      _dispatchCurrentManeuverToBle();
+    } else if (!isValidTracking) {
       _dispatchCurrentManeuverToBle();
     }
 

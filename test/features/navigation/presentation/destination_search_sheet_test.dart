@@ -172,5 +172,46 @@ void main() {
         expect(find.text('Guadalupe Dosquebradas'), findsOneWidget);
       },
     );
+
+    testWidgets(
+      '4. Pulsar Buscar (onSubmitted) cancela el debounce pendiente y no dispara una segunda búsqueda',
+      (tester) async {
+        final fakeService = _FakeGeocodingService()
+          ..searchReturn = [
+            Destination(
+              id: 'addr_1',
+              title: 'Carrera 23',
+              subtitle: 'Manizales, Caldas',
+              coordinates: Coordinates(5.0689, -75.5174),
+            ),
+          ];
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: DestinationSearchSheet(
+                geocodingService: fakeService,
+                userLocation: Coordinates(5.0689, -75.5174),
+                onDestinationSelected: (_) {},
+              ),
+            ),
+          ),
+        );
+
+        final searchField = find.byType(TextField);
+        await tester.enterText(searchField, 'Cr 23 Manizales');
+
+        // Enviar explícitamente desde el teclado antes de que venza el debounce de 1000 ms
+        await tester.testTextInput.receiveAction(TextInputAction.search);
+        await tester.pump();
+
+        // Avanzar más allá de los 1000 ms para verificar que no se dispara una segunda consulta
+        await tester.pump(const Duration(milliseconds: 1200));
+        await tester.pumpAndSettle();
+
+        expect(fakeService.searchCalls, equals(1));
+        expect(find.text('Carrera 23'), findsOneWidget);
+      },
+    );
   });
 }

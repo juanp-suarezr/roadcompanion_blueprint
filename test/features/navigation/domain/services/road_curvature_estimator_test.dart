@@ -372,6 +372,83 @@ void main() {
           expect(info.type, equals(RoadCurvatureType.straight));
         },
       );
+
+      test(
+        '16. Tramo en S (derecha seguida de izquierda): al avanzar más allá del inicio de la derecha cambia a CurveDirection.left',
+        () {
+          final p0 = baseOrigin;
+          final p1 = p0.project(0.0, 40.0);
+          final p2 = p1.project(20.0, 25.0); // Derecha +20°
+          final p3 = p2.project(40.0, 25.0); // Derecha +20° (total +40°)
+          final p4 = p3.project(15.0, 25.0); // Contracurva izquierda -25°
+          final p5 = p4.project(345.0, 25.0); // Izquierda -30° (total -55°)
+          final p6 = p5.project(345.0, 120.0);
+
+          final sCurve = [p0, p1, p2, p3, p4, p5, p6];
+
+          // Antes de entrar a la derecha (10 m): anticipa la primera curva a la derecha
+          final beforeRight = RoadCurvatureEstimator.estimate(
+            geometry: sCurve,
+            traveledDistanceMeters: 10.0,
+            lookaheadMeters: 120.0,
+          );
+          expect(beforeRight.hasActiveCurve, isTrue);
+          expect(beforeRight.bearingDeltaDegrees, greaterThan(0.0));
+
+          // Al avanzar más allá del inicio de la derecha (tramo final de la derecha, ~70 m),
+          // prioriza la contracurva izquierda en lugar de quedar retenido en derecha
+          final exitingRight = RoadCurvatureEstimator.estimate(
+            geometry: sCurve,
+            traveledDistanceMeters: 70.0,
+            riderPosition: p2.project(40.0, 5.0),
+            lookaheadMeters: 120.0,
+          );
+          expect(exitingRight.hasActiveCurve, isTrue);
+          expect(exitingRight.curveDirection, equals(CurveDirection.left));
+          expect(exitingRight.bearingDeltaDegrees, lessThan(0.0));
+          expect(exitingRight.type.isLeft, isTrue);
+        },
+      );
+
+      test(
+        '17. Micro-segmentos (< 2.5 m) acumulados no desfasan el índice de curva respecto a la posición real',
+        () {
+          // Construir un tramo inicial con 80 micro-segmentos en zig-zag de 1.8 m (~144 m crudos
+          // pero con cuerda consolidada significativamente más corta) antes de una curva izquierda clara.
+          final points = <Coordinates>[baseOrigin];
+          var cursor = baseOrigin;
+          double rawDistBeforeStraight = 0.0;
+          for (int i = 0; i < 80; i++) {
+            final heading = i.isEven ? 45.0 : 315.0; // Avanza al norte con micro zig-zag
+            final next = cursor.project(heading, 1.8);
+            rawDistBeforeStraight += cursor.distanceTo(next);
+            points.add(next);
+            cursor = next;
+          }
+
+          // Tras los micro-segmentos: 50 m rectos + curva izquierda de 50° + 120 m rectos
+          final straightEnd = cursor.project(0.0, 50.0);
+          final leftMid = straightEnd.project(335.0, 25.0); // -25°
+          final leftEnd = leftMid.project(310.0, 25.0); // -25° (total -50°)
+          final tailEnd = leftEnd.project(310.0, 120.0);
+
+          points.addAll([straightEnd, leftMid, leftEnd, tailEnd]);
+
+          // El piloto está al final del tramo con micro-segmentos (50 m antes de la curva izquierda).
+          // Con el bug anterior, traveledDistanceMeters (~144 m) saltaba ~40+ m adelante por la
+          // diferencia entre distancia cruda y cuerda consolidada, perdiendo o adelantando la curva.
+          final info = RoadCurvatureEstimator.estimate(
+            geometry: points,
+            traveledDistanceMeters: rawDistBeforeStraight,
+            lookaheadMeters: 120.0,
+          );
+
+          expect(info.hasActiveCurve, isTrue);
+          expect(info.curveDirection, equals(CurveDirection.left));
+          expect(info.type.isLeft, isTrue);
+          expect(info.distanceToCurveMeters, closeTo(50.0, 6.0));
+        },
+      );
     },
   );
 }

@@ -15,6 +15,7 @@ import '../../itinerary/presentation/screens/trip_planner_screen.dart';
 import '../../bridge/presentation/screens/bridge_diagnostic_screen.dart';
 import '../../entitlements/presentation/screens/estela_pro_paywall_screen.dart';
 import '../../fuel_tracker/presentation/screens/fuel_tracker_screen.dart';
+import '../../maintenance/presentation/screens/maintenance_screen.dart';
 import '../../../core/widgets/app_build_info_widget.dart';
 import 'widgets/external_display_banner.dart';
 import 'widgets/ready_to_ride_card.dart';
@@ -125,6 +126,15 @@ class HomeScreen extends StatelessWidget {
                     subtitle: 'Registra tanqueadas, odómetro y consumo real',
                     onTap: () =>
                         _navigateTo(context, const FuelTrackerScreen()),
+                  ),
+                  const SizedBox(height: 10.0),
+
+                  QuickActionCard(
+                    icon: Icons.build_circle_outlined,
+                    title: 'Mantenimiento',
+                    subtitle: 'Revisión 500 km, aceite, cadena y SOAT',
+                    onTap: () =>
+                        _navigateTo(context, const MaintenanceScreen()),
                   ),
                   const SizedBox(height: 10.0),
 

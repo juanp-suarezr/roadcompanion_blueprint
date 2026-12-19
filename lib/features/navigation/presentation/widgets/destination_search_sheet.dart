@@ -223,7 +223,10 @@ class _DestinationSearchSheetState extends State<DestinationSearchSheet> {
             autofocus: true,
             onChanged: _onQueryChanged,
             textInputAction: TextInputAction.search,
-            onSubmitted: (q) => _executeSearch(q),
+            onSubmitted: (q) {
+              _debounceTimer?.cancel();
+              _executeSearch(q);
+            },
             style: TextStyle(
               fontSize: 15.0,
               color: isDark ? AppColors.coldWhite : AppColors.primaryTextLight,

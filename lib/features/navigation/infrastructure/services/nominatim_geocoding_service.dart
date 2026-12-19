@@ -235,9 +235,9 @@ class NominatimGeocodingService implements GeocodingService {
     }
 
     if (proximityHint != null) {
-      // Ponderación regional suave sin descartar destinos lejanos (bounded=0)
+      // Ponderación regional enfocada en la ciudad actual sin descartar otros municipios (bounded=0)
       queryParams['viewbox'] =
-          '${proximityHint.longitude - 2.5},${proximityHint.latitude + 2.5},${proximityHint.longitude + 2.5},${proximityHint.latitude - 2.5}';
+          '${proximityHint.longitude - 0.6},${proximityHint.latitude + 0.6},${proximityHint.longitude + 0.6},${proximityHint.latitude - 0.6}';
       queryParams['bounded'] = '0';
     }
 
@@ -300,10 +300,11 @@ class NominatimGeocodingService implements GeocodingService {
       var results = _deduplicateDestinations(_parseDestinationList(list));
 
       // Fallback 1: Si la consulta original no arrojó resultados y contiene
-      // abreviaturas viales colombianas (Cra, Cl, Av, #) o prefijos "Barrio"/"Vereda",
+      // abreviaturas viales colombianas (Cra, Cr, Cl, Clle, Ak, Ac, Av, #) o prefijos "Barrio"/"Vereda",
       // reintentar con la consulta normalizada.
+      String? normalizedFallback;
       if (results.isEmpty) {
-        final normalizedFallback = normalizeColombianQuery(cleanQuery);
+        normalizedFallback = normalizeColombianQuery(cleanQuery);
         if (normalizedFallback.length >= 2 &&
             normalizedFallback.toLowerCase() != cleanQuery.toLowerCase()) {
           final fallbackParams = Map<String, String>.from(queryParams)
@@ -330,17 +331,32 @@ class NominatimGeocodingService implements GeocodingService {
         }
       }
 
-      // Fallback 2: Si Nominatim aún no arrojó resultados (típico en veredas, miradores,
-      // picos o topónimos rurales de Colombia), consultar el motor Photon (Komoot OSM).
+      // Fallback 2: Si Nominatim aún no arrojó resultados (típico en direcciones colombianas,
+      // veredas, miradores o topónimos rurales), consultar el motor Photon (Komoot OSM)
+      // priorizando la consulta normalizada cuando difiera de la original.
       if (results.isEmpty) {
+        final primaryPhotonQuery =
+            (normalizedFallback != null && normalizedFallback.length >= 2)
+            ? normalizedFallback
+            : cleanQuery;
         results = await _queryPhotonFallback(
-          cleanQuery,
+          primaryPhotonQuery,
           limit: limit,
           proximityHint: proximityHint,
         );
+        if (results.isEmpty &&
+            primaryPhotonQuery.toLowerCase() != cleanQuery.toLowerCase()) {
+          results = await _queryPhotonFallback(
+            cleanQuery,
+            limit: limit,
+            proximityHint: proximityHint,
+          );
+        }
       }
 
-      _storeInSearchCache(cacheKey, results);
+      if (results.isNotEmpty) {
+        _storeInSearchCache(cacheKey, results);
+      }
 
       NavigationDiagnosticLogger.logSearchResults(
         query: cleanQuery,
@@ -387,11 +403,19 @@ class NominatimGeocodingService implements GeocodingService {
 
     // Expandir abreviaturas viales al inicio o tras coma/espacio
     s = s.replaceAllMapped(
-      RegExp(r'\b(cra|kr|kra)\.?\s*(\d+[a-zA-Z]?)', caseSensitive: false),
+      RegExp(r'\bak\.?\s*(\d+[a-zA-Z]?)', caseSensitive: false),
+      (m) => 'Avenida Carrera ${m.group(1)}',
+    );
+    s = s.replaceAllMapped(
+      RegExp(r'\bac\.?\s*(\d+[a-zA-Z]?)', caseSensitive: false),
+      (m) => 'Avenida Calle ${m.group(1)}',
+    );
+    s = s.replaceAllMapped(
+      RegExp(r'\b(cra|kra|kr|cr)\.?\s*(\d+[a-zA-Z]?)', caseSensitive: false),
       (m) => 'Carrera ${m.group(2)}',
     );
     s = s.replaceAllMapped(
-      RegExp(r'\b(cll|cl)\.?\s*(\d+[a-zA-Z]?)', caseSensitive: false),
+      RegExp(r'\b(clle|cll|cl)\.?\s*(\d+[a-zA-Z]?)', caseSensitive: false),
       (m) => 'Calle ${m.group(2)}',
     );
     s = s.replaceAllMapped(
@@ -616,7 +640,7 @@ class NominatimGeocodingService implements GeocodingService {
     );
 
     final limitedResults = accumulatedResults.take(limit).toList();
-    if (!hadPartialInterruption) {
+    if (!hadPartialInterruption && limitedResults.isNotEmpty) {
       _storeInSearchCache(cacheKey, limitedResults);
     }
 
@@ -921,8 +945,18 @@ class NominatimGeocodingService implements GeocodingService {
         final countryCode = (props['countrycode'] as String?)?.toUpperCase();
         if (countryCode != null && countryCode != 'CO') continue;
 
-        final name = (props['name'] as String?)?.trim() ?? '';
-        if (name.isEmpty) continue;
+        final rawName = (props['name'] as String?)?.trim() ?? '';
+        final street = (props['street'] as String?)?.trim() ?? '';
+        final houseNumber = (props['housenumber'] as String?)?.trim() ?? '';
+
+        final String title;
+        if (rawName.isNotEmpty) {
+          title = rawName;
+        } else if (street.isNotEmpty) {
+          title = houseNumber.isNotEmpty ? '$street $houseNumber' : street;
+        } else {
+          continue;
+        }
 
         final city =
             props['city'] ??
@@ -949,7 +983,7 @@ class NominatimGeocodingService implements GeocodingService {
         results.add(
           Destination(
             id: osmId,
-            title: name,
+            title: title,
             subtitle: subtitleParts.join(', '),
             coordinates: Coordinates(lat, lon),
             category: osmValue,

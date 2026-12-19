@@ -3,19 +3,28 @@ import 'package:flutter/material.dart';
 
 import '../../../../app/theme/app_colors.dart';
 import '../../../../app/theme/app_typography.dart';
+import '../../../entitlements/domain/entities/feature_key.dart';
 import '../../../entitlements/domain/services/billing_sync_controller.dart';
 import '../../../entitlements/presentation/screens/estela_pro_paywall_screen.dart';
 import '../../domain/entities/fuel_log.dart';
+import '../../domain/entities/trip_session.dart';
+import '../../domain/services/fuel_analytics_service.dart';
 import '../../domain/services/fuel_tracker_service.dart';
+import '../../domain/services/trip_distance_tracker.dart';
 
-/// Pantalla de registro y consulta de tanqueadas de combustible (`fuel_tracker`).
+/// Pantalla de registro y consulta de tanqueadas de combustible (`fuel_tracker`)
+/// y tramos automáticos registrados con el Tripper Pod (`trip_sessions`).
 class FuelTrackerScreen extends StatefulWidget {
   final FuelTrackerService? fuelTrackerService;
+  final TripDistanceTracker? tripDistanceTracker;
+  final FuelAnalyticsService? analyticsService;
   final BillingSyncController? billingController;
 
   const FuelTrackerScreen({
     super.key,
     this.fuelTrackerService,
+    this.tripDistanceTracker,
+    this.analyticsService,
     this.billingController,
   });
 
@@ -25,12 +34,30 @@ class FuelTrackerScreen extends StatefulWidget {
 
 class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
   late final FuelTrackerService _service;
+  late final TripDistanceTracker _tripTracker;
+  late final FuelAnalyticsService _analytics;
+  bool _ownsAnalytics = false;
 
   @override
   void initState() {
     super.initState();
     _service = widget.fuelTrackerService ?? FuelTrackerService.instance;
+    _tripTracker = widget.tripDistanceTracker ?? TripDistanceTracker.instance;
+    if (widget.analyticsService != null) {
+      _analytics = widget.analyticsService!;
+    } else if (widget.fuelTrackerService != null ||
+        widget.tripDistanceTracker != null) {
+      _analytics = FuelAnalyticsService(
+        fuelTrackerService: _service,
+        tripDistanceTracker: _tripTracker,
+      );
+      _ownsAnalytics = true;
+    } else {
+      _analytics = FuelAnalyticsService.instance;
+    }
     _service.addListener(_onServiceChanged);
+    _tripTracker.addListener(_onServiceChanged);
+    _analytics.addListener(_onServiceChanged);
     unawaited(_bootstrap());
   }
 
@@ -41,6 +68,16 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
     if (!_service.isInitialized) {
       await _service.initialize();
     }
+    try {
+      if (!_tripTracker.isInitialized) {
+        await _tripTracker.initialize();
+      }
+    } catch (_) {
+      // Tolerar entornos de prueba sin canal nativo de ubicación/BLE
+    }
+    if (!_analytics.isInitialized) {
+      await _analytics.initialize();
+    }
   }
 
   void _onServiceChanged() {
@@ -50,6 +87,11 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
   @override
   void dispose() {
     _service.removeListener(_onServiceChanged);
+    _tripTracker.removeListener(_onServiceChanged);
+    _analytics.removeListener(_onServiceChanged);
+    if (_ownsAnalytics) {
+      _analytics.dispose();
+    }
     super.dispose();
   }
 
@@ -119,6 +161,8 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
               latestOdometerKm: latestOdo,
               totalCount: _service.totalLogsCount,
             ),
+            const SizedBox(height: 14),
+            _buildAnalyticsAndRangeCard(),
             if (hiddenCount > 0) ...[
               const SizedBox(height: 14),
               _buildHiddenLogsProBanner(hiddenCount),
@@ -154,6 +198,8 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
                 _buildFuelLogTile(log),
                 const SizedBox(height: 10),
               ],
+            const SizedBox(height: 24),
+            _buildRecordedTripsSection(),
           ],
         ),
       ),
@@ -267,6 +313,263 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
         ],
       ),
     );
+  }
+
+  Widget _buildAnalyticsAndRangeCard() {
+    final hasAnalytics = _analytics.hasAnalyticsAccess;
+    final estimatedOdo = _analytics.estimatedOdometerKm;
+    final extraTripsKm = _analytics.tripsDistanceSinceLastFuelKm;
+
+    if (!hasAnalytics) {
+      return Container(
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: AppColors.stormNavy,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(
+            color: AppColors.cyanLuminous.withValues(alpha: 0.35),
+          ),
+        ),
+        child: Row(
+          children: [
+            const Icon(
+              Icons.lock_outline_rounded,
+              color: AppColors.cyanLuminous,
+              size: 22,
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Analítica y Autonomía · Estela Pro',
+                    style: TextStyle(
+                      color: AppColors.whiteSurface,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    'Odómetro est.: ${estimatedOdo.toStringAsFixed(1)} km · Desbloquea predicción de autonomía, costo/km y alertas de eficiencia.',
+                    style: const TextStyle(
+                      color: AppColors.silver,
+                      fontSize: 11.5,
+                      height: 1.3,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            TextButton(
+              style: TextButton.styleFrom(
+                foregroundColor: AppColors.cyanLuminous,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 6,
+                ),
+              ),
+              onPressed: _openPaywall,
+              child: const Text(
+                'Ver Pro',
+                style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    final avg = _analytics.averageConsumption;
+    final rangeKm = _analytics.estimatedRangeKm;
+    final costKm = _analytics.costPerKm;
+    final monthly = _analytics.monthlySpend;
+    final currency = _analytics.preferredCurrency;
+    final hasDrop = _analytics.hasEfficiencyDropAlert;
+
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: AppColors.stormNavy,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: AppColors.cyanLuminous.withValues(alpha: 0.4),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(
+                Icons.analytics_outlined,
+                color: AppColors.cyanLuminous,
+                size: 18,
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  'ANALÍTICA Y AUTONOMÍA',
+                  style: AppTypography.badgeLabel.copyWith(
+                    color: AppColors.cyanLuminous,
+                    letterSpacing: 1.1,
+                  ),
+                ),
+              ),
+              InkWell(
+                onTap: _showTankCapacityDialog,
+                borderRadius: BorderRadius.circular(8),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 6,
+                    vertical: 2,
+                  ),
+                  child: Text(
+                    'Tanque ${_analytics.tankCapacityLiters.toStringAsFixed(1)} L',
+                    style: const TextStyle(
+                      color: AppColors.silver,
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      decoration: TextDecoration.underline,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: _buildMetricBox(
+                  label: extraTripsKm > 0
+                      ? 'Odómetro est. (+${extraTripsKm.toStringAsFixed(1)} km)'
+                      : 'Odómetro estimado',
+                  value: '${estimatedOdo.toStringAsFixed(1)} km',
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: _buildMetricBox(
+                  label: 'Autonomía restante',
+                  value: rangeKm != null
+                      ? '~${rangeKm.toStringAsFixed(0)} km'
+                      : '—',
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: _buildMetricBox(
+                  label: 'Promedio (3 pares)',
+                  value: avg != null ? avg.formatted : '—',
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: _buildMetricBox(
+                  label: 'Costo / km',
+                  value: costKm != null
+                      ? '${costKm.toStringAsFixed(0)} $currency'
+                      : '—',
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          _buildMetricBox(
+            label: 'Gasto acumulado del mes',
+            value: '${monthly.toStringAsFixed(0)} $currency',
+          ),
+          if (hasDrop) ...[
+            const SizedBox(height: 10),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              decoration: BoxDecoration(
+                color: AppColors.primaryGold.withValues(alpha: 0.14),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(
+                  color: AppColors.primaryGold.withValues(alpha: 0.55),
+                ),
+              ),
+              child: const Row(
+                children: [
+                  Icon(
+                    Icons.warning_amber_rounded,
+                    color: AppColors.primaryGold,
+                    size: 18,
+                  ),
+                  SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Alerta de consumo: tu último rendimiento cayó más de 15 % frente al promedio reciente.',
+                      style: TextStyle(
+                        color: AppColors.whiteSurface,
+                        fontSize: 11.5,
+                        height: 1.3,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Future<void> _showTankCapacityDialog() async {
+    final ctrl = TextEditingController(
+      text: _analytics.tankCapacityLiters.toStringAsFixed(1),
+    );
+    final updated = await showDialog<double>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppColors.stormNavy,
+        title: const Text(
+          'Capacidad del tanque (Litros)',
+          style: TextStyle(
+            color: AppColors.whiteSurface,
+            fontSize: 16,
+            fontWeight: FontWeight.w800,
+          ),
+        ),
+        content: TextField(
+          controller: ctrl,
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          style: const TextStyle(color: AppColors.whiteSurface),
+          decoration: const InputDecoration(
+            hintText: 'Ej. 15.0',
+            suffixText: 'L',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Cancelar'),
+          ),
+          ElevatedButton(
+            onPressed: () {
+              final val = double.tryParse(ctrl.text.trim().replaceAll(',', '.'));
+              if (val != null && val >= 1.0 && val <= 100.0) {
+                Navigator.of(ctx).pop(val);
+              }
+            },
+            child: const Text('Guardar'),
+          ),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    if (updated != null) {
+      await _analytics.setTankCapacity(updated, unit: FuelLog.unitLiters);
+    }
   }
 
   Widget _buildHiddenLogsProBanner(int hiddenCount) {
@@ -479,6 +782,289 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
     final hour = dt.hour.toString().padLeft(2, '0');
     final minute = dt.minute.toString().padLeft(2, '0');
     return '$day/$month/${dt.year} · $hour:$minute';
+  }
+
+  String _formatDuration(int totalSeconds) {
+    final safeSeconds = totalSeconds < 0 ? 0 : totalSeconds;
+    final hours = safeSeconds ~/ 3600;
+    final minutes = (safeSeconds % 3600) ~/ 60;
+    final seconds = safeSeconds % 60;
+    if (hours > 0) {
+      return '${hours}h ${minutes.toString().padLeft(2, '0')}m';
+    }
+    if (minutes > 0) {
+      return '${minutes}m ${seconds.toString().padLeft(2, '0')}s';
+    }
+    return '${seconds}s';
+  }
+
+  Widget _buildRecordedTripsSection() {
+    final hasAccess = widget.tripDistanceTracker != null
+        ? _tripTracker.hasTrackingAccess
+        : _service.entitlementService.hasAccess(FeatureKey.gpsTripTracking);
+    final sessions = _tripTracker.sessions;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text(
+              'TRAMOS REGISTRADOS',
+              style: AppTypography.badgeLabel.copyWith(
+                color: AppColors.silver,
+                letterSpacing: 1.1,
+              ),
+            ),
+            Text(
+              hasAccess
+                  ? (_tripTracker.isRecording
+                        ? 'Grabando en vivo'
+                        : '${sessions.length} ${sessions.length == 1 ? "tramo" : "tramos"}')
+                  : 'Estela Pro',
+              style: TextStyle(
+                color: _tripTracker.isRecording
+                    ? const Color(0xFF4CD97B)
+                    : AppColors.cyanLuminous,
+                fontSize: 11.5,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        if (!hasAccess) ...[
+          _buildTripTrackingProBanner(),
+          if (sessions.isNotEmpty) const SizedBox(height: 10),
+        ],
+        if (hasAccess && _tripTracker.isRecording) ...[
+          _buildLiveTripCard(),
+          const SizedBox(height: 10),
+        ],
+        if (sessions.isEmpty) ...[
+          if (hasAccess && !_tripTracker.isRecording) _buildEmptyTripsCard(),
+        ] else
+          for (final session in sessions) ...[
+            _buildTripSessionTile(session),
+            const SizedBox(height: 10),
+          ],
+      ],
+    );
+  }
+
+  Widget _buildTripTrackingProBanner() {
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: AppColors.electricBlue.withValues(alpha: 0.14),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: AppColors.cyanLuminous.withValues(alpha: 0.45),
+        ),
+      ),
+      child: Row(
+        children: [
+          const Icon(
+            Icons.route_rounded,
+            color: AppColors.cyanLuminous,
+            size: 22,
+          ),
+          const SizedBox(width: 10),
+          const Expanded(
+            child: Text(
+              'El rastreo automático de tramos (con Maps/Waze o solo Tripper) es una función de Estela Pro.',
+              style: TextStyle(
+                color: AppColors.whiteSurface,
+                fontSize: 12,
+                height: 1.35,
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          TextButton(
+            style: TextButton.styleFrom(
+              foregroundColor: AppColors.cyanLuminous,
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            ),
+            onPressed: _openPaywall,
+            child: const Text(
+              'Estela Pro',
+              style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildLiveTripCard() {
+    final modeLabel = _tripTracker.activeMode.displayLabel;
+    final inGrace = _tripTracker.isInGracePeriod;
+    final distanceStr = '${_tripTracker.activeDistanceKm.toStringAsFixed(2)} km';
+
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: AppColors.stormNavy,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: (inGrace ? AppColors.primaryGold : const Color(0xFF4CD97B))
+              .withValues(alpha: 0.65),
+          width: 1.2,
+        ),
+      ),
+      child: Row(
+        children: [
+          Icon(
+            inGrace ? Icons.pause_circle_outline_rounded : Icons.sensors_rounded,
+            color: inGrace ? AppColors.primaryGold : const Color(0xFF4CD97B),
+            size: 24,
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  inGrace
+                      ? 'Tramo en pausa (esperando reconexión Tripper)'
+                      : 'Tramo en curso · $distanceStr',
+                  style: const TextStyle(
+                    color: AppColors.whiteSurface,
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  inGrace
+                      ? '$distanceStr acumulados · $modeLabel'
+                      : 'Grabando automáticamente · $modeLabel',
+                  style: const TextStyle(
+                    color: AppColors.silver,
+                    fontSize: 11.5,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            decoration: BoxDecoration(
+              color: AppColors.cyanLuminous.withValues(alpha: 0.16),
+              borderRadius: BorderRadius.circular(6),
+            ),
+            child: Text(
+              modeLabel,
+              style: const TextStyle(
+                color: AppColors.cyanLuminous,
+                fontSize: 10.5,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildEmptyTripsCard() {
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: AppColors.stormNavy,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0xFF223C54)),
+      ),
+      child: const Row(
+        children: [
+          Icon(Icons.route_outlined, color: AppColors.cyanLuminous, size: 22),
+          SizedBox(width: 12),
+          Expanded(
+            child: Text(
+              'Tus tramos se registrarán automáticamente al conectarte al Tripper Pod (con Maps/Waze o solo Tripper).',
+              style: TextStyle(
+                color: AppColors.silver,
+                fontSize: 12,
+                height: 1.35,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildTripSessionTile(TripSession session) {
+    final modeColor = session.mode == TripRecordingMode.guidedBridge
+        ? AppColors.cyanLuminous
+        : (session.mode == TripRecordingMode.internalNav
+              ? const Color(0xFF4CD97B)
+              : AppColors.primaryGold);
+
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: AppColors.stormNavy,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0xFF223C54)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  _formatDate(session.startedAt),
+                  style: const TextStyle(
+                    color: AppColors.whiteSurface,
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: modeColor.withValues(alpha: 0.16),
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Text(
+                  session.mode.displayLabel,
+                  style: TextStyle(
+                    color: modeColor,
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 14,
+            runSpacing: 6,
+            children: [
+              _buildInlineMetric(
+                Icons.route_rounded,
+                '${session.distanceKm.toStringAsFixed(2)} km',
+              ),
+              _buildInlineMetric(
+                Icons.timer_outlined,
+                _formatDuration(session.durationSeconds),
+              ),
+              if (session.estimatedAvgSpeedKmh > 0)
+                _buildInlineMetric(
+                  Icons.speed_rounded,
+                  '${session.estimatedAvgSpeedKmh.toStringAsFixed(0)} km/h',
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
   }
 }
 

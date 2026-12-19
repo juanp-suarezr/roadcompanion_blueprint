@@ -11,6 +11,8 @@ class _ConsolidatedSegment {
   final Coordinates end;
   final double startDistanceMeters;
   final double endDistanceMeters;
+  final double rawStartDistanceMeters;
+  final double rawEndDistanceMeters;
   final double lengthMeters;
   final double bearingDegrees;
 
@@ -19,8 +21,21 @@ class _ConsolidatedSegment {
     required this.end,
     required this.startDistanceMeters,
     required this.endDistanceMeters,
+    required this.rawStartDistanceMeters,
+    required this.rawEndDistanceMeters,
     required this.lengthMeters,
     required this.bearingDegrees,
+  });
+}
+
+/// Proyección local refinada de la posición real del piloto sobre segmentos consolidados.
+class _LocalProjection {
+  final int segmentIndex;
+  final double distanceAlongRouteMeters;
+
+  const _LocalProjection({
+    required this.segmentIndex,
+    required this.distanceAlongRouteMeters,
   });
 }
 
@@ -28,6 +43,8 @@ class _ConsolidatedSegment {
 class _DetectedCurveArc {
   final double startDistanceMeters;
   final double endDistanceMeters;
+  final double firstVertexDistanceMeters;
+  final double lastVertexDistanceMeters;
   final double arcLengthMeters;
   final double cumulativeAngleDegrees;
   final int vertexCount;
@@ -35,10 +52,15 @@ class _DetectedCurveArc {
   const _DetectedCurveArc({
     required this.startDistanceMeters,
     required this.endDistanceMeters,
+    required this.firstVertexDistanceMeters,
+    required this.lastVertexDistanceMeters,
     required this.arcLengthMeters,
     required this.cumulativeAngleDegrees,
     required this.vertexCount,
   });
+
+  double get midpointVertexDistanceMeters =>
+      (firstVertexDistanceMeters + lastVertexDistanceMeters) * 0.5;
 
   CurveDirection get direction =>
       cumulativeAngleDegrees >= 0 ? CurveDirection.right : CurveDirection.left;
@@ -97,6 +119,7 @@ class RoadCurvatureEstimator {
   static RoadCurvatureInfo estimate({
     required List<Coordinates> geometry,
     required double traveledDistanceMeters,
+    Coordinates? riderPosition,
     List<double>? cumulativeDistances,
     double lookaheadMeters = 100.0,
     Maneuver? upcomingManeuver,
@@ -122,18 +145,34 @@ class RoadCurvatureEstimator {
       );
     }
 
-    // 1. Consolidar puntos duplicados y micro-segmentos (< 2.5 m)
+    // 1. Consolidar puntos duplicados y micro-segmentos (< 2.5 m) preservando la
+    //    distancia acumulada sobre la polilínea cruda para evitar desfase progresivo.
+    final hasValidCumulative =
+        cumulativeDistances != null &&
+        cumulativeDistances.length == geometry.length;
     final cleanedPoints = <Coordinates>[geometry.first];
+    final cleanedRawDistances = <double>[
+      hasValidCumulative ? cumulativeDistances.first : 0.0,
+    ];
+    double rawAccDist = hasValidCumulative ? cumulativeDistances.first : 0.0;
+
     for (int i = 1; i < geometry.length; i++) {
       final candidate = geometry[i];
+      if (hasValidCumulative) {
+        rawAccDist = cumulativeDistances[i];
+      } else {
+        rawAccDist += geometry[i - 1].distanceTo(candidate);
+      }
       final dist = cleanedPoints.last.distanceTo(candidate);
       if (dist >= minSegmentLengthMeters) {
         cleanedPoints.add(candidate);
+        cleanedRawDistances.add(rawAccDist);
       } else if (i == geometry.length - 1 &&
           cleanedPoints.length >= 2 &&
           dist > 0.05) {
         // Reemplazar el penúltimo si el último tramo es un micro-segmento terminal
         cleanedPoints[cleanedPoints.length - 1] = candidate;
+        cleanedRawDistances[cleanedRawDistances.length - 1] = rawAccDist;
       }
     }
 
@@ -145,7 +184,7 @@ class RoadCurvatureEstimator {
       );
     }
 
-    // 2. Construir segmentos consolidados y distancias acumuladas reales
+    // 2. Construir segmentos consolidados y distancias acumuladas reales + crudas
     final segments = <_ConsolidatedSegment>[];
     double accDist = 0.0;
     for (int i = 0; i < cleanedPoints.length - 1; i++) {
@@ -160,6 +199,8 @@ class RoadCurvatureEstimator {
           end: end,
           startDistanceMeters: accDist,
           endDistanceMeters: accDist + len,
+          rawStartDistanceMeters: cleanedRawDistances[i],
+          rawEndDistanceMeters: cleanedRawDistances[i + 1],
           lengthMeters: len,
           bearingDegrees: bearing,
         ),
@@ -176,7 +217,56 @@ class RoadCurvatureEstimator {
     }
 
     final totalLength = segments.last.endDistanceMeters;
-    final clampedTraveled = traveledDistanceMeters.clamp(0.0, totalLength);
+    final totalRawLength = segments.last.rawEndDistanceMeters;
+
+    // 3. Mapear traveledDistanceMeters (polilínea cruda) al segmento consolidado
+    //    mediante interpolación exacta por segmento (sin deriva por micro-segmentos).
+    int currentSegIndex = 0;
+    double mappedTraveled = 0.0;
+    if (totalRawLength > 0.0) {
+      final clampedRawTraveled = traveledDistanceMeters.clamp(
+        0.0,
+        totalRawLength,
+      );
+      for (int i = 0; i < segments.length; i++) {
+        final seg = segments[i];
+        if (seg.rawEndDistanceMeters >= clampedRawTraveled ||
+            i == segments.length - 1) {
+          currentSegIndex = i;
+          final rawSpan = seg.rawEndDistanceMeters - seg.rawStartDistanceMeters;
+          final t = rawSpan > 1e-6
+              ? ((clampedRawTraveled - seg.rawStartDistanceMeters) / rawSpan)
+                    .clamp(0.0, 1.0)
+              : 0.0;
+          mappedTraveled = seg.startDistanceMeters + t * seg.lengthMeters;
+          break;
+        }
+      }
+    } else {
+      mappedTraveled = traveledDistanceMeters.clamp(0.0, totalLength);
+      for (int i = 0; i < segments.length; i++) {
+        if (segments[i].endDistanceMeters >= mappedTraveled) {
+          currentSegIndex = i;
+          break;
+        }
+      }
+    }
+
+    // Refinar con coordenadas reales del piloto dentro de una ventana local
+    // para eliminar cualquier desfase residual sin saltar entre tramos de ida/vuelta.
+    if (riderPosition != null) {
+      final refined = _projectPositionLocally(
+        segments: segments,
+        anchorIndex: currentSegIndex,
+        riderPosition: riderPosition,
+      );
+      if (refined != null) {
+        currentSegIndex = refined.segmentIndex;
+        mappedTraveled = refined.distanceAlongRouteMeters;
+      }
+    }
+
+    final clampedTraveled = mappedTraveled.clamp(0.0, totalLength);
     final remainingAhead = totalLength - clampedTraveled;
 
     if (remainingAhead < 5.0) {
@@ -185,15 +275,6 @@ class RoadCurvatureEstimator {
         routeVersion: routeVersion,
         timestamp: evalTime,
       );
-    }
-
-    // 3. Localizar segmento actual
-    int currentSegIndex = 0;
-    for (int i = 0; i < segments.length; i++) {
-      if (segments[i].endDistanceMeters >= clampedTraveled) {
-        currentSegIndex = i;
-        break;
-      }
     }
 
     final double extendedWindow = math.max(lookaheadMeters * 2.0, 220.0);
@@ -261,6 +342,8 @@ class RoadCurvatureEstimator {
     final arcs = <_DetectedCurveArc>[];
     double? currentArcStart;
     double currentArcEnd = 0.0;
+    double currentArcFirstVertex = 0.0;
+    double currentArcLastVertex = 0.0;
     double currentArcLength = 0.0;
     double currentArcAngle = 0.0;
     int currentArcVertices = 0;
@@ -272,6 +355,8 @@ class RoadCurvatureEstimator {
           _DetectedCurveArc(
             startDistanceMeters: currentArcStart!,
             endDistanceMeters: currentArcEnd,
+            firstVertexDistanceMeters: currentArcFirstVertex,
+            lastVertexDistanceMeters: currentArcLastVertex,
             arcLengthMeters: math.max(currentArcLength, 10.0),
             cumulativeAngleDegrees: currentArcAngle,
             vertexCount: currentArcVertices,
@@ -280,6 +365,8 @@ class RoadCurvatureEstimator {
       }
       currentArcStart = null;
       currentArcEnd = 0.0;
+      currentArcFirstVertex = 0.0;
+      currentArcLastVertex = 0.0;
       currentArcLength = 0.0;
       currentArcAngle = 0.0;
       currentArcVertices = 0;
@@ -326,12 +413,15 @@ class RoadCurvatureEstimator {
         if (currentArcStart == null) {
           currentArcStart = segA.startDistanceMeters;
           currentArcEnd = segB.endDistanceMeters;
+          currentArcFirstVertex = segA.endDistanceMeters;
+          currentArcLastVertex = segA.endDistanceMeters;
           currentArcLength = 0.5 * segA.lengthMeters + 0.5 * segB.lengthMeters;
           currentArcAngle = delta;
           currentArcVertices = 1;
         } else if (sameSign &&
             (segA.startDistanceMeters - currentArcEnd) <= 25.0) {
           currentArcEnd = segB.endDistanceMeters;
+          currentArcLastVertex = segA.endDistanceMeters;
           currentArcLength += 0.5 * segA.lengthMeters + 0.5 * segB.lengthMeters;
           currentArcAngle += delta;
           currentArcVertices += 1;
@@ -339,6 +429,8 @@ class RoadCurvatureEstimator {
           flushCurrentArc();
           currentArcStart = segA.startDistanceMeters;
           currentArcEnd = segB.endDistanceMeters;
+          currentArcFirstVertex = segA.endDistanceMeters;
+          currentArcLastVertex = segA.endDistanceMeters;
           currentArcLength = 0.5 * segA.lengthMeters + 0.5 * segB.lengthMeters;
           currentArcAngle = delta;
           currentArcVertices = 1;
@@ -374,10 +466,90 @@ class RoadCurvatureEstimator {
       );
     }
 
-    final primaryArc = arcs.first;
+    // Evitar retener una curva que el piloto ya inició y está terminando de pasar
+    // cuando existe un siguiente arco próximo (especialmente en contracurvas en "S").
+    final activeArcs = List<_DetectedCurveArc>.from(arcs);
+    double prevSegmentDelta = 0.0;
+    if (currentSegIndex > 0) {
+      prevSegmentDelta = normalizeAngleDelta(
+        segments[currentSegIndex].bearingDegrees -
+            segments[currentSegIndex - 1].bearingDegrees,
+      );
+    }
+
+    while (activeArcs.length >= 2) {
+      final first = activeArcs[0];
+      final next = activeArcs[1];
+      final distToFirstStart = math.max(
+        0.0,
+        first.startDistanceMeters - clampedTraveled,
+      );
+      final distToNextVertex = math.max(
+        0.0,
+        next.firstVertexDistanceMeters - clampedTraveled,
+      );
+      if (distToNextVertex > lookaheadMeters) {
+        break;
+      }
+
+      final alreadyInsideFirst =
+          prevSegmentDelta.abs() >= 4.0 &&
+          ((prevSegmentDelta > 0 && first.cumulativeAngleDegrees > 0) ||
+              (prevSegmentDelta < 0 && first.cumulativeAngleDegrees < 0));
+      final isOppositeNext = next.direction != first.direction;
+      final pastFirstLastVertex =
+          clampedTraveled >= first.lastVertexDistanceMeters;
+      final pastFirstMidpoint =
+          clampedTraveled >= first.midpointVertexDistanceMeters &&
+          clampedTraveled >= first.firstVertexDistanceMeters - 5.0;
+      final finishingBeforeOpposite =
+          distToFirstStart == 0.0 &&
+          isOppositeNext &&
+          ((alreadyInsideFirst &&
+                  (first.vertexCount == 1 ||
+                      clampedTraveled >=
+                          first.lastVertexDistanceMeters - 20.0)) ||
+              pastFirstMidpoint);
+
+      if (finishingBeforeOpposite ||
+          (distToFirstStart == 0.0 && pastFirstLastVertex)) {
+        activeArcs.removeAt(0);
+        prevSegmentDelta = 0.0;
+      } else {
+        break;
+      }
+    }
+
+    final primaryArc = activeArcs.first;
+
+    // Si solo queda una curva y el piloto ya rebasó su último vértice de giro, el tramo adelante es recto
+    if (activeArcs.length == 1 &&
+        clampedTraveled >= primaryArc.lastVertexDistanceMeters) {
+      return RoadCurvatureInfo(
+        type: RoadCurvatureType.straight,
+        curveDirection: CurveDirection.none,
+        curveClass: CurveClass.straight,
+        distanceToCurveMeters: 0.0,
+        estimatedLengthMeters: 0.0,
+        estimatedRadiusMeters: null,
+        confidence: _computeConfidence(
+          segments: segments,
+          startIndex: currentSegIndex,
+          vertexCount: 0,
+        ),
+        geometrySource: geometrySource,
+        routeVersion: routeVersion,
+        timestamp: evalTime,
+        isStale: isStale,
+        bearingDeltaDegrees: 0.0,
+        windowLengthMeters: lookaheadMeters,
+        consecutiveCurveCount: 0,
+      );
+    }
+
     final distToPrimary = math.max(
       0.0,
-      primaryArc.startDistanceMeters - clampedTraveled,
+      primaryArc.firstVertexDistanceMeters - clampedTraveled,
     );
 
     // Si la primera curva aún está fuera de la ventana de anticipación inmediata
@@ -407,9 +579,9 @@ class RoadCurvatureEstimator {
     // Contar curvas cercanas y alternancia de sentido
     int alternatingTransitions = 0;
     double totalAbsAngle = primaryArc.cumulativeAngleDegrees.abs();
-    for (int i = 1; i < arcs.length; i++) {
-      totalAbsAngle += arcs[i].cumulativeAngleDegrees.abs();
-      if (arcs[i].direction != arcs[i - 1].direction) {
+    for (int i = 1; i < activeArcs.length; i++) {
+      totalAbsAngle += activeArcs[i].cumulativeAngleDegrees.abs();
+      if (activeArcs[i].direction != activeArcs[i - 1].direction) {
         alternatingTransitions++;
       }
     }
@@ -421,11 +593,11 @@ class RoadCurvatureEstimator {
     );
 
     // 6. Clasificar tramo sinuoso vs curvas consecutivas vs curva individual
-    if (arcs.length >= 3 &&
+    if (activeArcs.length >= 3 &&
         alternatingTransitions >= 2 &&
         totalAbsAngle >= 55.0) {
       final totalSpan =
-          arcs.last.endDistanceMeters - primaryArc.startDistanceMeters;
+          activeArcs.last.endDistanceMeters - primaryArc.startDistanceMeters;
       return RoadCurvatureInfo(
         type: RoadCurvatureType.winding,
         curveDirection: CurveDirection.alternating,
@@ -440,17 +612,18 @@ class RoadCurvatureEstimator {
         isStale: isStale,
         bearingDeltaDegrees: primaryArc.cumulativeAngleDegrees,
         windowLengthMeters: lookaheadMeters,
-        consecutiveCurveCount: arcs.length,
+        consecutiveCurveCount: activeArcs.length,
       );
     }
 
-    if (arcs.length == 2 &&
-        (arcs[1].startDistanceMeters - primaryArc.endDistanceMeters) <= 80.0) {
+    if (activeArcs.length == 2 &&
+        (activeArcs[1].startDistanceMeters - primaryArc.endDistanceMeters) <=
+            80.0) {
       final totalSpan =
-          arcs[1].endDistanceMeters - primaryArc.startDistanceMeters;
+          activeArcs[1].endDistanceMeters - primaryArc.startDistanceMeters;
       return RoadCurvatureInfo(
         type: RoadCurvatureType.consecutiveCurves,
-        curveDirection: arcs[0].direction != arcs[1].direction
+        curveDirection: activeArcs[0].direction != activeArcs[1].direction
             ? CurveDirection.alternating
             : primaryArc.direction,
         curveClass: CurveClass.consecutive,
@@ -526,7 +699,87 @@ class RoadCurvatureEstimator {
       isStale: isStale,
       bearingDeltaDegrees: primaryArc.cumulativeAngleDegrees,
       windowLengthMeters: lookaheadMeters,
-      consecutiveCurveCount: arcs.length,
+      consecutiveCurveCount: activeArcs.length,
+    );
+  }
+
+  /// Proyecta [riderPosition] sobre una ventana local de [segments] alrededor de [anchorIndex]
+  /// para alinear con precisión el avance sin saltar a tramos distantes en rutas con lazos.
+  static _LocalProjection? _projectPositionLocally({
+    required List<_ConsolidatedSegment> segments,
+    required int anchorIndex,
+    required Coordinates riderPosition,
+    double searchRadiusMeters = 150.0,
+    double maxLateralDistanceMeters = 50.0,
+  }) {
+    if (segments.isEmpty) return null;
+    final safeAnchor = anchorIndex.clamp(0, segments.length - 1);
+    final anchorStart = segments[safeAnchor].startDistanceMeters;
+    final anchorEnd = segments[safeAnchor].endDistanceMeters;
+
+    int startIdx = safeAnchor;
+    while (startIdx > 0 &&
+        (anchorStart - segments[startIdx - 1].endDistanceMeters) <=
+            searchRadiusMeters &&
+        (safeAnchor - startIdx) < 12) {
+      startIdx--;
+    }
+
+    int endIdx = safeAnchor;
+    while (endIdx < segments.length - 1 &&
+        (segments[endIdx + 1].startDistanceMeters - anchorEnd) <=
+            searchRadiusMeters &&
+        (endIdx - safeAnchor) < 12) {
+      endIdx++;
+    }
+
+    int? bestIdx;
+    double bestLateral = double.infinity;
+    double bestAlong = 0.0;
+    double bestT = 0.0;
+
+    for (int i = startIdx; i <= endIdx; i++) {
+      final seg = segments[i];
+      final meanLatRad =
+          ((seg.start.latitude + seg.end.latitude) * 0.5) * math.pi / 180.0;
+      final cosLat = math.cos(meanLatRad).clamp(1e-6, 1.0);
+
+      final dx = (seg.end.longitude - seg.start.longitude) * cosLat;
+      final dy = seg.end.latitude - seg.start.latitude;
+      final lenSq = dx * dx + dy * dy;
+
+      double t = 0.0;
+      if (lenSq > 1e-18) {
+        final px = (riderPosition.longitude - seg.start.longitude) * cosLat;
+        final py = riderPosition.latitude - seg.start.latitude;
+        t = ((px * dx + py * dy) / lenSq).clamp(0.0, 1.0);
+      }
+
+      final projLat =
+          seg.start.latitude + t * (seg.end.latitude - seg.start.latitude);
+      final projLon =
+          seg.start.longitude + t * (seg.end.longitude - seg.start.longitude);
+      final lateral = riderPosition.distanceTo(Coordinates(projLat, projLon));
+
+      if (lateral < bestLateral) {
+        bestLateral = lateral;
+        bestIdx = i;
+        bestT = t;
+        bestAlong = seg.startDistanceMeters + t * seg.lengthMeters;
+      }
+    }
+
+    if (bestIdx == null || bestLateral > maxLateralDistanceMeters) {
+      return null;
+    }
+
+    final resolvedIdx = (bestT >= 0.999 && bestIdx < segments.length - 1)
+        ? bestIdx + 1
+        : bestIdx;
+
+    return _LocalProjection(
+      segmentIndex: resolvedIdx,
+      distanceAlongRouteMeters: bestAlong,
     );
   }
 

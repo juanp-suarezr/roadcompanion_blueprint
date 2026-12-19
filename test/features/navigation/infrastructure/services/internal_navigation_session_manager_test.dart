@@ -11,6 +11,7 @@ import 'package:road_companion/features/bridge/domain/entities/bridge_source_typ
 import 'package:road_companion/features/navigation/domain/entities/calculated_route.dart';
 import 'package:road_companion/features/navigation/domain/entities/destination.dart';
 import 'package:road_companion/features/navigation/domain/entities/gps_position.dart';
+import 'package:road_companion/features/navigation/domain/entities/gpx_tracking_status.dart';
 import 'package:road_companion/features/navigation/domain/entities/tripper_connection_state.dart';
 import 'package:road_companion/features/navigation/domain/entities/tripper_maneuver_payload.dart';
 import 'package:road_companion/features/navigation/domain/services/auto_navigation_source_arbiter.dart';
@@ -610,6 +611,153 @@ void main() {
           );
           expect(fakeBle.sentManeuvers.last.toProtocolPacket()[2], equals(0x14));
           expect(fakeBle.sentManeuvers.last.distanceMeters, greaterThan(300));
+        },
+      );
+
+      test(
+        'Cuando GpxTrackingStatus pasa a lowAccuracy u offRoute limpia _currentCurvatureInfo y deja de emitir la flecha de curva congelada',
+        () async {
+          final p0 = Coordinates(5.0000, -75.5000);
+          final p1 = p0.project(0.0, 40.0);
+          final p2 = p1.project(15.0, 20.0);
+          final p3 = p2.project(35.0, 20.0);
+          final p4 = p3.project(60.0, 20.0);
+          final p5 = p4.project(60.0, 2200.0);
+
+          final curvedHighwayRoute = CalculatedRoute(
+            summary: 'Autopista del Café',
+            routePlan: RoutePlan(
+              origin: p0,
+              destination: p5,
+              estimatedDuration: const Duration(minutes: 4),
+              geometry: [p0, p1, p2, p3, p4, p5],
+              totalDistanceMeters: 2300.0,
+              maneuvers: [
+                Maneuver(
+                  instructionText: 'Inicia por Autopista del Café',
+                  type: ManeuverType.depart,
+                  location: p0,
+                  distanceMeters: 2300.0,
+                  roadName: 'Autopista del Café',
+                ),
+                Maneuver(
+                  instructionText: 'Llegada a destino',
+                  type: ManeuverType.arrive,
+                  location: p5,
+                  distanceMeters: 0.0,
+                  roadName: 'Destino',
+                ),
+              ],
+            ),
+          );
+
+          final manager = InternalNavigationSessionManager.instance;
+          await manager.startSession(
+            route: curvedHighwayRoute,
+            destination: Destination(
+              id: 'dest_curve_tracking_guard',
+              title: 'Destino Carretera',
+              coordinates: p5,
+            ),
+            locationService: fakeLocation,
+            bleService: fakeBle,
+            voiceService: fakeVoice,
+            arbiter: arbiter,
+            selectedSourceProvider: () => SelectedNavigationSourceType.auto,
+            curveGuidanceEnabled: true,
+          );
+
+          // 1. Tracking GPS válido: se detecta y despacha la curva derecha (0x17)
+          final t0 = DateTime.now();
+          fakeLocation.emit(
+            GpsPosition(
+              coordinates: p0,
+              accuracyMeters: 4.0,
+              speedMps: 15.0,
+              headingDegrees: 0.0,
+              timestamp: t0,
+            ),
+          );
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+
+          expect(
+            manager.activeTracker?.status,
+            equals(GpxTrackingStatus.tracking),
+          );
+          expect(manager.currentCurvatureInfo?.hasActiveCurve, isTrue);
+          expect(fakeBle.sentManeuvers.last.toProtocolPacket()[2], equals(0x17));
+
+          // 2. Transición a lowAccuracy (> 65 m): limpia curvatura y vuelve a recta (0x09)
+          fakeBle.sentManeuvers.clear();
+          fakeLocation.emit(
+            GpsPosition(
+              coordinates: p0,
+              accuracyMeters: 90.0,
+              speedMps: 15.0,
+              headingDegrees: 0.0,
+              timestamp: t0.add(const Duration(seconds: 2)),
+            ),
+          );
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+
+          expect(
+            manager.activeTracker?.status,
+            equals(GpxTrackingStatus.lowAccuracy),
+          );
+          expect(manager.currentCurvatureInfo, isNull);
+          expect(fakeBle.sentManeuvers, isNotEmpty);
+          expect(
+            fakeBle.sentManeuvers.last.maneuverType,
+            equals(TripperManeuverType.straight),
+          );
+          expect(fakeBle.sentManeuvers.last.toProtocolPacket()[2], equals(0x09));
+
+          // 3. Recuperar tracking válido (desplazamiento plausible < 140 km/h) y luego salir a offRoute
+          fakeLocation.emit(
+            GpsPosition(
+              coordinates: p0.project(0.0, 0.5),
+              accuracyMeters: 4.0,
+              speedMps: 15.0,
+              headingDegrees: 0.0,
+              timestamp: t0.add(const Duration(seconds: 4)),
+            ),
+          );
+          await Future<void>.delayed(const Duration(milliseconds: 60));
+          expect(
+            manager.activeTracker?.status,
+            equals(GpxTrackingStatus.tracking),
+          );
+          expect(manager.currentCurvatureInfo?.hasActiveCurve, isTrue);
+
+          fakeBle.sentManeuvers.clear();
+          // Emitir 4 muestras consistentes 120 m fuera del trazado:
+          // la 1ra se aísla por salto cinemático, la 2da confirma la nueva posición física
+          // y con 3 muestras confirmadas > 45 m el tracker pasa a offRoute.
+          final offRouteBase = p0.project(90.0, 120.0);
+          for (int i = 0; i < 4; i++) {
+            fakeLocation.emit(
+              GpsPosition(
+                coordinates: offRouteBase,
+                accuracyMeters: 5.0,
+                speedMps: 10.0,
+                headingDegrees: 0.0,
+                timestamp: t0.add(Duration(seconds: 10 + i * 2)),
+              ),
+            );
+            await Future<void>.delayed(const Duration(milliseconds: 60));
+          }
+
+          expect(
+            manager.activeTracker?.status,
+            equals(GpxTrackingStatus.offRoute),
+          );
+          expect(manager.currentCurvatureInfo, isNull);
+          expect(fakeBle.sentManeuvers, isNotEmpty);
+          expect(
+            fakeBle.sentManeuvers.last.maneuverType,
+            equals(TripperManeuverType.straight),
+          );
+          expect(fakeBle.sentManeuvers.last.toProtocolPacket()[2], equals(0x09));
         },
       );
     },

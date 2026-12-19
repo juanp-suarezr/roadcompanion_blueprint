@@ -5,6 +5,7 @@ import 'state/app_settings_state.dart';
 import 'theme/app_theme.dart';
 import '../features/entitlements/domain/entities/feature_key.dart';
 import '../features/entitlements/domain/services/entitlement_service.dart';
+import '../features/fuel_tracker/domain/services/trip_distance_tracker.dart';
 import '../features/home/presentation/home_screen.dart';
 import '../features/navigation/infrastructure/services/navigation_instruction_bridge.dart';
 import '../features/navigation/infrastructure/services/tripper_reconnection_coordinator.dart';
@@ -53,6 +54,7 @@ class _RoadCompanionAppState extends State<RoadCompanionApp> {
       await EntitlementService.instance.initialize();
       await TripperReconnectionCoordinator.instance.initialize();
       _syncAutoReconnectEntitlement();
+      await TripDistanceTracker.instance.initialize();
     } catch (_) {
       // Tolerar entornos de prueba sin almacenamiento o plataforma nativa
     }

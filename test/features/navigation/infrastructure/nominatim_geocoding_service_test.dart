@@ -708,5 +708,133 @@ void main() {
         expect(elapsedMs, greaterThanOrEqualTo(950));
       },
     );
+
+    test(
+      '17. Fallback de Photon acepta direcciones sin name usando street + housenumber y recibe consulta normalizada',
+      () async {
+        final photonQueries = <String>[];
+        final mockClient = MockClient((request) async {
+          if (request.url.host == 'nominatim.openstreetmap.org') {
+            return http.Response('[]', 200);
+          }
+          if (request.url.host == 'photon.komoot.io') {
+            photonQueries.add(request.url.queryParameters['q'] ?? '');
+            return http.Response(
+              jsonEncode({
+                'features': [
+                  {
+                    'properties': {
+                      'osm_id': 7711,
+                      'street': 'Carrera 23',
+                      'housenumber': '45-12',
+                      'city': 'Manizales',
+                      'state': 'Caldas',
+                      'country': 'Colombia',
+                      'countrycode': 'CO',
+                      'osm_value': 'house',
+                    },
+                    'geometry': {
+                      'coordinates': [-75.5174, 5.0689],
+                    },
+                  },
+                ],
+              }),
+              200,
+              headers: {'content-type': 'application/json'},
+            );
+          }
+          return http.Response('Not Found', 404);
+        });
+
+        final service = NominatimGeocodingService(
+          client: mockClient,
+          minRequestInterval: Duration.zero,
+        );
+
+        final results = await service.search('Cr 23 # 45-12, Manizales');
+
+        expect(photonQueries, isNotEmpty);
+        expect(photonQueries.first, equals('Carrera 23, Manizales'));
+        expect(results.length, equals(1));
+        expect(results.first.title, equals('Carrera 23 45-12'));
+        expect(results.first.subtitle, equals('Manizales, Caldas'));
+      },
+    );
+
+    test(
+      '18. Búsqueda que retorna lista vacía [] NO queda congelada en caché en memoria',
+      () async {
+        var nominatimCalls = 0;
+        final mockClient = MockClient((request) async {
+          if (request.url.host == 'nominatim.openstreetmap.org') {
+            nominatimCalls++;
+            if (nominatimCalls == 1) {
+              return http.Response('[]', 200);
+            }
+            return http.Response(
+              jsonEncode([
+                {
+                  'place_id': 910,
+                  'name': 'Vereda La Linda',
+                  'display_name': 'Vereda La Linda, Manizales, Caldas, Colombia',
+                  'lat': '5.0750',
+                  'lon': '-75.5300',
+                  'type': 'hamlet',
+                },
+              ]),
+              200,
+              headers: {'content-type': 'application/json'},
+            );
+          }
+          // Simula Photon devolviendo vacío en el primer intento
+          return http.Response(jsonEncode({'features': []}), 200);
+        });
+
+        final service = NominatimGeocodingService(
+          client: mockClient,
+          minRequestInterval: Duration.zero,
+        );
+
+        final firstTry = await service.search('Vereda La Linda');
+        expect(firstTry, isEmpty);
+        expect(nominatimCalls, equals(1));
+
+        // Al reintentar la misma búsqueda, NO debe devolverse [] cacheado
+        final secondTry = await service.search('Vereda La Linda');
+        expect(nominatimCalls, equals(2));
+        expect(secondTry.length, equals(1));
+        expect(secondTry.first.title, equals('Vereda La Linda'));
+      },
+    );
+
+    test(
+      '19. normalizeColombianQuery expande variantes Cr, Clle, Ak y Ac correctamente',
+      () {
+        expect(
+          NominatimGeocodingService.normalizeColombianQuery(
+            'Cr 23 # 45-12, Manizales',
+          ),
+          equals('Carrera 23, Manizales'),
+        );
+        expect(
+          NominatimGeocodingService.normalizeColombianQuery(
+            'Clle 45 # 10-20, Pereira',
+          ),
+          equals('Calle 45, Pereira'),
+        );
+        expect(
+          NominatimGeocodingService.normalizeColombianQuery(
+            'Ak 7 # 72-10, Bogotá',
+          ),
+          equals('Avenida Carrera 7, Bogotá'),
+        );
+        expect(
+          NominatimGeocodingService.normalizeColombianQuery(
+            'Ac 26 # 68-15, Bogotá',
+          ),
+          equals('Avenida Calle 26, Bogotá'),
+        );
+      },
+    );
   });
 }
