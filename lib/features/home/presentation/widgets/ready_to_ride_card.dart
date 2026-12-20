@@ -5,11 +5,18 @@ import '../../../../app/theme/app_typography.dart';
 import '../../../../core/widgets/custom_road_art.dart';
 import '../../../../core/widgets/storm_badge.dart';
 
-/// Tarjeta principal de la pantalla de inicio «Listo para rodar».
+/// Tarjeta principal compacta de la pantalla de inicio «Listo para rodar».
 class ReadyToRideCard extends StatelessWidget {
   final VoidCallback onExploreNavigation;
+  final String primaryButtonLabel;
+  final IconData primaryButtonIcon;
 
-  const ReadyToRideCard({super.key, required this.onExploreNavigation});
+  const ReadyToRideCard({
+    super.key,
+    required this.onExploreNavigation,
+    this.primaryButtonLabel = 'Abrir Cockpit',
+    this.primaryButtonIcon = Icons.speed_rounded,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -18,22 +25,23 @@ class ReadyToRideCard extends StatelessWidget {
 
     return Card(
       elevation: 0,
+      margin: EdgeInsets.zero,
       clipBehavior: Clip.antiAlias,
       child: Stack(
         children: [
-          // Fondo artístico con carretera vectorial
+          // Fondo artístico compacto con carretera vectorial
           Positioned(
             right: 0,
             left: 0,
-            bottom: 60,
+            bottom: 42,
             child: Opacity(
-              opacity: isDark ? 0.35 : 0.20,
-              child: const CustomRoadArt(height: 140.0),
+              opacity: isDark ? 0.30 : 0.18,
+              child: const CustomRoadArt(height: 104.0),
             ),
           ),
 
           Padding(
-            padding: const EdgeInsets.all(20.0),
+            padding: const EdgeInsets.fromLTRB(16.0, 14.0, 16.0, 16.0),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
@@ -50,7 +58,7 @@ class ReadyToRideCard extends StatelessWidget {
                     Text(
                       'ESTADO',
                       style: TextStyle(
-                        fontSize: 11.0,
+                        fontSize: 10.5,
                         fontWeight: FontWeight.w700,
                         letterSpacing: 1.0,
                         color: AppColors.secondaryTextLight,
@@ -58,39 +66,39 @@ class ReadyToRideCard extends StatelessWidget {
                     ),
                   ],
                 ),
-                const SizedBox(height: 16.0),
+                const SizedBox(height: 11.0),
 
-                // Título y mensaje de inspiración para el viaje
+                // Título compacto de bienvenida
                 Text(
-                  'Tu próxima aventura\ncomienza aquí.',
+                  'Tu próxima aventura comienza aquí.',
                   style: AppTypography.sectionTitle.copyWith(
-                    fontSize: 22.0,
+                    fontSize: 19.5,
                     fontWeight: FontWeight.w800,
                     color: theme.colorScheme.onSurface,
-                    height: 1.25,
+                    height: 1.2,
                   ),
                 ),
-                const SizedBox(height: 8.0),
+                const SizedBox(height: 4.0),
 
                 Text(
-                  'TU RUMBO. TU HISTORIA.\nDiseñada para acompañarte en cada kilómetro de carretera.',
+                  'TU RUMBO. TU HISTORIA. Diseñada para cada kilómetro.',
                   style: TextStyle(
-                    fontSize: 13.5,
+                    fontSize: 12.5,
                     fontWeight: FontWeight.w600,
-                    letterSpacing: 0.2,
+                    letterSpacing: 0.15,
                     color: isDark
                         ? AppColors.secondaryTextDark
                         : AppColors.secondaryTextLight,
-                    height: 1.35,
+                    height: 1.3,
                   ),
                 ),
-                const SizedBox(height: 24.0),
+                const SizedBox(height: 14.0),
 
-                // Botón principal de navegación
+                // Acción principal destacada
                 ElevatedButton.icon(
                   onPressed: onExploreNavigation,
-                  icon: const Icon(Icons.navigation_outlined, size: 20.0),
-                  label: const Text('Explorar navegación'),
+                  icon: Icon(primaryButtonIcon, size: 19.0),
+                  label: Text(primaryButtonLabel),
                 ),
               ],
             ),

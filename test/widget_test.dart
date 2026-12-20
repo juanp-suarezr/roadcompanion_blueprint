@@ -51,15 +51,15 @@ void main() {
       expect(find.text('REstelar'), findsWidgets);
       expect(find.text('NAVEGADOR DE RUTA COMPLEMENTARIO'), findsOneWidget);
       expect(find.text('LISTO PARA RODAR'), findsOneWidget);
-      expect(find.text('Explorar navegación'), findsOneWidget);
+      expect(find.text('Abrir Cockpit'), findsOneWidget);
       expect(find.text('Pantalla externa: '), findsOneWidget);
       expect(find.text('No conectada'), findsOneWidget);
-      expect(find.text('Navegación'), findsOneWidget);
+      expect(find.text('Navegación interna'), findsOneWidget);
       expect(find.text('Ir ahora'), findsOneWidget);
-      expect(find.text('Planificador de Viaje'), findsOneWidget);
+      expect(find.text('Planificador'), findsOneWidget);
       expect(find.text('Mis viajes'), findsOneWidget);
       expect(find.text('Motocicleta'), findsOneWidget);
-      expect(find.text('Ajustes'), findsOneWidget);
+      expect(find.byTooltip('Ajustes de la aplicación'), findsOneWidget);
     },
   );
 
@@ -87,8 +87,8 @@ void main() {
     (WidgetTester tester) async {
       await pumpApp(tester);
 
-      // Tocar el botón principal "Explorar navegación"
-      await tester.tap(find.text('Explorar navegación'));
+      // Tocar la tarjeta "Navegación interna"
+      await tester.tap(find.text('Navegación interna'));
       await tester.pumpAndSettle();
 
       // Verificación de pantalla de navegación

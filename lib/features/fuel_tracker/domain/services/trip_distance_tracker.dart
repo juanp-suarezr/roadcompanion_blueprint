@@ -14,6 +14,34 @@ import '../../infrastructure/services/geolocator_trip_location_provider.dart';
 import '../entities/trip_session.dart';
 import '../repositories/trip_session_repository.dart';
 
+/// Estado de movimiento estimado a partir de las últimas muestras GPS aceptadas.
+enum TripMotionState {
+  /// Sin movimiento relevante o velocidad inferior a 12 km/h.
+  paused,
+
+  /// Desplazamiento estable en línea recta (`>= 12 km/h`).
+  straight,
+
+  /// Variación de rumbo sostenida hacia la izquierda (`>= 12 km/h`).
+  turningLeft,
+
+  /// Variación de rumbo sostenida hacia la derecha (`>= 12 km/h`).
+  turningRight;
+
+  String get displayLabel {
+    switch (this) {
+      case TripMotionState.paused:
+        return 'Detenido / Pausa';
+      case TripMotionState.straight:
+        return 'Recto';
+      case TripMotionState.turningLeft:
+        return 'Giro izq.';
+      case TripMotionState.turningRight:
+        return 'Giro der.';
+    }
+  }
+}
+
 /// Muestra de ubicación minimalista para el rastreo automático de tramos.
 class TripLocationSample {
   final double latitude;
@@ -60,6 +88,8 @@ class TripDistanceTracker extends ChangeNotifier {
   static const double minPersistableDistanceMeters = 50.0;
   static const double checkpointDistanceStepMeters = 250.0;
   static const Duration checkpointInterval = Duration(seconds: 15);
+  static const double minHeadingMotionSpeedKmh = 12.0;
+  static const double turningHeadingThresholdDegrees = 18.0;
 
   static TripDistanceTracker? _instance;
 
@@ -157,6 +187,9 @@ class TripDistanceTracker extends ChangeNotifier {
   int _discardedBySpeedCount = 0;
   int _discardedByMinMoveCount = 0;
   double? _lastAccuracyMeters;
+  double _currentSpeedKmh = 0.0;
+  double? _lastBearingDegrees;
+  TripMotionState _motionState = TripMotionState.paused;
 
   TripDistanceTracker({
     required TripSessionRepository repository,
@@ -206,6 +239,17 @@ class TripDistanceTracker extends ChangeNotifier {
   int get discardedBySpeedCount => _discardedBySpeedCount;
   int get discardedByMinMoveCount => _discardedByMinMoveCount;
   double? get lastAccuracyMeters => _lastAccuracyMeters;
+  double get currentSpeedKmh =>
+      (_isRecording && !_inGracePeriod) ? _currentSpeedKmh : 0.0;
+  double? get currentHeadingDegrees => _lastBearingDegrees;
+  TripMotionState get motionState => (_isRecording && !_inGracePeriod)
+      ? _motionState
+      : TripMotionState.paused;
+  int get activeDurationSeconds {
+    if (!_isRecording || _activeTripStartedAt == null) return 0;
+    final refEnd = _graceStartedAt ?? _clock();
+    return math.max(0, refEnd.difference(_activeTripStartedAt!).inSeconds);
+  }
 
   /// Inicializa la carga del historial y las suscripciones de solo lectura sobre BLE y puente.
   Future<void> initialize() async {
@@ -421,6 +465,9 @@ class TripDistanceTracker extends ChangeNotifier {
       _discardedBySpeedCount = 0;
       _discardedByMinMoveCount = 0;
       _lastAccuracyMeters = null;
+      _currentSpeedKmh = 0.0;
+      _lastBearingDegrees = null;
+      _motionState = TripMotionState.paused;
       _statusMessage = 'Escuchando GPS (filtro $defaultDistanceFilterMeters m)';
 
       _subscribeLocationStream();
@@ -454,6 +501,8 @@ class TripDistanceTracker extends ChangeNotifier {
   void _enterGracePeriod() {
     _inGracePeriod = true;
     _graceStartedAt = _clock();
+    _currentSpeedKmh = 0.0;
+    _motionState = TripMotionState.paused;
     _statusMessage = 'En pausa (esperando reconexión BLE)';
     _positionSubscription?.cancel();
     _positionSubscription = null;
@@ -530,6 +579,8 @@ class TripDistanceTracker extends ChangeNotifier {
     // Filtro 2: descartar micro-ruido estacionario (< 15 m)
     if (deltaMeters < minMovementMeters) {
       _discardedByMinMoveCount += 1;
+      _currentSpeedKmh = 0.0;
+      _motionState = TripMotionState.paused;
       notifyListeners();
       return;
     }
@@ -550,6 +601,30 @@ class TripDistanceTracker extends ChangeNotifier {
     }
 
     _accumulatedMeters += deltaMeters;
+    _currentSpeedKmh = speedKmh;
+
+    final newBearing = Coordinates(
+      prev.latitude,
+      prev.longitude,
+    ).bearingTo(Coordinates(sample.latitude, sample.longitude));
+
+    if (speedKmh < minHeadingMotionSpeedKmh) {
+      _motionState = TripMotionState.paused;
+    } else if (_lastBearingDegrees != null) {
+      final headingDelta =
+          ((newBearing - _lastBearingDegrees! + 540.0) % 360.0) - 180.0;
+      if (headingDelta >= turningHeadingThresholdDegrees) {
+        _motionState = TripMotionState.turningRight;
+      } else if (headingDelta <= -turningHeadingThresholdDegrees) {
+        _motionState = TripMotionState.turningLeft;
+      } else {
+        _motionState = TripMotionState.straight;
+      }
+    } else {
+      _motionState = TripMotionState.straight;
+    }
+    _lastBearingDegrees = newBearing;
+
     _lastValidSample = sample;
     _pointCount += 1;
     _acceptedPointCount += 1;
@@ -676,6 +751,9 @@ class TripDistanceTracker extends ChangeNotifier {
     _lastCheckpointAt = null;
     _checkpointPending = false;
     _pendingCheckpointEndedAt = null;
+    _currentSpeedKmh = 0.0;
+    _lastBearingDegrees = null;
+    _motionState = TripMotionState.paused;
 
     if (!_isDisposed) {
       notifyListeners();

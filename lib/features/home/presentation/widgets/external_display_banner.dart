@@ -4,8 +4,8 @@ import '../../../../app/theme/app_colors.dart';
 
 /// Banner informativo sobre el estado del pod o pantalla externa de navegación.
 ///
-/// Comunica de forma transparente que la integración de hardware externo está en desarrollo
-/// sin realizar búsquedas Bluetooth ni solicitar permisos innecesarios.
+/// Informa el estado del enlace con el Tripper Pod sin iniciar búsquedas Bluetooth
+/// ni solicitar permisos innecesarios desde la pantalla de inicio.
 class ExternalDisplayBanner extends StatelessWidget {
   final VoidCallback? onTap;
 
@@ -27,7 +27,7 @@ class ExternalDisplayBanner extends StatelessWidget {
           width: 1.0,
         ),
       ),
-      padding: const EdgeInsets.symmetric(horizontal: 14.0, vertical: 12.0),
+      padding: const EdgeInsets.symmetric(horizontal: 14.0, vertical: 10.0),
       child: Row(
         children: [
           Container(
@@ -48,7 +48,8 @@ class ExternalDisplayBanner extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
-                Row(
+                Wrap(
+                  crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     Text(
                       'Pantalla externa: ',
@@ -72,7 +73,7 @@ class ExternalDisplayBanner extends StatelessWidget {
                 ),
                 const SizedBox(height: 2.0),
                 Text(
-                  'Integración con pods de manillar en desarrollo.',
+                  'Conecta tu Tripper Pod para navegación giro a giro.',
                   style: TextStyle(
                     fontSize: 12.0,
                     color: isDark
@@ -85,9 +86,9 @@ class ExternalDisplayBanner extends StatelessWidget {
           ),
           if (onTap != null)
             IconButton(
-              icon: const Icon(Icons.info_outline, size: 20.0),
+              icon: const Icon(Icons.chevron_right_rounded, size: 22.0),
               color: isDark ? AppColors.silver : AppColors.secondaryTextLight,
-              tooltip: 'Más información',
+              tooltip: 'Abrir Laboratorio Tripper',
               onPressed: onTap,
             ),
         ],

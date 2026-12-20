@@ -60,7 +60,7 @@ void main() {
     await tester.pumpAndSettle();
 
     // Navegar a NavigationScreen desde HomeScreen
-    await tester.tap(find.text('Explorar navegación'));
+    await tester.tap(find.text('Navegación interna'));
     await tester.pumpAndSettle();
   }
 
