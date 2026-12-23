@@ -1,0 +1,37 @@
+# Secretos y configuración local del hosting
+.env
+.env.*
+!.env.example
+
+# Credenciales, certificados y llaves privadas
+*.pem
+*.key
+*.p12
+*.pfx
+credentials.json
+service-account*.json
+
+# Dependencias PHP / Composer (si se instalan localmente)
+vendor/
+composer.phar
+.phpunit.result.cache
+
+# Logs, caché y archivos temporales en ejecución
+logs/
+*.log
+cache/
+tmp/
+storage/
+
+# Volcados reales o respaldos de base de datos (mantener database/estela_schema.sql)
+*.sql.gz
+*.bak
+backup_*.sql
+dump_*.sql
+production_*.sql
+
+# Archivos de sistema operativo e IDEs
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
