@@ -5,20 +5,24 @@ import 'package:flutter/services.dart';
 import '../../../../app/theme/app_colors.dart';
 import '../../../../app/theme/app_typography.dart';
 import '../../../../core/network/estela_api_client.dart';
+import '../../domain/services/divipola_service.dart';
 import '../../domain/services/places_directory_service.dart';
 
 /// Pantalla **Directorio Motero / Aliados** (Recomendaciones Entremoteros).
 ///
-/// Funciona con caché offline en `SharedPreferences`, filtros por ciudad y categoría
-/// (incluyendo `Grúa`), buscador instantáneo y botones de acción rápida
-/// (`Llamar`, `WhatsApp`, `Abrir mapa`, `Sitio web`).
+/// Funciona con caché offline en `SharedPreferences`, filtros en cascada
+/// **Departamento → Municipio → Categoría** (catálogo oficial DIVIPOLA + Grúa),
+/// buscador instantáneo y botones de acción rápida (`Llamar`, `WhatsApp`,
+/// `Abrir mapa`, `Sitio web`).
 class PlacesDirectoryScreen extends StatefulWidget {
   final PlacesDirectoryService? directoryService;
+  final DivipolaService? divipolaService;
   final Future<bool> Function(String url)? urlOpener;
 
   const PlacesDirectoryScreen({
     super.key,
     this.directoryService,
+    this.divipolaService,
     this.urlOpener,
   });
 
@@ -32,28 +36,42 @@ class _PlacesDirectoryScreenState extends State<PlacesDirectoryScreen> {
   );
 
   late final PlacesDirectoryService _service;
+  late final DivipolaService _divipola;
   final TextEditingController _searchCtrl = TextEditingController();
 
   @override
   void initState() {
     super.initState();
     _service = widget.directoryService ?? PlacesDirectoryService.instance;
+    _divipola = widget.divipolaService ?? DivipolaService.instance;
     _searchCtrl.text = _service.searchQuery;
-    _service.addListener(_onServiceChanged);
+    _service.addListener(_onStateChanged);
+    _divipola.addListener(_onStateChanged);
     if (!_service.isInitialized) {
       unawaited(_service.initialize());
     }
+    if (!_divipola.isInitialized) {
+      unawaited(_divipola.initialize());
+    }
   }
 
-  void _onServiceChanged() {
+  void _onStateChanged() {
     if (mounted) setState(() {});
   }
 
   @override
   void dispose() {
-    _service.removeListener(_onServiceChanged);
+    _service.removeListener(_onStateChanged);
+    _divipola.removeListener(_onStateChanged);
     _searchCtrl.dispose();
     super.dispose();
+  }
+
+  Future<void> _refreshAll() async {
+    await Future.wait([
+      _service.refresh(),
+      _divipola.refresh(),
+    ]);
   }
 
   Future<void> _launchExternalUrl(String url, {String? fallbackCopy}) async {
@@ -89,11 +107,26 @@ class _PlacesDirectoryScreenState extends State<PlacesDirectoryScreen> {
   @override
   Widget build(BuildContext context) {
     final filtered = _service.filteredPlaces;
-    final cities = _service.availableCities;
-    final hasActiveFilters =
-        _service.selectedCity != null ||
-        _service.selectedCategory != null ||
-        _service.searchQuery.trim().isNotEmpty;
+    final hasActiveFilters = _service.hasActiveFilters;
+    final departments = _divipola.departments;
+    final selectedDeptCode = _service.selectedDepartmentCode;
+    final municipalities = _divipola.municipalitiesFor(selectedDeptCode);
+    final selectedMuniCode = _service.selectedMunicipalityCode;
+
+    final deptCounts = _service.placeCountByDepartmentCode;
+    final muniCounts = _service.placeCountByMunicipalityCode;
+
+    // Validar que el valor seleccionado exista dentro de las opciones actuales
+    final validDeptValue =
+        (selectedDeptCode != null &&
+            departments.any((d) => d.code == selectedDeptCode))
+        ? selectedDeptCode
+        : null;
+    final validMuniValue =
+        (selectedMuniCode != null &&
+            municipalities.any((m) => m.code == selectedMuniCode))
+        ? selectedMuniCode
+        : null;
 
     return Scaffold(
       backgroundColor: AppColors.nightBlue,
@@ -118,7 +151,7 @@ class _PlacesDirectoryScreenState extends State<PlacesDirectoryScreen> {
                     ),
                   )
                 : const Icon(Icons.refresh_rounded),
-            onPressed: _service.isLoading ? null : () => unawaited(_service.refresh()),
+            onPressed: _service.isLoading ? null : () => unawaited(_refreshAll()),
           ),
         ],
       ),
@@ -126,7 +159,7 @@ class _PlacesDirectoryScreenState extends State<PlacesDirectoryScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            // Buscador + filtros compactos
+            // Buscador + filtros en cascada DIVIPOLA + categorías
             Container(
               color: AppColors.stormNavy.withValues(alpha: 0.7),
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
@@ -139,7 +172,8 @@ class _PlacesDirectoryScreenState extends State<PlacesDirectoryScreen> {
                     style: const TextStyle(color: AppColors.whiteSurface),
                     onChanged: _service.setSearchQuery,
                     decoration: InputDecoration(
-                      hintText: 'Buscar taller, ciudad, Royal Enfield, hotel...',
+                      hintText:
+                          'Buscar taller, municipio, Royal Enfield, hotel...',
                       hintStyle: const TextStyle(
                         color: AppColors.secondaryTextDark,
                         fontSize: 13,
@@ -186,10 +220,131 @@ class _PlacesDirectoryScreenState extends State<PlacesDirectoryScreen> {
                     ),
                   ),
                   const SizedBox(height: 10),
+
+                  // Filtros en cascada DIVIPOLA: Departamento -> Municipio
+                  Row(
+                    children: [
+                      Expanded(
+                        child: _buildCascadeDropdown<String?>(
+                          dropdownKey: const Key('places_department_dropdown'),
+                          label: 'Departamento',
+                          value: validDeptValue,
+                          items: [
+                            const DropdownMenuItem<String?>(
+                              value: null,
+                              child: Text(
+                                'Todos',
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                            ...departments.map((d) {
+                              final count = deptCounts[d.code] ?? 0;
+                              return DropdownMenuItem<String?>(
+                                value: d.code,
+                                child: Row(
+                                  children: [
+                                    Expanded(
+                                      child: Text(
+                                        d.name,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ),
+                                    if (count > 0) ...[
+                                      const SizedBox(width: 4),
+                                      Text(
+                                        '($count)',
+                                        style: const TextStyle(
+                                          color: AppColors.primaryGold,
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                              );
+                            }),
+                          ],
+                          onChanged: (code) {
+                            _service.setDepartmentFilter(
+                              code,
+                              departmentName: _divipola.departmentNameFor(code),
+                            );
+                          },
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: _buildCascadeDropdown<String?>(
+                          dropdownKey: const Key('places_municipality_dropdown'),
+                          label: 'Municipio',
+                          value: validMuniValue,
+                          items: [
+                            const DropdownMenuItem<String?>(
+                              value: null,
+                              child: Text(
+                                'Todos',
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                            ...municipalities.map((m) {
+                              final count = muniCounts[m.code] ?? 0;
+                              return DropdownMenuItem<String?>(
+                                value: m.code,
+                                child: Row(
+                                  children: [
+                                    Expanded(
+                                      child: Text(
+                                        m.name,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ),
+                                    if (count > 0) ...[
+                                      const SizedBox(width: 4),
+                                      Text(
+                                        '($count)',
+                                        style: const TextStyle(
+                                          color: AppColors.cyanLuminous,
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                              );
+                            }),
+                          ],
+                          onChanged: (code) {
+                            DivipolaMunicipality? selectedMuni;
+                            if (code != null) {
+                              for (final m in municipalities) {
+                                if (m.code == code) {
+                                  selectedMuni = m;
+                                  break;
+                                }
+                              }
+                            }
+                            _service.setMunicipalityFilter(
+                              code,
+                              municipalityName: selectedMuni?.name,
+                              departmentCode: selectedMuni?.departmentCode,
+                              departmentName: _divipola.departmentNameFor(
+                                selectedMuni?.departmentCode,
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+
                   // Chips de categoría (incluye Grúa)
                   SizedBox(
                     height: 36,
                     child: ListView.separated(
+                      key: const Key('places_category_list'),
                       scrollDirection: Axis.horizontal,
                       itemCount: PlacesDirectoryService.categoryOptions.length,
                       separatorBuilder: (_, _) => const SizedBox(width: 8),
@@ -223,47 +378,6 @@ class _PlacesDirectoryScreenState extends State<PlacesDirectoryScreen> {
                       },
                     ),
                   ),
-                  if (cities.isNotEmpty) ...[
-                    const SizedBox(height: 8),
-                    SizedBox(
-                      height: 34,
-                      child: ListView.separated(
-                        scrollDirection: Axis.horizontal,
-                        itemCount: cities.length + 1,
-                        separatorBuilder: (_, _) => const SizedBox(width: 6),
-                        itemBuilder: (context, index) {
-                          final isAll = index == 0;
-                          final city = isAll ? null : cities[index - 1];
-                          final selected = _service.selectedCity == city;
-                          return ChoiceChip(
-                            key: ValueKey(
-                              'places_city_${city ?? 'all'}',
-                            ),
-                            label: Text(
-                              isAll ? 'Todas las ciudades' : city!,
-                              style: TextStyle(
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.w700,
-                                color: selected
-                                    ? AppColors.nightBlue
-                                    : AppColors.silver,
-                              ),
-                            ),
-                            selected: selected,
-                            selectedColor: AppColors.primaryGold,
-                            backgroundColor: AppColors.nightBlue,
-                            side: BorderSide(
-                              color: selected
-                                  ? AppColors.primaryGold
-                                  : const Color(0xFF223C54),
-                            ),
-                            visualDensity: VisualDensity.compact,
-                            onSelected: (_) => _service.setCityFilter(city),
-                          );
-                        },
-                      ),
-                    ),
-                  ],
                 ],
               ),
             ),
@@ -313,6 +427,7 @@ class _PlacesDirectoryScreenState extends State<PlacesDirectoryScreen> {
                   ),
                   if (hasActiveFilters)
                     InkWell(
+                      key: const Key('places_clear_filters'),
                       onTap: () {
                         _searchCtrl.clear();
                         _service.clearFilters();
@@ -342,7 +457,7 @@ class _PlacesDirectoryScreenState extends State<PlacesDirectoryScreen> {
                   ? _buildEmptyState(hasActiveFilters: hasActiveFilters)
                   : RefreshIndicator(
                       color: AppColors.cyanLuminous,
-                      onRefresh: _service.refresh,
+                      onRefresh: _refreshAll,
                       child: ListView.separated(
                         padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
                         itemCount: filtered.length,
@@ -352,6 +467,54 @@ class _PlacesDirectoryScreenState extends State<PlacesDirectoryScreen> {
                     ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildCascadeDropdown<T>({
+    required Key dropdownKey,
+    required String label,
+    required T value,
+    required List<DropdownMenuItem<T>> items,
+    required ValueChanged<T?> onChanged,
+  }) {
+    return InputDecorator(
+      decoration: InputDecoration(
+        labelText: label,
+        labelStyle: const TextStyle(
+          color: AppColors.silver,
+          fontSize: 11.5,
+          fontWeight: FontWeight.w700,
+        ),
+        filled: true,
+        fillColor: AppColors.nightBlue.withValues(alpha: 0.85),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+        isDense: true,
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(10),
+          borderSide: const BorderSide(color: Color(0xFF2B4B68)),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(10),
+          borderSide: const BorderSide(color: Color(0xFF2B4B68)),
+        ),
+      ),
+      child: DropdownButtonHideUnderline(
+        child: DropdownButton<T>(
+          key: dropdownKey,
+          value: value,
+          isExpanded: true,
+          isDense: true,
+          dropdownColor: AppColors.stormNavy,
+          iconEnabledColor: AppColors.cyanLuminous,
+          style: const TextStyle(
+            color: AppColors.whiteSurface,
+            fontSize: 12.5,
+            fontWeight: FontWeight.w700,
+          ),
+          items: items,
+          onChanged: onChanged,
         ),
       ),
     );
@@ -389,7 +552,7 @@ class _PlacesDirectoryScreenState extends State<PlacesDirectoryScreen> {
               isGrua
                   ? 'Pronto sumaremos aliados de grúa y asistencia en carretera recomendados por la comunidad.'
                   : (hasActiveFilters
-                        ? 'Prueba con otra ciudad, categoría o palabra clave.'
+                        ? 'Prueba con otro departamento, municipio, categoría o palabra clave.'
                         : 'Toca actualizar para descargar el directorio comunitario.'),
               textAlign: TextAlign.center,
               style: const TextStyle(
@@ -406,6 +569,12 @@ class _PlacesDirectoryScreenState extends State<PlacesDirectoryScreen> {
 
   Widget _buildPlaceCard(DirectoryPlace place) {
     final catLabel = PlacesDirectoryService.labelForCategory(place.category);
+    final locationLabel = _divipola.formatLocation(
+      municipalityCode: place.municipalityCode,
+      departmentCode: place.departmentCode,
+      city: place.city,
+      department: place.department,
+    );
     final waDigits = place.cleanedWhatsAppDigits;
     final mapUrl = place.mapUrl;
     final webUrl = place.infoWebsiteUrl;
@@ -461,7 +630,7 @@ class _PlacesDirectoryScreenState extends State<PlacesDirectoryScreen> {
             runSpacing: 6,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              if (place.city != null && place.city!.isNotEmpty)
+              if (locationLabel.isNotEmpty)
                 Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
@@ -471,12 +640,14 @@ class _PlacesDirectoryScreenState extends State<PlacesDirectoryScreen> {
                       color: AppColors.primaryGold,
                     ),
                     const SizedBox(width: 3),
-                    Text(
-                      place.city!,
-                      style: const TextStyle(
-                        color: AppColors.primaryGold,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
+                    Flexible(
+                      child: Text(
+                        locationLabel,
+                        style: const TextStyle(
+                          color: AppColors.primaryGold,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                        ),
                       ),
                     ),
                   ],

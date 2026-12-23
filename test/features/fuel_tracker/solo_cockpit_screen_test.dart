@@ -262,7 +262,7 @@ void main() {
         await tester.tap(editBtn);
         await tester.pumpAndSettle();
         expect(find.text('Ajustar odómetro real'), findsOneWidget);
-        await tester.enterText(find.byType(TextField).first, '1525');
+        await tester.enterText(find.byType(TextField).last, '1525');
         await tester.tap(find.text('Guardar odómetro'));
         await tester.pumpAndSettle();
         expect(find.text('1525.0 km'), findsOneWidget);

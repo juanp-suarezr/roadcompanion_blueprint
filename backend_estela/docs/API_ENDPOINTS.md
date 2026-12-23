@@ -328,6 +328,8 @@ Descarga los registros actualizados del usuario (para respaldo inicial al cambia
 Consulta negocios y aliados verificados con soporte de **directorio sin coordenadas** (`city`, `category`, `q`) o **búsqueda por cercanía** cuando se incluyen `lat` y `lng`.
 
 ### Query Params
+- `department_code` *(opcional)*: código DIVIPOLA de 2 dígitos del departamento (ej. `05`, `17`, `66`)
+- `municipality_code` *(opcional)*: código DIVIPOLA de 5 dígitos del municipio (ej. `05001`, `66682`, `15407`)
 - `city` *(opcional)*: filtro parcial insensible a mayúsculas por ciudad (ej. `Medellín`, `Bogotá`, `Pasto`)
 - `category` *(opcional)*: `taller`, `repuestos`, `lubricantes`, `lavadero`, `app_servicios`, `hotel`, `restaurante`, `grua` (además de categorías v2: `workshop`, `cafe`, `club`, `re_dealer`, `tire_shop`, `gas_station`, `viewpoint`, `lodging`, `other`)
 - `q` *(opcional)*: búsqueda libre en nombre, descripción, ciudad, departamento o dirección
@@ -376,6 +378,97 @@ Consulta negocios y aliados verificados con soporte de **directorio sin coordena
       "benefit_summary": "10% de descuento en revisión de 5.000 km presentando Estela",
       "rating_avg": 4.9,
       "rating_count": 24
+    }
+  ]
+}
+```
+
+---
+
+## 7. `GET /api/brands` y `POST /api/brands` (Catálogo de Marcas)
+
+Permite cargar el selector de marcas en la ficha de motocicleta y registrar nuevas marcas de forma colaborativa e idempotente.
+
+### `GET /api/brands` — Response `200 OK`
+```json
+{
+  "ok": true,
+  "count": 22,
+  "brands": [
+    {
+      "id": 1,
+      "name": "AKT",
+      "slug": "akt",
+      "is_verified": true
+    },
+    {
+      "id": 2,
+      "name": "Royal Enfield",
+      "slug": "royal-enfield",
+      "is_verified": true
+    }
+  ]
+}
+```
+
+### `POST /api/brands` — Request
+```json
+{
+  "name": "zontes"
+}
+```
+
+### `POST /api/brands` — Response `201 Created` (o `200 OK` si ya existía)
+```json
+{
+  "ok": true,
+  "created": true,
+  "brand": {
+    "id": 23,
+    "name": "Zontes",
+    "slug": "zontes",
+    "is_verified": false
+  }
+}
+```
+
+---
+
+## 8. `GET /api/divipola/departments` y `GET /api/divipola/municipalities` (Catálogo DIVIPOLA Colombia)
+
+Provee departamentos y municipios oficiales DANE DIVIPOLA para filtros en cascada en el Directorio Motero.
+
+### `GET /api/divipola/departments?only_with_places=1` — Response `200 OK`
+```json
+{
+  "ok": true,
+  "count": 11,
+  "only_with_places": true,
+  "departments": [
+    {
+      "code": "05",
+      "name": "Antioquia",
+      "slug": "antioquia",
+      "places_count": 5
+    }
+  ]
+}
+```
+
+### `GET /api/divipola/municipalities?department_code=66&only_with_places=1` — Response `200 OK`
+```json
+{
+  "ok": true,
+  "count": 1,
+  "department_code": "66",
+  "only_with_places": true,
+  "municipalities": [
+    {
+      "code": "66682",
+      "department_code": "66",
+      "name": "Santa Rosa de Cabal",
+      "slug": "santa-rosa-de-cabal",
+      "places_count": 1
     }
   ]
 }

@@ -12,6 +12,8 @@ class AppSettingsService {
   static const String _keyMotorcycleBrand = 'rc_moto_brand';
   static const String _keyMotorcycleModel = 'rc_moto_model';
   static const String _keyMotorcycleCustomName = 'rc_moto_custom_name';
+  static const String _keyMotorcycleColor = 'rc_moto_color';
+  static const String _keyMotorcycleYear = 'rc_moto_year';
   static const String _keySelectedNavigationSource = 'rc_selected_nav_source';
 
   final SharedPreferences? _prefs;
@@ -75,15 +77,38 @@ class AppSettingsService {
     return _prefs?.getString(_keyMotorcycleCustomName) ?? fallback;
   }
 
+  /// Carga el color de la motocicleta (opcional, compatible con datos antiguos).
+  String? loadMotorcycleColor() {
+    final raw = _prefs?.getString(_keyMotorcycleColor)?.trim();
+    return (raw != null && raw.isNotEmpty) ? raw : null;
+  }
+
+  /// Carga el año del modelo de la motocicleta (opcional).
+  int? loadMotorcycleYear() {
+    final val = _prefs?.getInt(_keyMotorcycleYear);
+    if (val != null && val >= 1950 && val <= 2100) return val;
+    return null;
+  }
+
   /// Persiste los datos del perfil de la motocicleta.
   Future<void> saveMotorcycleProfile({
     required String brand,
     required String model,
     required String customName,
+    String? color,
+    int? modelYear,
   }) async {
     await _prefs?.setString(_keyMotorcycleBrand, brand);
     await _prefs?.setString(_keyMotorcycleModel, model);
     await _prefs?.setString(_keyMotorcycleCustomName, customName);
+    if (color != null && color.trim().isNotEmpty) {
+      await _prefs?.setString(_keyMotorcycleColor, color.trim());
+    } else if (color != null) {
+      await _prefs?.remove(_keyMotorcycleColor);
+    }
+    if (modelYear != null && modelYear >= 1950 && modelYear <= 2100) {
+      await _prefs?.setInt(_keyMotorcycleYear, modelYear);
+    }
   }
 
   /// Carga la fuente de navegación seleccionada para el viaje (por defecto: AUTO).

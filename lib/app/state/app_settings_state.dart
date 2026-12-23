@@ -15,6 +15,8 @@ class AppSettingsState extends ChangeNotifier {
   late String _motorcycleBrand;
   late String _motorcycleModel;
   late String _motorcycleCustomName;
+  String? _motorcycleColor;
+  int? _motorcycleYear;
   late SelectedNavigationSourceType _selectedNavigationSource;
 
   AppSettingsState(this._service) {
@@ -22,6 +24,8 @@ class AppSettingsState extends ChangeNotifier {
     _motorcycleBrand = _service.loadMotorcycleBrand();
     _motorcycleModel = _service.loadMotorcycleModel();
     _motorcycleCustomName = _service.loadMotorcycleCustomName();
+    _motorcycleColor = _service.loadMotorcycleColor();
+    _motorcycleYear = _service.loadMotorcycleYear();
     _selectedNavigationSource = _service.loadSelectedNavigationSource();
   }
 
@@ -36,6 +40,12 @@ class AppSettingsState extends ChangeNotifier {
 
   /// Nombre personalizado o apodo de la motocicleta (ej. "StormBlue").
   String get motorcycleCustomName => _motorcycleCustomName;
+
+  /// Color opcional de la motocicleta (ej. "Stellar Blue").
+  String? get motorcycleColor => _motorcycleColor;
+
+  /// Año opcional del modelo de la motocicleta (ej. 2027).
+  int? get motorcycleYear => _motorcycleYear;
 
   /// Fuente de navegación principal seleccionada (Waze, Google Maps o Interna).
   SelectedNavigationSourceType get selectedNavigationSource =>
@@ -65,6 +75,8 @@ class AppSettingsState extends ChangeNotifier {
     String? brand,
     String? model,
     String? customName,
+    String? color,
+    int? modelYear,
   }) {
     final newBrand = brand?.trim() ?? _motorcycleBrand;
     final newModel = model?.trim() ?? _motorcycleModel;
@@ -75,12 +87,20 @@ class AppSettingsState extends ChangeNotifier {
     _motorcycleCustomName = newCustomName.isNotEmpty
         ? newCustomName
         : 'Road Companion';
+    if (color != null) {
+      _motorcycleColor = color.trim().isEmpty ? null : color.trim();
+    }
+    if (modelYear != null && modelYear >= 1950 && modelYear <= 2100) {
+      _motorcycleYear = modelYear;
+    }
 
     notifyListeners();
     _service.saveMotorcycleProfile(
       brand: _motorcycleBrand,
       model: _motorcycleModel,
       customName: _motorcycleCustomName,
+      color: color != null ? (_motorcycleColor ?? '') : null,
+      modelYear: _motorcycleYear,
     );
   }
 }

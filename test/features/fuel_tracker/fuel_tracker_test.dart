@@ -396,7 +396,7 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.text('Ajustar odómetro real'), findsOneWidget);
-        await tester.enterText(find.byType(TextField).first, '4321');
+        await tester.enterText(find.byType(TextField).last, '4321');
         await tester.tap(find.text('Guardar odómetro'));
         await tester.pumpAndSettle();
 

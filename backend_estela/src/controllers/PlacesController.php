@@ -65,8 +65,17 @@ final class PlacesController
         }
 
         $city = isset($_GET['city']) ? trim((string) $_GET['city']) : '';
+        $departmentCode = isset($_GET['department_code']) ? trim((string) $_GET['department_code']) : '';
+        $municipalityCode = isset($_GET['municipality_code']) ? trim((string) $_GET['municipality_code']) : '';
         $category = isset($_GET['category']) ? strtolower(trim((string) $_GET['category'])) : '';
         $searchQ = isset($_GET['q']) ? trim((string) $_GET['q']) : '';
+
+        if ($departmentCode !== '' && preg_match('/^[0-9]{2}$/', $departmentCode) !== 1) {
+            estela_error_response('VALIDATION_ERROR', 'department_code debe tener 2 dígitos DIVIPOLA.', 400);
+        }
+        if ($municipalityCode !== '' && preg_match('/^[0-9]{5}$/', $municipalityCode) !== 1) {
+            estela_error_response('VALIDATION_ERROR', 'municipality_code debe tener 5 dígitos DIVIPOLA.', 400);
+        }
 
         if ($category !== '' && !in_array($category, self::VALID_CATEGORIES, true)) {
             estela_error_response(
@@ -87,6 +96,14 @@ final class PlacesController
         if ($city !== '') {
             $where[] = 'LOWER(city) LIKE :city';
             $params[':city'] = '%' . mb_strtolower($city, 'UTF-8') . '%';
+        }
+        if ($departmentCode !== '') {
+            $where[] = 'department_code = :department_code';
+            $params[':department_code'] = $departmentCode;
+        }
+        if ($municipalityCode !== '') {
+            $where[] = 'municipality_code = :municipality_code';
+            $params[':municipality_code'] = $municipalityCode;
         }
         if ($category !== '') {
             $where[] = 'category = :category';
@@ -131,7 +148,7 @@ final class PlacesController
 
             $sql = sprintf(
                 "SELECT
-                    id, slug, name, category, description, address, city, department, country_code,
+                    id, slug, name, category, description, address, city, department, department_code, municipality_code, country_code,
                     latitude, longitude, phone, whatsapp, website_url, instagram_handle, opening_hours,
                     is_royal_enfield_specialist, is_verified_ally, ally_tier, benefit_summary,
                     rating_avg, rating_count,
@@ -153,7 +170,7 @@ final class PlacesController
         } else {
             $sql = sprintf(
                 "SELECT
-                    id, slug, name, category, description, address, city, department, country_code,
+                    id, slug, name, category, description, address, city, department, department_code, municipality_code, country_code,
                     latitude, longitude, phone, whatsapp, website_url, instagram_handle, opening_hours,
                     is_royal_enfield_specialist, is_verified_ally, ally_tier, benefit_summary,
                     rating_avg, rating_count,
@@ -179,6 +196,8 @@ final class PlacesController
             'address' => $r['address'],
             'city' => $r['city'],
             'department' => $r['department'],
+            'department_code' => $r['department_code'],
+            'municipality_code' => $r['municipality_code'],
             'country_code' => $r['country_code'],
             'latitude' => $r['latitude'] !== null ? (float) $r['latitude'] : null,
             'longitude' => $r['longitude'] !== null ? (float) $r['longitude'] : null,
@@ -206,6 +225,8 @@ final class PlacesController
             'ok' => true,
             'query' => [
                 'city' => $city !== '' ? $city : null,
+                'department_code' => $departmentCode !== '' ? $departmentCode : null,
+                'municipality_code' => $municipalityCode !== '' ? $municipalityCode : null,
                 'category' => $category !== '' ? $category : null,
                 'q' => $searchQ !== '' ? $searchQ : null,
                 'lat' => $lat,

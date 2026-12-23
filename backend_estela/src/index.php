@@ -11,6 +11,8 @@ require_once __DIR__ . '/controllers/DeviceController.php';
 require_once __DIR__ . '/controllers/AuthController.php';
 require_once __DIR__ . '/controllers/SyncController.php';
 require_once __DIR__ . '/controllers/PlacesController.php';
+require_once __DIR__ . '/controllers/BrandsController.php';
+require_once __DIR__ . '/controllers/DivipolaController.php';
 
 estela_load_env();
 date_default_timezone_set(estela_env('APP_TIMEZONE', 'UTC'));
@@ -41,6 +43,10 @@ try {
         $method === 'POST' && $route === '/api/sync/push' => SyncController::push(),
         $method === 'GET' && $route === '/api/sync/pull' => SyncController::pull(),
         $method === 'GET' && $route === '/api/places' => PlacesController::nearby(),
+        $method === 'GET' && $route === '/api/brands' => BrandsController::listAll(),
+        $method === 'POST' && $route === '/api/brands' => BrandsController::create(),
+        $method === 'GET' && $route === '/api/divipola/departments' => DivipolaController::departments(),
+        $method === 'GET' && $route === '/api/divipola/municipalities' => DivipolaController::municipalities(),
         default => estela_error_response(
             'NOT_FOUND',
             sprintf('Endpoint no encontrado: %s %s', $method, $route),

@@ -342,6 +342,8 @@ class DirectoryPlace {
   final String? address;
   final String? city;
   final String? department;
+  final String? departmentCode;
+  final String? municipalityCode;
   final String countryCode;
   final double? latitude;
   final double? longitude;
@@ -367,6 +369,8 @@ class DirectoryPlace {
     this.address,
     this.city,
     this.department,
+    this.departmentCode,
+    this.municipalityCode,
     this.countryCode = 'CO',
     this.latitude,
     this.longitude,
@@ -433,6 +437,8 @@ class DirectoryPlace {
     'address': address,
     'city': city,
     'department': department,
+    'department_code': departmentCode,
+    'municipality_code': municipalityCode,
     'country_code': countryCode,
     'latitude': latitude,
     'longitude': longitude,
@@ -460,6 +466,8 @@ class DirectoryPlace {
       address: (json['address'] as String?)?.trim(),
       city: (json['city'] as String?)?.trim(),
       department: (json['department'] as String?)?.trim(),
+      departmentCode: _trimOrNull(json['department_code']),
+      municipalityCode: _trimOrNull(json['municipality_code']),
       countryCode: (json['country_code'] as String? ?? 'CO').trim(),
       latitude: (json['latitude'] as num?)?.toDouble(),
       longitude: (json['longitude'] as num?)?.toDouble(),
@@ -518,6 +526,103 @@ class PlacesDirectoryResponse {
       count: (json['count'] as num?)?.toInt() ?? places.length,
       cities: List<String>.unmodifiable(cities),
       places: List<DirectoryPlace>.unmodifiable(places),
+    );
+  }
+}
+
+/// Departamento oficial del catálogo DIVIPOLA (`GET /api/divipola/departments`).
+class DivipolaDepartment {
+  final String code;
+  final String name;
+  final String slug;
+  final int placesCount;
+
+  const DivipolaDepartment({
+    required this.code,
+    required this.name,
+    required this.slug,
+    this.placesCount = 0,
+  });
+
+  Map<String, dynamic> toJson() => {
+    'code': code,
+    'name': name,
+    'slug': slug,
+    'places_count': placesCount,
+  };
+
+  factory DivipolaDepartment.fromJson(Map<String, dynamic> json) {
+    return DivipolaDepartment(
+      code: (json['code']?.toString() ?? '').trim(),
+      name: (json['name'] as String? ?? '').trim(),
+      slug: (json['slug'] as String? ?? '').trim().toLowerCase(),
+      placesCount: (json['places_count'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
+
+/// Municipio oficial del catálogo DIVIPOLA (`GET /api/divipola/municipalities`).
+class DivipolaMunicipality {
+  final String code;
+  final String departmentCode;
+  final String name;
+  final String slug;
+  final int placesCount;
+
+  const DivipolaMunicipality({
+    required this.code,
+    required this.departmentCode,
+    required this.name,
+    required this.slug,
+    this.placesCount = 0,
+  });
+
+  Map<String, dynamic> toJson() => {
+    'code': code,
+    'department_code': departmentCode,
+    'name': name,
+    'slug': slug,
+    'places_count': placesCount,
+  };
+
+  factory DivipolaMunicipality.fromJson(Map<String, dynamic> json) {
+    return DivipolaMunicipality(
+      code: (json['code']?.toString() ?? '').trim(),
+      departmentCode: (json['department_code']?.toString() ?? '').trim(),
+      name: (json['name'] as String? ?? '').trim(),
+      slug: (json['slug'] as String? ?? '').trim().toLowerCase(),
+      placesCount: (json['places_count'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
+
+/// Marca de motocicleta del catálogo remoto/local (`GET /api/brands`, `POST /api/brands`).
+class MotorcycleBrand {
+  final int id;
+  final String name;
+  final String slug;
+  final bool isVerified;
+
+  const MotorcycleBrand({
+    this.id = 0,
+    required this.name,
+    required this.slug,
+    this.isVerified = false,
+  });
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'name': name,
+    'slug': slug,
+    'is_verified': isVerified,
+  };
+
+  factory MotorcycleBrand.fromJson(Map<String, dynamic> json) {
+    return MotorcycleBrand(
+      id: (json['id'] as num?)?.toInt() ?? 0,
+      name: (json['name'] as String? ?? '').trim(),
+      slug: (json['slug'] as String? ?? '').trim().toLowerCase(),
+      isVerified: _asBool(json['is_verified'], defaultValue: false),
     );
   }
 }
@@ -658,8 +763,11 @@ class EstelaApiClient {
   }
 
   /// Consulta el directorio de negocios y aliados (`GET /api/places`) con filtros
-  /// opcionales por ciudad, categoría, texto `q` o coordenadas `lat`/`lng`.
+  /// opcionales por departamento/municipio DIVIPOLA, ciudad, categoría, texto `q`
+  /// o coordenadas `lat`/`lng`.
   Future<PlacesDirectoryResponse?> fetchPlaces({
+    String? departmentCode,
+    String? municipalityCode,
     String? city,
     String? category,
     String? query,
@@ -671,6 +779,10 @@ class EstelaApiClient {
   }) async {
     final params = <String, String>{
       'limit': limit.clamp(1, 200).toString(),
+      if (departmentCode != null && departmentCode.trim().isNotEmpty)
+        'department_code': departmentCode.trim(),
+      if (municipalityCode != null && municipalityCode.trim().isNotEmpty)
+        'municipality_code': municipalityCode.trim(),
       if (city != null && city.trim().isNotEmpty) 'city': city.trim(),
       if (category != null && category.trim().isNotEmpty)
         'category': category.trim().toLowerCase(),
@@ -687,6 +799,101 @@ class EstelaApiClient {
     if (json == null) return null;
     try {
       return PlacesDirectoryResponse.fromJson(json);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Obtiene el catálogo de departamentos DIVIPOLA (`GET /api/divipola/departments`).
+  Future<List<DivipolaDepartment>?> fetchDepartments({
+    bool onlyWithPlaces = false,
+  }) async {
+    final params = onlyWithPlaces ? const {'only_with_places': '1'} : null;
+    final json = await _getJson(
+      '/api/divipola/departments',
+      queryParameters: params,
+    );
+    if (json == null || json['ok'] != true) return null;
+    final rawList = json['departments'];
+    if (rawList is! List) return null;
+    try {
+      return rawList
+          .whereType<Map>()
+          .map(
+            (e) => DivipolaDepartment.fromJson(Map<String, dynamic>.from(e)),
+          )
+          .where((d) => d.code.isNotEmpty && d.name.isNotEmpty)
+          .toList(growable: false);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Obtiene el catálogo de municipios DIVIPOLA (`GET /api/divipola/municipalities`).
+  Future<List<DivipolaMunicipality>?> fetchMunicipalities({
+    String? departmentCode,
+    bool onlyWithPlaces = false,
+  }) async {
+    final params = <String, String>{
+      if (departmentCode != null && departmentCode.trim().isNotEmpty)
+        'department_code': departmentCode.trim(),
+      if (onlyWithPlaces) 'only_with_places': '1',
+    };
+    final json = await _getJson(
+      '/api/divipola/municipalities',
+      queryParameters: params.isEmpty ? null : params,
+    );
+    if (json == null || json['ok'] != true) return null;
+    final rawList = json['municipalities'];
+    if (rawList is! List) return null;
+    try {
+      return rawList
+          .whereType<Map>()
+          .map(
+            (e) => DivipolaMunicipality.fromJson(Map<String, dynamic>.from(e)),
+          )
+          .where(
+            (m) =>
+                m.code.isNotEmpty &&
+                m.departmentCode.isNotEmpty &&
+                m.name.isNotEmpty,
+          )
+          .toList(growable: false);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Obtiene la lista ordenada de marcas de motocicletas (`GET /api/brands`).
+  Future<List<MotorcycleBrand>?> fetchBrands() async {
+    final json = await _getJson('/api/brands');
+    if (json == null || json['ok'] != true) return null;
+    final rawList = json['brands'];
+    if (rawList is! List) return null;
+    try {
+      return rawList
+          .whereType<Map>()
+          .map((e) => MotorcycleBrand.fromJson(Map<String, dynamic>.from(e)))
+          .where((b) => b.name.isNotEmpty)
+          .toList(growable: false);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Registra una nueva marca en el catálogo compartido de forma idempotente (`POST /api/brands`).
+  Future<MotorcycleBrand?> createBrand(String name) async {
+    final clean = name.trim();
+    if (clean.length < 2) return null;
+    final json = await _postJson('/api/brands', {'name': clean});
+    if (json == null || json['ok'] != true) return null;
+    final rawBrand = json['brand'];
+    if (rawBrand is! Map) return null;
+    try {
+      final brand = MotorcycleBrand.fromJson(
+        Map<String, dynamic>.from(rawBrand),
+      );
+      return brand.name.isNotEmpty ? brand : null;
     } catch (_) {
       return null;
     }
@@ -780,6 +987,12 @@ class EstelaApiClient {
 DateTime? _parseIsoDate(dynamic raw) {
   if (raw is! String || raw.trim().isEmpty) return null;
   return DateTime.tryParse(raw.trim());
+}
+
+String? _trimOrNull(dynamic raw) {
+  if (raw == null) return null;
+  final str = raw.toString().trim();
+  return str.isEmpty ? null : str;
 }
 
 bool _asBool(dynamic raw, {required bool defaultValue}) {

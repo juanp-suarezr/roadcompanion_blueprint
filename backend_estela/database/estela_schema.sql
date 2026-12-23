@@ -115,6 +115,8 @@ CREATE TABLE IF NOT EXISTS `motorcycles` (
   `brand` VARCHAR(80) NOT NULL DEFAULT 'Royal Enfield',
   `brand_preset` ENUM('royal_enfield', 'other') NOT NULL DEFAULT 'royal_enfield',
   `model_name` VARCHAR(100) NOT NULL DEFAULT 'Meteor 350',
+  `color` VARCHAR(60) NULL DEFAULT NULL,
+  `model_year` SMALLINT UNSIGNED NULL DEFAULT NULL,
   `plate_number` VARCHAR(24) NULL DEFAULT NULL,
   `tank_capacity_liters` DECIMAL(6,2) NOT NULL DEFAULT 15.00,
   `has_first_service` TINYINT(1) NOT NULL DEFAULT 1,
@@ -303,6 +305,8 @@ CREATE TABLE IF NOT EXISTS `places` (
   `address` VARCHAR(255) NULL DEFAULT NULL,
   `city` VARCHAR(100) NULL DEFAULT NULL,
   `department` VARCHAR(100) NULL DEFAULT NULL,
+  `department_code` CHAR(2) NULL DEFAULT NULL,
+  `municipality_code` CHAR(5) NULL DEFAULT NULL,
   `country_code` CHAR(2) NOT NULL DEFAULT 'CO',
   `latitude` DECIMAL(10,7) NULL DEFAULT NULL,
   `longitude` DECIMAL(10,7) NULL DEFAULT NULL,
@@ -326,10 +330,78 @@ CREATE TABLE IF NOT EXISTS `places` (
   KEY `idx_places_lat_lng` (`latitude`, `longitude`),
   KEY `idx_places_category_status` (`category`, `status`),
   KEY `idx_places_city` (`city`),
+  KEY `idx_places_department_code` (`department_code`),
+  KEY `idx_places_municipality_code` (`municipality_code`),
   KEY `idx_places_ally` (`is_verified_ally`, `ally_tier`),
   CONSTRAINT `fk_places_submitted_by`
     FOREIGN KEY (`submitted_by_user_id`) REFERENCES `users` (`id`)
     ON DELETE SET NULL ON UPDATE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ----------------------------------------------------------------------------
+-- 11. MOTORCYCLE_BRANDS — Catálogo parametrizable de marcas de motocicletas
+-- ----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS `motorcycle_brands` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `name` VARCHAR(80) NOT NULL,
+  `slug` VARCHAR(96) NOT NULL,
+  `is_verified` TINYINT(1) NOT NULL DEFAULT 0,
+  `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_motorcycle_brands_slug` (`slug`),
+  KEY `idx_motorcycle_brands_name` (`name`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+INSERT INTO `motorcycle_brands` (`name`, `slug`, `is_verified`) VALUES
+  ('Royal Enfield', 'royal-enfield', 1),
+  ('Yamaha', 'yamaha', 1),
+  ('Honda', 'honda', 1),
+  ('Suzuki', 'suzuki', 1),
+  ('Kawasaki', 'kawasaki', 1),
+  ('KTM', 'ktm', 1),
+  ('Auteco', 'auteco', 1),
+  ('Bajaj', 'bajaj', 1),
+  ('TVS', 'tvs', 1),
+  ('AKT', 'akt', 1),
+  ('Victory', 'victory', 1),
+  ('Hero', 'hero', 1),
+  ('Harley-Davidson', 'harley-davidson', 1),
+  ('BMW Motorrad', 'bmw-motorrad', 1),
+  ('Ducati', 'ducati', 1),
+  ('Triumph', 'triumph', 1),
+  ('Benelli', 'benelli', 1),
+  ('CFMOTO', 'cfmoto', 1),
+  ('Husqvarna', 'husqvarna', 1),
+  ('Aprilia', 'aprilia', 1),
+  ('Vespa', 'vespa', 1),
+  ('Kymco', 'kymco', 1)
+ON DUPLICATE KEY UPDATE
+  `name` = VALUES(`name`),
+  `is_verified` = GREATEST(`is_verified`, VALUES(`is_verified`));
+
+-- ----------------------------------------------------------------------------
+-- 12. DEPARTMENTS & MUNICIPALITIES — Catálogo DIVIPOLA Colombia (DANE)
+-- ----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS `departments` (
+  `code` CHAR(2) NOT NULL,
+  `name` VARCHAR(100) NOT NULL,
+  `slug` VARCHAR(100) NOT NULL,
+  PRIMARY KEY (`code`),
+  UNIQUE KEY `uq_departments_slug` (`slug`),
+  KEY `idx_departments_name` (`name`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `municipalities` (
+  `code` CHAR(5) NOT NULL,
+  `department_code` CHAR(2) NOT NULL,
+  `name` VARCHAR(120) NOT NULL,
+  `slug` VARCHAR(120) NOT NULL,
+  PRIMARY KEY (`code`),
+  KEY `idx_municipalities_dept_name` (`department_code`, `name`),
+  KEY `idx_municipalities_slug` (`slug`),
+  CONSTRAINT `fk_municipalities_department`
+    FOREIGN KEY (`department_code`) REFERENCES `departments` (`code`)
+    ON DELETE RESTRICT ON UPDATE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ============================================================================
