@@ -748,6 +748,24 @@ void main() {
 
         expect(tracker.isRecording, isFalse);
         expect(find.text('Iniciar tramo manual'), findsOneWidget);
+
+        // Conectar Tripper BLE -> inicia automáticamente sin pulsar "Iniciar tramo manual"
+        bleCtrl.add(TripperConnectionState.connected);
+        await tester.pump(const Duration(milliseconds: 50));
+        await tester.pumpAndSettle();
+
+        expect(tracker.isRecording, isTrue);
+        expect(tracker.isAutoRecordingWithTripper, isTrue);
+        expect(find.text('Iniciar tramo manual'), findsNothing);
+        expect(
+          find.text('Auto-activo con tu Tripper · No necesitas iniciar el tramo'),
+          findsOneWidget,
+        );
+
+        await tester.ensureVisible(find.text('Finalizar tramo'));
+        await tester.tap(find.text('Finalizar tramo'));
+        await tester.pump(const Duration(milliseconds: 50));
+        await tester.pumpAndSettle();
       },
     );
   });

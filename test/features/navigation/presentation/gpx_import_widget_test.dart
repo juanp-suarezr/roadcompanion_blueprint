@@ -59,7 +59,9 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // Navegar a NavigationScreen desde HomeScreen
+    // Navegar a NavigationScreen desde HomeScreen vía "Planificador y mapa"
+    await tester.tap(find.text('Planificador y mapa'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Navegación interna'));
     await tester.pumpAndSettle();
   }

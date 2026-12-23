@@ -13,6 +13,7 @@ import '../../../navigation/domain/services/tripper_ble_service.dart';
 import '../../../navigation/infrastructure/services/flutter_blue_plus_tripper_service.dart';
 import '../../domain/services/fuel_analytics_service.dart';
 import '../../domain/services/trip_distance_tracker.dart';
+import '../../../settings/presentation/motorcycle_screen.dart';
 
 /// Tablero dark-tech en vivo **Cockpit / Solo Tripper** sin mapa.
 ///
@@ -140,6 +141,17 @@ class _SoloCockpitScreenState extends State<SoloCockpitScreen> {
     );
   }
 
+  void _openMotorcycleScreen() {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => MotorcycleScreen(
+          analyticsService: _analytics,
+          maintenanceService: _maintenance,
+        ),
+      ),
+    );
+  }
+
   Future<void> _onToggleTrip() async {
     if (!_tripTracker.hasTrackingAccess) {
       _openPaywall();
@@ -210,7 +222,9 @@ class _SoloCockpitScreenState extends State<SoloCockpitScreen> {
               modeLabel: modeLabel,
               isRecording: isRecording,
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: 12),
+            _buildOdometerHeaderBar(),
+            const SizedBox(height: 14),
             _buildSpeedAndMotionHero(
               speedKmh: speedKmh,
               motionState: motionState,
@@ -219,6 +233,7 @@ class _SoloCockpitScreenState extends State<SoloCockpitScreen> {
             _buildActiveTripCard(
               hasTripAccess: hasTripAccess,
               isRecording: isRecording,
+              isBleConnected: isBleConnected,
             ),
             const SizedBox(height: 16),
             _buildBikeStatusCard(
@@ -319,6 +334,77 @@ class _SoloCockpitScreenState extends State<SoloCockpitScreen> {
     );
   }
 
+  Widget _buildOdometerHeaderBar() {
+    final odoKm = _analytics.estimatedOdometerKm;
+
+    return InkWell(
+      onTap: _openMotorcycleScreen,
+      borderRadius: BorderRadius.circular(14),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        decoration: BoxDecoration(
+          color: AppColors.stormNavy,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(
+            color: AppColors.cyanLuminous.withValues(alpha: 0.4),
+          ),
+        ),
+        child: Row(
+          children: [
+            const Icon(
+              Icons.speed_rounded,
+              color: AppColors.cyanLuminous,
+              size: 20,
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Odómetro estimado',
+                    style: TextStyle(
+                      color: AppColors.secondaryTextDark,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  Text(
+                    '${odoKm.toStringAsFixed(1)} km',
+                    style: const TextStyle(
+                      color: AppColors.whiteSurface,
+                      fontSize: 18,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  'Motocicleta',
+                  style: TextStyle(
+                    color: AppColors.silver,
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                SizedBox(width: 2),
+                Icon(
+                  Icons.chevron_right_rounded,
+                  color: AppColors.silver,
+                  size: 16,
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildSpeedAndMotionHero({
     required double speedKmh,
     required TripMotionState motionState,
@@ -405,10 +491,16 @@ class _SoloCockpitScreenState extends State<SoloCockpitScreen> {
   Widget _buildActiveTripCard({
     required bool hasTripAccess,
     required bool isRecording,
+    required bool isBleConnected,
   }) {
     final distanceKm = _tripTracker.activeDistanceKm;
     final durationStr = _formatDuration(_tripTracker.activeDurationSeconds);
     final diagnosticText = _buildGpsDiagnosticLine();
+    final isAutoTripper =
+        isRecording &&
+        isBleConnected &&
+        !_tripTracker.isInGracePeriod &&
+        !_tripTracker.isManualTrip;
 
     return Container(
       padding: const EdgeInsets.all(16),
@@ -445,6 +537,39 @@ class _SoloCockpitScreenState extends State<SoloCockpitScreen> {
               ),
             ],
           ),
+          if (isAutoTripper) ...[
+            const SizedBox(height: 10),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              decoration: BoxDecoration(
+                color: const Color(0xFF4CD97B).withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(
+                  color: const Color(0xFF4CD97B).withValues(alpha: 0.45),
+                ),
+              ),
+              child: const Row(
+                children: [
+                  Icon(
+                    Icons.bluetooth_connected_rounded,
+                    color: Color(0xFF4CD97B),
+                    size: 17,
+                  ),
+                  SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Auto-activo con tu Tripper · No necesitas iniciar el tramo',
+                      style: TextStyle(
+                        color: Color(0xFF4CD97B),
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
           if (diagnosticText != null) ...[
             const SizedBox(height: 10),
             Text(
@@ -475,6 +600,25 @@ class _SoloCockpitScreenState extends State<SoloCockpitScreen> {
                 style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
               ),
               onPressed: _openPaywall,
+            )
+          else if (isAutoTripper)
+            OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(
+                foregroundColor: const Color(0xFFFF6B6B),
+                side: BorderSide(
+                  color: const Color(0xFFFF6B6B).withValues(alpha: 0.55),
+                ),
+                padding: const EdgeInsets.symmetric(vertical: 13),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+              ),
+              icon: const Icon(Icons.stop_circle_outlined, size: 19),
+              label: const Text(
+                'Finalizar tramo',
+                style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
+              ),
+              onPressed: _onToggleTrip,
             )
           else
             ElevatedButton.icon(
@@ -514,7 +658,6 @@ class _SoloCockpitScreenState extends State<SoloCockpitScreen> {
     required bool hasAnalyticsAccess,
     required MaintenanceEvaluation? nextMaintenance,
   }) {
-    final odoKm = _analytics.estimatedOdometerKm;
     final rangeKm = _analytics.estimatedRangeKm;
 
     return Container(
@@ -525,7 +668,7 @@ class _SoloCockpitScreenState extends State<SoloCockpitScreen> {
         border: Border.all(color: const Color(0xFF223C54)),
       ),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
             'ESTADO DE LA MOTO',
@@ -535,77 +678,69 @@ class _SoloCockpitScreenState extends State<SoloCockpitScreen> {
             ),
           ),
           const SizedBox(height: 12),
-          Row(
-            children: [
-              Expanded(
-                child: _buildCompactMetric(
-                  label: 'Odómetro estimado',
-                  value: '${odoKm.toStringAsFixed(1)} km',
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: hasAnalyticsAccess
-                    ? _buildCompactMetric(
-                        label: 'Autonomía estimada',
-                        value: rangeKm != null
-                            ? '~${rangeKm.toStringAsFixed(0)} km'
-                            : 'Sin cálculo',
-                      )
-                    : InkWell(
-                        onTap: _openPaywall,
-                        borderRadius: BorderRadius.circular(10),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 10,
-                          ),
-                          decoration: BoxDecoration(
-                            color: AppColors.nightBlue.withValues(alpha: 0.7),
-                            borderRadius: BorderRadius.circular(10),
-                            border: Border.all(
-                              color: AppColors.cyanLuminous.withValues(
-                                alpha: 0.35,
-                              ),
-                            ),
-                          ),
-                          child: const Column(
+          hasAnalyticsAccess
+              ? _buildCompactMetric(
+                  label: 'Autonomía estimada',
+                  value: rangeKm != null
+                      ? '~${rangeKm.toStringAsFixed(0)} km'
+                      : 'Sin cálculo',
+                )
+              : InkWell(
+                  onTap: _openPaywall,
+                  borderRadius: BorderRadius.circular(10),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 10,
+                    ),
+                    decoration: BoxDecoration(
+                      color: AppColors.nightBlue.withValues(alpha: 0.7),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                        color: AppColors.cyanLuminous.withValues(alpha: 0.35),
+                      ),
+                    ),
+                    child: const Row(
+                      children: [
+                        Icon(
+                          Icons.lock_outline_rounded,
+                          color: AppColors.cyanLuminous,
+                          size: 16,
+                        ),
+                        SizedBox(width: 8),
+                        Expanded(
+                          child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Row(
-                                children: [
-                                  Icon(
-                                    Icons.lock_outline_rounded,
-                                    color: AppColors.cyanLuminous,
-                                    size: 13,
-                                  ),
-                                  SizedBox(width: 4),
-                                  Text(
-                                    'Autonomía · Pro',
-                                    style: TextStyle(
-                                      color: AppColors.cyanLuminous,
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
-                                ],
+                              Text(
+                                'Autonomía · Pro',
+                                style: TextStyle(
+                                  color: AppColors.cyanLuminous,
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w700,
+                                ),
                               ),
-                              SizedBox(height: 3),
+                              SizedBox(height: 2),
                               Text(
                                 'Ver Estela Pro',
                                 style: TextStyle(
                                   color: AppColors.whiteSurface,
-                                  fontSize: 13,
+                                  fontSize: 13.5,
                                   fontWeight: FontWeight.w800,
                                 ),
                               ),
                             ],
                           ),
                         ),
-                      ),
-              ),
-            ],
-          ),
+                        Icon(
+                          Icons.chevron_right_rounded,
+                          color: AppColors.cyanLuminous,
+                          size: 18,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
           const SizedBox(height: 12),
           if (nextMaintenance != null)
             _buildNextMaintenanceBar(nextMaintenance)

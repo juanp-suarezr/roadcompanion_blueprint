@@ -11,7 +11,7 @@ import '../../domain/entities/trip_session.dart';
 import '../../domain/services/fuel_analytics_service.dart';
 import '../../domain/services/fuel_tracker_service.dart';
 import '../../domain/services/trip_distance_tracker.dart';
-import '../widgets/adjust_odometer_sheet.dart';
+import '../../../settings/presentation/motorcycle_screen.dart';
 
 /// Pantalla de registro y consulta de tanqueadas de combustible (`fuel_tracker`)
 /// y tramos automáticos registrados con el Tripper Pod (`trip_sessions`).
@@ -107,21 +107,12 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
     );
   }
 
-  Future<void> _openAdjustOdometerSheet() async {
-    final anchor = await showAdjustOdometerSheet(
-      context,
-      analyticsService: _analytics,
+  void _openMotorcycleScreen() {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => MotorcycleScreen(analyticsService: _analytics),
+      ),
     );
-    if (anchor != null && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            'Odómetro actualizado a ${anchor.odometerKm.toStringAsFixed(1)} km.',
-          ),
-          backgroundColor: AppColors.deepBlue,
-        ),
-      );
-    }
   }
 
   Future<void> _openAddFuelSheet() async {
@@ -145,9 +136,7 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
   @override
   Widget build(BuildContext context) {
     final consumption = _service.latestConsumption;
-    final latestOdo = _service.latestOdometerKm;
     final visibleLogs = _service.visibleLogs;
-    final hiddenCount = _service.hiddenLogsCount;
 
     return Scaffold(
       backgroundColor: AppColors.nightBlue,
@@ -174,17 +163,14 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
         child: ListView(
           padding: const EdgeInsets.fromLTRB(20, 16, 20, 96),
           children: [
+            _buildOdometerCard(),
+            const SizedBox(height: 14),
             _buildSummaryCard(
               consumption: consumption,
-              latestOdometerKm: latestOdo,
               totalCount: _service.totalLogsCount,
             ),
             const SizedBox(height: 14),
             _buildAnalyticsAndRangeCard(),
-            if (hiddenCount > 0) ...[
-              const SizedBox(height: 14),
-              _buildHiddenLogsProBanner(hiddenCount),
-            ],
             const SizedBox(height: 20),
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -196,11 +182,9 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
                     letterSpacing: 1.1,
                   ),
                 ),
-                Text(
-                  _service.hasUnlimitedHistory
-                      ? 'Historial ilimitado'
-                      : 'Gratis: máx. ${FuelTrackerService.freeMaxVisibleLogs} / ${FuelTrackerService.freeMaxHistoryDays} días',
-                  style: const TextStyle(
+                const Text(
+                  'Tanqueos ilimitados',
+                  style: TextStyle(
                     color: AppColors.cyanLuminous,
                     fontSize: 11.5,
                     fontWeight: FontWeight.w700,
@@ -224,13 +208,12 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
     );
   }
 
-  Widget _buildSummaryCard({
-    required FuelConsumptionSummary? consumption,
-    required double? latestOdometerKm,
-    required int totalCount,
-  }) {
+  Widget _buildOdometerCard() {
+    final estimatedOdo = _analytics.estimatedOdometerKm;
+    final extraTripsKm = _analytics.tripsDistanceSinceLastFuelKm;
+
     return Container(
-      padding: const EdgeInsets.all(18),
+      padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         gradient: LinearGradient(
           colors: [
@@ -242,26 +225,122 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
         ),
         borderRadius: BorderRadius.circular(16),
         border: Border.all(
-          color: AppColors.cyanLuminous.withValues(alpha: 0.4),
+          color: AppColors.cyanLuminous.withValues(alpha: 0.45),
           width: 1.2,
         ),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Expanded(
+                child: Text(
+                  'ODÓMETRO ESTIMADO ACTUAL',
+                  style: AppTypography.badgeLabel.copyWith(
+                    color: AppColors.cyanLuminous,
+                    letterSpacing: 1.1,
+                  ),
+                ),
+              ),
+              InkWell(
+                onTap: _openMotorcycleScreen,
+                borderRadius: BorderRadius.circular(8),
+                child: const Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        'Motocicleta',
+                        style: TextStyle(
+                          color: AppColors.silver,
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      SizedBox(width: 2),
+                      Icon(
+                        Icons.chevron_right_rounded,
+                        color: AppColors.silver,
+                        size: 16,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
           Text(
-            'ÚLTIMO CONSUMO REAL',
-            style: AppTypography.badgeLabel.copyWith(
-              color: AppColors.cyanLuminous,
-              letterSpacing: 1.1,
+            '${estimatedOdo.toStringAsFixed(1)} km',
+            style: const TextStyle(
+              color: AppColors.whiteSurface,
+              fontSize: 28,
+              fontWeight: FontWeight.w800,
             ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            extraTripsKm > 0
+                ? 'Incluye +${extraTripsKm.toStringAsFixed(1)} km en tramos registrados. Ajusta tu odómetro desde Motocicleta.'
+                : 'Solo lectura · Ajusta el kilometraje real desde Motocicleta.',
+            style: const TextStyle(
+              color: AppColors.silver,
+              fontSize: 12,
+              height: 1.3,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSummaryCard({
+    required FuelConsumptionSummary? consumption,
+    required int totalCount,
+  }) {
+    final avg = _analytics.averageConsumption;
+    final monthly = _analytics.monthlySpend;
+    final currency = _analytics.preferredCurrency;
+
+    return Container(
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: AppColors.stormNavy,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: const Color(0xFF223C54)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                'ÚLTIMO CONSUMO REAL',
+                style: AppTypography.badgeLabel.copyWith(
+                  color: AppColors.cyanLuminous,
+                  letterSpacing: 1.1,
+                ),
+              ),
+              Text(
+                '$totalCount ${totalCount == 1 ? "tanqueada" : "tanqueadas"}',
+                style: const TextStyle(
+                  color: AppColors.silver,
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ],
           ),
           const SizedBox(height: 6),
           Text(
             consumption != null ? consumption.formatted : 'Sin cálculo aún',
             style: const TextStyle(
               color: AppColors.whiteSurface,
-              fontSize: 28,
+              fontSize: 26,
               fontWeight: FontWeight.w800,
             ),
           ),
@@ -281,38 +360,18 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
             children: [
               Expanded(
                 child: _buildMetricBox(
-                  label: 'Odómetro actual',
-                  value: latestOdometerKm != null ||
-                          _analytics.estimatedOdometerKm > 0
-                      ? '${_analytics.estimatedOdometerKm.toStringAsFixed(1)} km'
-                      : '—',
+                  label: 'Consumo promedio',
+                  value: avg != null ? avg.formatted : '—',
                 ),
               ),
               const SizedBox(width: 10),
               Expanded(
                 child: _buildMetricBox(
-                  label: 'Tanqueadas',
-                  value: '$totalCount',
+                  label: 'Gasto del mes',
+                  value: '${monthly.toStringAsFixed(0)} $currency',
                 ),
               ),
             ],
-          ),
-          const SizedBox(height: 10),
-          Align(
-            alignment: Alignment.centerRight,
-            child: TextButton.icon(
-              style: TextButton.styleFrom(
-                foregroundColor: AppColors.cyanLuminous,
-                visualDensity: VisualDensity.compact,
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-              ),
-              icon: const Icon(Icons.edit_road_rounded, size: 16),
-              label: const Text(
-                'Ajustar odómetro',
-                style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12),
-              ),
-              onPressed: _openAdjustOdometerSheet,
-            ),
           ),
         ],
       ),
@@ -353,8 +412,6 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
 
   Widget _buildAnalyticsAndRangeCard() {
     final hasAnalytics = _analytics.hasAnalyticsAccess;
-    final estimatedOdo = _analytics.estimatedOdometerKm;
-    final extraTripsKm = _analytics.tripsDistanceSinceLastFuelKm;
 
     if (!hasAnalytics) {
       return Container(
@@ -374,11 +431,11 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
               size: 22,
             ),
             const SizedBox(width: 10),
-            Expanded(
+            const Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text(
+                  Text(
                     'Analítica y Autonomía · Estela Pro',
                     style: TextStyle(
                       color: AppColors.whiteSurface,
@@ -386,10 +443,10 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
                       fontWeight: FontWeight.w800,
                     ),
                   ),
-                  const SizedBox(height: 2),
+                  SizedBox(height: 2),
                   Text(
-                    'Odómetro est.: ${estimatedOdo.toStringAsFixed(1)} km · Desbloquea predicción de autonomía, costo/km y alertas de eficiencia.',
-                    style: const TextStyle(
+                    'Desbloquea autonomía estimada restante, alerta de caída de rendimiento (> 15 %) y costo/km.',
+                    style: TextStyle(
                       color: AppColors.silver,
                       fontSize: 11.5,
                       height: 1.3,
@@ -418,10 +475,8 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
       );
     }
 
-    final avg = _analytics.averageConsumption;
     final rangeKm = _analytics.estimatedRangeKm;
     final costKm = _analytics.costPerKm;
-    final monthly = _analytics.monthlySpend;
     final currency = _analytics.preferredCurrency;
     final hasDrop = _analytics.hasEfficiencyDropAlert;
 
@@ -480,30 +535,10 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
             children: [
               Expanded(
                 child: _buildMetricBox(
-                  label: extraTripsKm > 0
-                      ? 'Odómetro est. (+${extraTripsKm.toStringAsFixed(1)} km)'
-                      : 'Odómetro estimado',
-                  value: '${estimatedOdo.toStringAsFixed(1)} km',
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: _buildMetricBox(
                   label: 'Autonomía restante',
                   value: rangeKm != null
                       ? '~${rangeKm.toStringAsFixed(0)} km'
                       : '—',
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          Row(
-            children: [
-              Expanded(
-                child: _buildMetricBox(
-                  label: 'Promedio (3 pares)',
-                  value: avg != null ? avg.formatted : '—',
                 ),
               ),
               const SizedBox(width: 10),
@@ -516,11 +551,6 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
                 ),
               ),
             ],
-          ),
-          const SizedBox(height: 10),
-          _buildMetricBox(
-            label: 'Gasto acumulado del mes',
-            value: '${monthly.toStringAsFixed(0)} $currency',
           ),
           if (hasDrop) ...[
             const SizedBox(height: 10),
@@ -606,51 +636,6 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
     if (updated != null) {
       await _analytics.setTankCapacity(updated, unit: FuelLog.unitLiters);
     }
-  }
-
-  Widget _buildHiddenLogsProBanner(int hiddenCount) {
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: AppColors.electricBlue.withValues(alpha: 0.14),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(
-          color: AppColors.cyanLuminous.withValues(alpha: 0.45),
-        ),
-      ),
-      child: Row(
-        children: [
-          const Icon(
-            Icons.workspace_premium_rounded,
-            color: AppColors.cyanLuminous,
-            size: 22,
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Text(
-              'Tienes $hiddenCount ${hiddenCount == 1 ? "registro anterior guardado" : "registros anteriores guardados"} protegido${hiddenCount == 1 ? "" : "s"} con Estela Pro. Tus datos nunca se borran.',
-              style: const TextStyle(
-                color: AppColors.whiteSurface,
-                fontSize: 12,
-                height: 1.35,
-              ),
-            ),
-          ),
-          const SizedBox(width: 8),
-          TextButton(
-            style: TextButton.styleFrom(
-              foregroundColor: AppColors.cyanLuminous,
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-            ),
-            onPressed: _openPaywall,
-            child: const Text(
-              'Estela Pro',
-              style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5),
-            ),
-          ),
-        ],
-      ),
-    );
   }
 
   Widget _buildEmptyState() {
@@ -1064,6 +1049,7 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
   Widget _buildLiveTripCard({String? diagnosticSummary}) {
     final modeLabel = _tripTracker.activeMode.displayLabel;
     final inGrace = _tripTracker.isInGracePeriod;
+    final isAutoTripper = _tripTracker.isAutoRecordingWithTripper;
     final distanceStr = '${_tripTracker.activeDistanceKm.toStringAsFixed(2)} km';
 
     return Container(
@@ -1085,7 +1071,9 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
               Icon(
                 inGrace
                     ? Icons.pause_circle_outline_rounded
-                    : Icons.sensors_rounded,
+                    : (isAutoTripper
+                          ? Icons.bluetooth_connected_rounded
+                          : Icons.sensors_rounded),
                 color: inGrace
                     ? AppColors.primaryGold
                     : const Color(0xFF4CD97B),
@@ -1110,10 +1098,17 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
                     Text(
                       inGrace
                           ? '$distanceStr acumulados · $modeLabel'
-                          : 'Grabando automáticamente · $modeLabel',
-                      style: const TextStyle(
-                        color: AppColors.silver,
+                          : (isAutoTripper
+                                ? 'Auto-activo con tu Tripper · No necesitas iniciar el tramo'
+                                : 'Tramo manual en curso · $modeLabel'),
+                      style: TextStyle(
+                        color: isAutoTripper
+                            ? const Color(0xFF4CD97B)
+                            : AppColors.silver,
                         fontSize: 11.5,
+                        fontWeight: isAutoTripper
+                            ? FontWeight.w700
+                            : FontWeight.normal,
                       ),
                     ),
                   ],

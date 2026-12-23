@@ -133,12 +133,19 @@ class TripperQuickReconnectCard extends StatelessWidget {
 }
 
 /// Sección autónoma para [HomeScreen] que muestra [TripperQuickReconnectCard]
-/// únicamente cuando existe un [PairedTripperDevice] guardado, está desconectado
-/// y el Bluetooth del teléfono está encendido.
+/// cuando existe un [PairedTripperDevice] guardado, está desconectado y el
+/// Bluetooth del teléfono está encendido. Si se proporciona [fallbackBanner],
+/// lo muestra únicamente cuando la tarjeta de reconexión rápida NO es visible,
+/// evitando duplicar dos tarjetas Bluetooth seguidas.
 class HomeTripperQuickReconnectSection extends StatefulWidget {
   final TripperReconnectionCoordinator? coordinator;
+  final Widget? fallbackBanner;
 
-  const HomeTripperQuickReconnectSection({super.key, this.coordinator});
+  const HomeTripperQuickReconnectSection({
+    super.key,
+    this.coordinator,
+    this.fallbackBanner,
+  });
 
   @override
   State<HomeTripperQuickReconnectSection> createState() =>
@@ -206,11 +213,12 @@ class _HomeTripperQuickReconnectSectionState
   Widget build(BuildContext context) {
     final device = _coordinator.primaryDevice;
     if (device == null || _coordinator.isConnected || !_isBluetoothOn) {
-      return const SizedBox.shrink();
+      return widget.fallbackBanner ?? const SizedBox.shrink();
     }
 
+    final topPadding = widget.fallbackBanner != null ? 0.0 : 12.0;
     return Padding(
-      padding: const EdgeInsets.only(top: 12.0),
+      padding: EdgeInsets.only(top: topPadding),
       child: TripperQuickReconnectCard(
         device: device,
         isConnecting: _coordinator.isConnecting,

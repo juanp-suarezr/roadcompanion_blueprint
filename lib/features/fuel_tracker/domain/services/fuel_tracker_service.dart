@@ -1,6 +1,5 @@
 import 'package:flutter/foundation.dart';
 
-import '../../../entitlements/domain/entities/feature_key.dart';
 import '../../../entitlements/domain/services/entitlement_service.dart';
 import '../../infrastructure/repositories/shared_preferences_fuel_log_repository.dart';
 import '../entities/fuel_log.dart';
@@ -51,7 +50,6 @@ class FuelTrackerService extends ChangeNotifier {
 
   final FuelLogRepository _repository;
   final EntitlementService _entitlementService;
-  final DateTime Function() _clock;
 
   List<FuelLog> _logs = const [];
   bool _initialized = false;
@@ -62,8 +60,7 @@ class FuelTrackerService extends ChangeNotifier {
     required EntitlementService entitlementService,
     DateTime Function()? clock,
   }) : _repository = repository,
-       _entitlementService = entitlementService,
-       _clock = clock ?? DateTime.now {
+       _entitlementService = entitlementService {
     _entitlementService.addListener(_onEntitlementChanged);
   }
 
@@ -80,29 +77,15 @@ class FuelTrackerService extends ChangeNotifier {
   double? get latestOdometerKm =>
       _logs.isNotEmpty ? _logs.first.odometerKm : null;
 
-  /// Indica si el usuario cuenta con historial ilimitado (Trial / Pro / Plus).
-  bool get hasUnlimitedHistory =>
-      _entitlementService.hasAccess(FeatureKey.unlimitedFuelHistory);
+  /// El historial básico de tanqueadas es ilimitado para todos los planes (Gratis y Pro).
+  bool get hasUnlimitedHistory => true;
 
-  /// Historial visible según el nivel de acceso del usuario:
-  /// - Con `unlimitedFuelHistory`: todos los registros del más reciente al más antiguo.
-  /// - En plan Gratis: solo registros de los últimos 30 días, máximo 5 registros.
-  List<FuelLog> get visibleLogs {
-    if (hasUnlimitedHistory) {
-      return List<FuelLog>.unmodifiable(_logs);
-    }
+  /// Historial visible de tanqueadas ordenado del más reciente al más antiguo
+  /// (sin límite artificial en plan Gratis).
+  List<FuelLog> get visibleLogs => List<FuelLog>.unmodifiable(_logs);
 
-    final cutoff = _clock().subtract(const Duration(days: freeMaxHistoryDays));
-    final recent = _logs
-        .where((log) => !log.timestamp.isBefore(cutoff))
-        .take(freeMaxVisibleLogs)
-        .toList();
-    return List<FuelLog>.unmodifiable(recent);
-  }
-
-  /// Cantidad de registros guardados en el dispositivo pero ocultos en el plan Gratis.
-  int get hiddenLogsCount =>
-      (_logs.length - visibleLogs.length).clamp(0, _logs.length);
+  /// Cantidad de registros ocultos (siempre 0 al ofrecer tanqueos ilimitados en Gratis y Pro).
+  int get hiddenLogsCount => 0;
 
   /// Calcula el último consumo real (`km/gal` o `km/L` según la unidad del registro
   /// más reciente) entre los dos tanqueos completos (`isFullTank == true`) más recientes.

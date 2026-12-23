@@ -214,7 +214,7 @@ void main() {
     );
 
     test(
-      'Plan Gratis limita visibleLogs a 5 registros / 30 días y conserva todos los datos al pasar a Trial o Pro',
+      'Plan Gratis permite historial ilimitado de tanqueadas sin ocultar registros antiguos',
       () async {
         // 6 registros recientes (últimos 10 días) + 2 antiguos (> 30 días) = 8 totales
         await service.addLog(
@@ -248,21 +248,18 @@ void main() {
           );
         }
 
-        // En plan Gratis: solo 5 recientes visibles, 3 ocultos (2 antiguos + 1 excedente del tope de 5)
+        // En plan Gratis: todos los registros son visibles sin límite artificial
+        expect(service.hasUnlimitedHistory, isTrue);
         expect(service.totalLogsCount, equals(8));
-        expect(service.visibleLogs.length, equals(5));
-        expect(service.hiddenLogsCount, equals(3));
+        expect(service.visibleLogs.length, equals(8));
+        expect(service.hiddenLogsCount, equals(0));
         expect(service.visibleLogs.first.id, equals('recent_6'));
+        expect(service.visibleLogs.last.id, equals('old_1'));
 
-        // Activar Trial -> se desbloquean los 8 registros sin pérdida de datos
+        // En Trial y Pro se mantienen igualmente todos visibles
         await entitlementService.startTrial();
         expect(service.visibleLogs.length, equals(8));
         expect(service.hiddenLogsCount, equals(0));
-
-        // Expirar Trial y activar Pro -> siguen visibles los 8 registros
-        await entitlementService.revokeProToFree();
-        expect(service.visibleLogs.length, equals(5));
-        expect(service.hiddenLogsCount, equals(3));
 
         await entitlementService.grantPro();
         expect(service.visibleLogs.length, equals(8));
@@ -342,7 +339,68 @@ void main() {
         expect(find.text('Terpel El Cable'), findsOneWidget);
         expect(find.text('12450.0 km'), findsWidgets);
         expect(find.text('2.50 gal'), findsOneWidget);
-        expect(find.text('38500 COP'), findsOneWidget);
+        expect(find.text('38500 COP'), findsWidgets);
+      },
+    );
+
+    testWidgets(
+      'FuelTrackerScreen muestra odómetro en solo lectura (sin botón Editar) y navega a Motocicleta para editarlo',
+      (tester) async {
+        SharedPreferences.setMockInitialValues({});
+        tester.view.physicalSize = const Size(1080, 2400);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        final now = DateTime(2026, 12, 17, 20, 0);
+        final entitlementService = EntitlementService(
+          repository: _InMemoryEntitlementRepo(),
+          clock: () => now,
+        );
+        await entitlementService.initialize();
+
+        final fuelService = FuelTrackerService(
+          repository: _InMemoryFuelRepo(),
+          entitlementService: entitlementService,
+          clock: () => now,
+        );
+        await fuelService.initialize();
+        addTearDown(() {
+          fuelService.dispose();
+          entitlementService.dispose();
+        });
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: FuelTrackerScreen(fuelTrackerService: fuelService),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Ya no existe botón "Editar" en Combustible (edición centralizada en Motocicleta)
+        expect(find.byKey(const Key('fuel_edit_odometer_button')), findsNothing);
+        expect(find.text('Editar'), findsNothing);
+        expect(find.text('Motocicleta'), findsOneWidget);
+
+        // Navegar a Motocicleta y editar odómetro desde allí sin bloqueo PRO
+        await tester.tap(find.text('Motocicleta'));
+        await tester.pumpAndSettle();
+
+        final editBtn = find.byKey(
+          const Key('motorcycle_edit_odometer_button'),
+        );
+        expect(editBtn, findsOneWidget);
+        await tester.tap(editBtn);
+        await tester.pumpAndSettle();
+
+        expect(find.text('Ajustar odómetro real'), findsOneWidget);
+        await tester.enterText(find.byType(TextField).first, '4321');
+        await tester.tap(find.text('Guardar odómetro'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('4321.0 km'), findsOneWidget);
       },
     );
   });

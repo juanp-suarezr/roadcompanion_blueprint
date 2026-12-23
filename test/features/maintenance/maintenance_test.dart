@@ -11,6 +11,7 @@ import 'package:road_companion/features/maintenance/domain/repositories/maintena
 import 'package:road_companion/features/maintenance/domain/services/maintenance_service.dart';
 import 'package:road_companion/features/maintenance/infrastructure/repositories/shared_preferences_maintenance_repository.dart';
 import 'package:road_companion/features/maintenance/presentation/screens/maintenance_screen.dart';
+import 'package:road_companion/features/settings/presentation/motorcycle_screen.dart';
 
 class _InMemoryEntitlementRepo implements EntitlementRepository {
   EntitlementSnapshot? _snapshot;
@@ -225,6 +226,14 @@ void main() {
         expect(find.text('Mantenimiento'), findsOneWidget);
         expect(find.text('1200.0 km'), findsOneWidget);
 
+        // En Mantenimiento tanto el odómetro como el perfil son solo lectura (sin botón Editar)
+        expect(
+          find.byKey(const Key('maintenance_edit_odometer_button')),
+          findsNothing,
+        );
+        expect(find.text('Editar'), findsNothing);
+        expect(find.text('Cambiar en Motocicleta'), findsOneWidget);
+
         // Agregar 2 plantillas en 1 toque
         await tester.tap(find.text('Revisión 500 km'));
         await tester.pumpAndSettle();
@@ -350,6 +359,82 @@ void main() {
         );
         expect(oil.intervalKm, equals(2500.0));
         expect(oil.nextDueKm, equals(4020.0));
+      },
+    );
+
+    testWidgets(
+      '6. MotorcycleScreen centraliza Editar odómetro y edición de MotoProfile (Royal Enfield Meteor y Otra moto)',
+      (tester) async {
+        SharedPreferences.setMockInitialValues({});
+        tester.view.physicalSize = const Size(1080, 2400);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        await tester.pumpWidget(
+          MaterialApp(home: MotorcycleScreen(maintenanceService: service)),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('Motocicleta'), findsOneWidget);
+        expect(find.text('ODÓMETRO ACTUAL'), findsOneWidget);
+
+        // Botón Editar odómetro abre AdjustOdometerSheet
+        final editOdoBtn = find.byKey(
+          const Key('motorcycle_edit_odometer_button'),
+        );
+        expect(editOdoBtn, findsOneWidget);
+        await tester.tap(editOdoBtn);
+        await tester.pumpAndSettle();
+        expect(find.text('Ajustar odómetro real'), findsOneWidget);
+        Navigator.of(tester.element(find.text('Ajustar odómetro real'))).pop();
+        await tester.pumpAndSettle();
+
+        // Seleccionar preset Royal Enfield Meteor muestra resumen 500 -> 5000 km
+        expect(find.text('Royal Enfield Meteor'), findsOneWidget);
+        await tester.tap(find.byKey(const Key('preset_royal_enfield')));
+        await tester.pumpAndSettle();
+        expect(
+          find.textContaining('1.ª revisión: 500 km → cada 5000 km'),
+          findsOneWidget,
+        );
+
+        // Cambiar a "Otra moto" expande campos parametrizables y persiste el perfil
+        await tester.tap(find.byKey(const Key('preset_other_moto')));
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const Key('moto_profile_recurring_field')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('moto_profile_chain_field')),
+          findsOneWidget,
+        );
+
+        await tester.enterText(
+          find.byKey(const Key('moto_profile_model_field')),
+          'Yamaha MT-03',
+        );
+        await tester.enterText(
+          find.byKey(const Key('moto_profile_recurring_field')),
+          '3500',
+        );
+        await tester.enterText(
+          find.byKey(const Key('moto_profile_chain_field')),
+          '600',
+        );
+        await tester.tap(
+          find.byKey(const Key('motorcycle_save_profile_button')),
+        );
+        await tester.pumpAndSettle();
+
+        expect(service.motoProfile.brandPreset, equals(MotoBrandPreset.other));
+        expect(service.motoProfile.modelName, equals('Yamaha MT-03'));
+        expect(service.motoProfile.recurringServiceIntervalKm, equals(3500.0));
+        expect(service.motoProfile.chainIntervalKm, equals(600.0));
       },
     );
   });

@@ -407,8 +407,13 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        // En Gratis: vista previa bloqueada
+        // En Gratis: consumo básico y gasto del mes son visibles; solo autonomía/alerta quedan bajo Pro
+        expect(find.text('Consumo promedio'), findsOneWidget);
+        expect(find.text('30.0 km/L'), findsWidgets);
+        expect(find.text('Gasto del mes'), findsOneWidget);
+        expect(find.text('80000 COP'), findsOneWidget);
         expect(find.text('Analítica y Autonomía · Estela Pro'), findsOneWidget);
+        expect(find.text('~450 km'), findsNothing);
 
         // Activar Pro -> muestra tarjeta completa de Analítica y Autonomía
         await entitlementService.grantPro();

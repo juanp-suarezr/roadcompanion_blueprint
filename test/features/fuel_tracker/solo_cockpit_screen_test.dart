@@ -243,6 +243,29 @@ void main() {
         expect(find.text('Autonomía · Pro'), findsOneWidget);
         expect(find.text('Iniciar tramo'), findsNothing);
         expect(fx.locationProvider.streamStartCalls, equals(0));
+
+        // Odómetro en Cockpit es solo lectura (sin botón Editar) y navega a Motocicleta
+        expect(
+          find.byKey(const Key('cockpit_edit_odometer_button')),
+          findsNothing,
+        );
+        expect(find.text('Editar'), findsNothing);
+        expect(find.text('Motocicleta'), findsOneWidget);
+
+        await tester.tap(find.text('Motocicleta'));
+        await tester.pumpAndSettle();
+
+        final editBtn = find.byKey(
+          const Key('motorcycle_edit_odometer_button'),
+        );
+        expect(editBtn, findsOneWidget);
+        await tester.tap(editBtn);
+        await tester.pumpAndSettle();
+        expect(find.text('Ajustar odómetro real'), findsOneWidget);
+        await tester.enterText(find.byType(TextField).first, '1525');
+        await tester.tap(find.text('Guardar odómetro'));
+        await tester.pumpAndSettle();
+        expect(find.text('1525.0 km'), findsOneWidget);
       },
     );
 
@@ -317,6 +340,11 @@ void main() {
 
         expect(find.text('Tripper conectado'), findsOneWidget);
         expect(find.text('Solo Tripper'), findsOneWidget);
+        expect(
+          find.text('Auto-activo con tu Tripper · No necesitas iniciar el tramo'),
+          findsOneWidget,
+        );
+        expect(find.text('Iniciar tramo'), findsNothing);
         expect(find.text('Tensión de cadena'), findsOneWidget);
         expect(find.text('~450 km'), findsOneWidget);
 

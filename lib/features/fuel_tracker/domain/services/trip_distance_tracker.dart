@@ -222,6 +222,17 @@ class TripDistanceTracker extends ChangeNotifier {
   bool get isRecording => _isRecording;
   bool get isInGracePeriod => _inGracePeriod;
   bool get isManualTrip => _isManualTrip;
+
+  /// Indica si el Tripper Pod BLE se encuentra conectado y listo para navegación.
+  bool get isTripperConnected =>
+      _currentBleStateProvider != null
+      ? _currentBleStateProvider.call().isReadyForNavigation
+      : _lastKnownBleReady;
+
+  /// `true` cuando el tramo en curso se inició y mantiene automáticamente
+  /// gracias a la conexión BLE del Tripper Pod (flujo cero-toques).
+  bool get isAutoRecordingWithTripper =>
+      _isRecording && !_inGracePeriod && isTripperConnected && !_isManualTrip;
   String? get activeTripId => _activeTripId;
   double get activeDistanceKm => _accumulatedMeters / 1000.0;
   double get activeDistanceMeters => _accumulatedMeters;
@@ -370,10 +381,9 @@ class TripDistanceTracker extends ChangeNotifier {
     }
 
     // Si acaba de habilitarse Trial/Pro y ya había un enlace BLE operativo, iniciar tramo.
-    final bleReady =
-        _currentBleStateProvider?.call().isReadyForNavigation ??
-        _lastKnownBleReady;
+    final bleReady = isTripperConnected;
     if (bleReady && !_isRecording && !_startingTrip) {
+      _lastKnownBleReady = true;
       unawaited(_startNewTrip());
     } else {
       notifyListeners();
@@ -384,8 +394,10 @@ class TripDistanceTracker extends ChangeNotifier {
     if (_isDisposed) return;
 
     if (state.isReadyForNavigation) {
+      final wasBleReady = _lastKnownBleReady;
       _lastKnownBleReady = true;
       if (!hasTrackingAccess) {
+        if (!wasBleReady) notifyListeners();
         return;
       }
 
@@ -398,6 +410,7 @@ class TripDistanceTracker extends ChangeNotifier {
         if (_isExternalNavigationActiveProvider?.call() ?? false) {
           notifyExternalNavigationActive();
         }
+        if (!wasBleReady) notifyListeners();
         return;
       }
 
@@ -409,10 +422,13 @@ class TripDistanceTracker extends ChangeNotifier {
         state == TripperConnectionState.idle ||
         state == TripperConnectionState.bluetoothDisabled ||
         state == TripperConnectionState.error) {
+      final wasBleReady = _lastKnownBleReady;
       _lastKnownBleReady = false;
       // Si el usuario inició el tramo manualmente, conserva el control hasta pulsar "Finalizar tramo".
       if (_isRecording && !_inGracePeriod && !_isManualTrip) {
         _enterGracePeriod();
+      } else if (wasBleReady) {
+        notifyListeners();
       }
     }
   }
