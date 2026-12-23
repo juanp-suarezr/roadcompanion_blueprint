@@ -1,0 +1,673 @@
+import 'dart:async';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import '../../../../app/theme/app_colors.dart';
+import '../../../../app/theme/app_typography.dart';
+import '../../../../core/network/estela_api_client.dart';
+import '../../domain/services/places_directory_service.dart';
+
+/// Pantalla **Directorio Motero / Aliados** (Recomendaciones Entremoteros).
+///
+/// Funciona con caché offline en `SharedPreferences`, filtros por ciudad y categoría
+/// (incluyendo `Grúa`), buscador instantáneo y botones de acción rápida
+/// (`Llamar`, `WhatsApp`, `Abrir mapa`, `Sitio web`).
+class PlacesDirectoryScreen extends StatefulWidget {
+  final PlacesDirectoryService? directoryService;
+  final Future<bool> Function(String url)? urlOpener;
+
+  const PlacesDirectoryScreen({
+    super.key,
+    this.directoryService,
+    this.urlOpener,
+  });
+
+  @override
+  State<PlacesDirectoryScreen> createState() => _PlacesDirectoryScreenState();
+}
+
+class _PlacesDirectoryScreenState extends State<PlacesDirectoryScreen> {
+  static const MethodChannel _controlChannel = MethodChannel(
+    'es.estela/bridge_controls',
+  );
+
+  late final PlacesDirectoryService _service;
+  final TextEditingController _searchCtrl = TextEditingController();
+
+  @override
+  void initState() {
+    super.initState();
+    _service = widget.directoryService ?? PlacesDirectoryService.instance;
+    _searchCtrl.text = _service.searchQuery;
+    _service.addListener(_onServiceChanged);
+    if (!_service.isInitialized) {
+      unawaited(_service.initialize());
+    }
+  }
+
+  void _onServiceChanged() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    _service.removeListener(_onServiceChanged);
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _launchExternalUrl(String url, {String? fallbackCopy}) async {
+    bool opened = false;
+    try {
+      if (widget.urlOpener != null) {
+        opened = await widget.urlOpener!(url);
+      } else {
+        final result = await _controlChannel.invokeMethod<bool>('launchUrl', {
+          'url': url,
+        });
+        opened = result ?? false;
+      }
+    } catch (_) {
+      opened = false;
+    }
+
+    if (!opened && mounted) {
+      final copyText = fallbackCopy ?? url;
+      try {
+        await Clipboard.setData(ClipboardData(text: copyText));
+      } catch (_) {}
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('No se pudo abrir el enlace. Copiado: $copyText'),
+          backgroundColor: AppColors.deepBlue,
+        ),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final filtered = _service.filteredPlaces;
+    final cities = _service.availableCities;
+    final hasActiveFilters =
+        _service.selectedCity != null ||
+        _service.selectedCategory != null ||
+        _service.searchQuery.trim().isNotEmpty;
+
+    return Scaffold(
+      backgroundColor: AppColors.nightBlue,
+      appBar: AppBar(
+        backgroundColor: AppColors.stormNavy,
+        foregroundColor: AppColors.whiteSurface,
+        elevation: 0,
+        title: const Text(
+          'Directorio Motero',
+          style: TextStyle(fontWeight: FontWeight.w800),
+        ),
+        actions: [
+          IconButton(
+            tooltip: 'Actualizar directorio',
+            icon: _service.isLoading
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: AppColors.cyanLuminous,
+                    ),
+                  )
+                : const Icon(Icons.refresh_rounded),
+            onPressed: _service.isLoading ? null : () => unawaited(_service.refresh()),
+          ),
+        ],
+      ),
+      body: SafeArea(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            // Buscador + filtros compactos
+            Container(
+              color: AppColors.stormNavy.withValues(alpha: 0.7),
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  TextField(
+                    key: const Key('places_search_field'),
+                    controller: _searchCtrl,
+                    style: const TextStyle(color: AppColors.whiteSurface),
+                    onChanged: _service.setSearchQuery,
+                    decoration: InputDecoration(
+                      hintText: 'Buscar taller, ciudad, Royal Enfield, hotel...',
+                      hintStyle: const TextStyle(
+                        color: AppColors.secondaryTextDark,
+                        fontSize: 13,
+                      ),
+                      prefixIcon: const Icon(
+                        Icons.search_rounded,
+                        color: AppColors.cyanLuminous,
+                        size: 20,
+                      ),
+                      suffixIcon: _searchCtrl.text.isNotEmpty
+                          ? IconButton(
+                              tooltip: 'Limpiar búsqueda',
+                              icon: const Icon(
+                                Icons.close_rounded,
+                                color: AppColors.silver,
+                                size: 18,
+                              ),
+                              onPressed: () {
+                                _searchCtrl.clear();
+                                _service.setSearchQuery('');
+                              },
+                            )
+                          : null,
+                      filled: true,
+                      fillColor: AppColors.nightBlue.withValues(alpha: 0.8),
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 10,
+                      ),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        borderSide: const BorderSide(color: Color(0xFF2B4B68)),
+                      ),
+                      enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        borderSide: const BorderSide(color: Color(0xFF2B4B68)),
+                      ),
+                      focusedBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        borderSide: const BorderSide(
+                          color: AppColors.cyanLuminous,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  // Chips de categoría (incluye Grúa)
+                  SizedBox(
+                    height: 36,
+                    child: ListView.separated(
+                      scrollDirection: Axis.horizontal,
+                      itemCount: PlacesDirectoryService.categoryOptions.length,
+                      separatorBuilder: (_, _) => const SizedBox(width: 8),
+                      itemBuilder: (context, index) {
+                        final opt =
+                            PlacesDirectoryService.categoryOptions[index];
+                        final selected = _service.selectedCategory == opt.key;
+                        return ChoiceChip(
+                          key: ValueKey('places_cat_${opt.key ?? 'all'}'),
+                          label: Text(
+                            opt.label,
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              color: selected
+                                  ? AppColors.nightBlue
+                                  : AppColors.whiteSurface,
+                            ),
+                          ),
+                          selected: selected,
+                          selectedColor: AppColors.cyanLuminous,
+                          backgroundColor: AppColors.nightBlue,
+                          side: BorderSide(
+                            color: selected
+                                ? AppColors.cyanLuminous
+                                : const Color(0xFF2B4B68),
+                          ),
+                          visualDensity: VisualDensity.compact,
+                          onSelected: (_) => _service.setCategoryFilter(opt.key),
+                        );
+                      },
+                    ),
+                  ),
+                  if (cities.isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    SizedBox(
+                      height: 34,
+                      child: ListView.separated(
+                        scrollDirection: Axis.horizontal,
+                        itemCount: cities.length + 1,
+                        separatorBuilder: (_, _) => const SizedBox(width: 6),
+                        itemBuilder: (context, index) {
+                          final isAll = index == 0;
+                          final city = isAll ? null : cities[index - 1];
+                          final selected = _service.selectedCity == city;
+                          return ChoiceChip(
+                            key: ValueKey(
+                              'places_city_${city ?? 'all'}',
+                            ),
+                            label: Text(
+                              isAll ? 'Todas las ciudades' : city!,
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                                color: selected
+                                    ? AppColors.nightBlue
+                                    : AppColors.silver,
+                              ),
+                            ),
+                            selected: selected,
+                            selectedColor: AppColors.primaryGold,
+                            backgroundColor: AppColors.nightBlue,
+                            side: BorderSide(
+                              color: selected
+                                  ? AppColors.primaryGold
+                                  : const Color(0xFF223C54),
+                            ),
+                            visualDensity: VisualDensity.compact,
+                            onSelected: (_) => _service.setCityFilter(city),
+                          );
+                        },
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+
+            if (_service.statusMessage != null)
+              Container(
+                width: double.infinity,
+                color: AppColors.primaryGold.withValues(alpha: 0.14),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 8,
+                ),
+                child: Row(
+                  children: [
+                    const Icon(
+                      Icons.cloud_off_rounded,
+                      color: AppColors.primaryGold,
+                      size: 16,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        _service.statusMessage!,
+                        style: const TextStyle(
+                          color: AppColors.primaryGold,
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+
+            // Barra de conteo
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    'RECOMENDACIONES ENTREMOTEROS · ${filtered.length}',
+                    style: AppTypography.badgeLabel.copyWith(
+                      color: AppColors.silver,
+                      letterSpacing: 1.0,
+                    ),
+                  ),
+                  if (hasActiveFilters)
+                    InkWell(
+                      onTap: () {
+                        _searchCtrl.clear();
+                        _service.clearFilters();
+                      },
+                      child: const Text(
+                        'Limpiar filtros',
+                        style: TextStyle(
+                          color: AppColors.cyanLuminous,
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+
+            // Lista principal
+            Expanded(
+              child: _service.isLoading && _service.allPlaces.isEmpty
+                  ? const Center(
+                      child: CircularProgressIndicator(
+                        color: AppColors.cyanLuminous,
+                      ),
+                    )
+                  : filtered.isEmpty
+                  ? _buildEmptyState(hasActiveFilters: hasActiveFilters)
+                  : RefreshIndicator(
+                      color: AppColors.cyanLuminous,
+                      onRefresh: _service.refresh,
+                      child: ListView.separated(
+                        padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
+                        itemCount: filtered.length,
+                        separatorBuilder: (_, _) => const SizedBox(height: 12),
+                        itemBuilder: (_, idx) => _buildPlaceCard(filtered[idx]),
+                      ),
+                    ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildEmptyState({required bool hasActiveFilters}) {
+    final isGrua = _service.selectedCategory == 'grua';
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(28),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              isGrua ? Icons.local_shipping_outlined : Icons.storefront_outlined,
+              color: AppColors.cyanLuminous,
+              size: 42,
+            ),
+            const SizedBox(height: 12),
+            Text(
+              isGrua
+                  ? 'Aún no hay servicios de grúa registrados'
+                  : (hasActiveFilters
+                        ? 'Sin resultados para estos filtros'
+                        : 'Directorio vacío'),
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                color: AppColors.whiteSurface,
+                fontSize: 15.5,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              isGrua
+                  ? 'Pronto sumaremos aliados de grúa y asistencia en carretera recomendados por la comunidad.'
+                  : (hasActiveFilters
+                        ? 'Prueba con otra ciudad, categoría o palabra clave.'
+                        : 'Toca actualizar para descargar el directorio comunitario.'),
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                color: AppColors.silver,
+                fontSize: 12.5,
+                height: 1.35,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPlaceCard(DirectoryPlace place) {
+    final catLabel = PlacesDirectoryService.labelForCategory(place.category);
+    final waDigits = place.cleanedWhatsAppDigits;
+    final mapUrl = place.mapUrl;
+    final webUrl = place.infoWebsiteUrl;
+
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: AppColors.stormNavy,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: place.isRoyalEnfieldSpecialist
+              ? AppColors.cyanLuminous.withValues(alpha: 0.4)
+              : const Color(0xFF223C54),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Text(
+                  place.name,
+                  style: const TextStyle(
+                    color: AppColors.whiteSurface,
+                    fontSize: 15,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: AppColors.cyanLuminous.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Text(
+                  catLabel,
+                  style: const TextStyle(
+                    color: AppColors.cyanLuminous,
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              if (place.city != null && place.city!.isNotEmpty)
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(
+                      Icons.location_on_outlined,
+                      size: 14,
+                      color: AppColors.primaryGold,
+                    ),
+                    const SizedBox(width: 3),
+                    Text(
+                      place.city!,
+                      style: const TextStyle(
+                        color: AppColors.primaryGold,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ],
+                ),
+              if (place.isRoyalEnfieldSpecialist)
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 7,
+                    vertical: 2,
+                  ),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFE05A6D).withValues(alpha: 0.16),
+                    borderRadius: BorderRadius.circular(6),
+                    border: Border.all(
+                      color: const Color(0xFFE05A6D).withValues(alpha: 0.45),
+                    ),
+                  ),
+                  child: const Text(
+                    'Especialista RE',
+                    style: TextStyle(
+                      color: Color(0xFFE05A6D),
+                      fontSize: 10,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          if (place.address != null && place.address!.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Text(
+              place.address!,
+              style: const TextStyle(
+                color: AppColors.whiteSurface,
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
+          if (place.description != null && place.description!.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Text(
+              place.description!,
+              style: const TextStyle(
+                color: AppColors.silver,
+                fontSize: 12.5,
+                height: 1.35,
+              ),
+            ),
+          ],
+          if (place.benefitSummary != null &&
+              place.benefitSummary!.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              decoration: BoxDecoration(
+                color: const Color(0xFF4CD97B).withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(
+                  color: const Color(0xFF4CD97B).withValues(alpha: 0.4),
+                ),
+              ),
+              child: Row(
+                children: [
+                  const Icon(
+                    Icons.local_offer_outlined,
+                    size: 14,
+                    color: Color(0xFF4CD97B),
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      place.benefitSummary!,
+                      style: const TextStyle(
+                        color: Color(0xFF4CD97B),
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              if (place.hasPhone)
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: AppColors.cyanLuminous,
+                    side: BorderSide(
+                      color: AppColors.cyanLuminous.withValues(alpha: 0.55),
+                    ),
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 6,
+                    ),
+                  ),
+                  icon: const Icon(Icons.call_outlined, size: 15),
+                  label: const Text(
+                    'Llamar',
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
+                  ),
+                  onPressed: () {
+                    final digits = place.phone!.replaceAll(
+                      RegExp(r'[^0-9+]'),
+                      '',
+                    );
+                    unawaited(
+                      _launchExternalUrl(
+                        'tel:$digits',
+                        fallbackCopy: place.phone,
+                      ),
+                    );
+                  },
+                ),
+              if (waDigits != null)
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: const Color(0xFF4CD97B),
+                    side: BorderSide(
+                      color: const Color(0xFF4CD97B).withValues(alpha: 0.55),
+                    ),
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 6,
+                    ),
+                  ),
+                  icon: const Icon(Icons.chat_outlined, size: 15),
+                  label: const Text(
+                    'WhatsApp',
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
+                  ),
+                  onPressed: () {
+                    unawaited(
+                      _launchExternalUrl(
+                        'https://wa.me/$waDigits',
+                        fallbackCopy: place.phone ?? waDigits,
+                      ),
+                    );
+                  },
+                ),
+              if (mapUrl != null)
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: AppColors.primaryGold,
+                    side: BorderSide(
+                      color: AppColors.primaryGold.withValues(alpha: 0.55),
+                    ),
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 6,
+                    ),
+                  ),
+                  icon: const Icon(Icons.map_outlined, size: 15),
+                  label: const Text(
+                    'Abrir mapa',
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
+                  ),
+                  onPressed: () => unawaited(_launchExternalUrl(mapUrl)),
+                ),
+              if (webUrl != null)
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: AppColors.silver,
+                    side: BorderSide(
+                      color: AppColors.silver.withValues(alpha: 0.45),
+                    ),
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 6,
+                    ),
+                  ),
+                  icon: const Icon(Icons.public_rounded, size: 15),
+                  label: const Text(
+                    'Sitio web',
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
+                  ),
+                  onPressed: () => unawaited(_launchExternalUrl(webUrl)),
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}

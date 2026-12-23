@@ -153,6 +153,7 @@ void main() {
         find.text('Odómetro, perfil e intervalos de revisión'),
         findsOneWidget,
       );
+      expect(find.text('Directorio Motero'), findsOneWidget);
 
       // La tarjeta Combustible no lleva badge PRO
       final combustibleCard = tester.widget<HomeGridCard>(

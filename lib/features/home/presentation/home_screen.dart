@@ -17,6 +17,7 @@ import '../../navigation/presentation/navigation_screen.dart';
 import '../../navigation/presentation/screens/tripper_diagnostic_screen.dart';
 import '../../navigation/presentation/widgets/tripper_quick_reconnect_card.dart';
 import '../../placeholder/presentation/coming_soon_screen.dart';
+import '../../places/presentation/screens/places_directory_screen.dart';
 import '../../settings/presentation/motorcycle_screen.dart';
 import '../../settings/presentation/settings_screen.dart';
 import 'widgets/external_display_banner.dart';
@@ -237,6 +238,14 @@ class HomeScreen extends StatelessWidget {
                     subtitle: 'Odómetro, perfil e intervalos de revisión',
                     onTap: () =>
                         _navigateTo(context, const MotorcycleScreen()),
+                  ),
+                  const SizedBox(height: 10.0),
+                  HomeWideCard(
+                    icon: Icons.storefront_outlined,
+                    title: 'Directorio Motero',
+                    subtitle: 'Talleres, hoteles y aliados recomendados',
+                    onTap: () =>
+                        _navigateTo(context, const PlacesDirectoryScreen()),
                   ),
                   const SizedBox(height: 20.0),
 

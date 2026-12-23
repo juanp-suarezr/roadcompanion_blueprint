@@ -323,20 +323,22 @@ Descarga los registros actualizados del usuario (para respaldo inicial al cambia
 
 ---
 
-## 6. `GET /api/places` (Aliados Estela v2)
+## 6. `GET /api/places` (Directorio Motero y Aliados Estela)
 
-Busca puntos de interés y aliados verificados ordenados por cercanía (fórmula Haversine en SQL con pre-filtro de bounding box).
+Consulta negocios y aliados verificados con soporte de **directorio sin coordenadas** (`city`, `category`, `q`) o **búsqueda por cercanía** cuando se incluyen `lat` y `lng`.
 
 ### Query Params
-- `lat` *(requerido)*: latitud decimal (ej. `5.0689`)
-- `lng` *(requerido)*: longitud decimal (ej. `-75.5174`)
-- `radius_km` *(opcional, default `25`, máx. `200`)*: radio de búsqueda en km
-- `category` *(opcional)*: `workshop`, `cafe`, `club`, `re_dealer`, `tire_shop`, `gas_station`, `viewpoint`, `lodging`, `other`
-- `only_verified` *(opcional, `1` o `0`, default `0`)*: filtra solo aliados verificados
-- `limit` *(opcional, default `50`, máx. `100`)*
+- `city` *(opcional)*: filtro parcial insensible a mayúsculas por ciudad (ej. `Medellín`, `Bogotá`, `Pasto`)
+- `category` *(opcional)*: `taller`, `repuestos`, `lubricantes`, `lavadero`, `app_servicios`, `hotel`, `restaurante`, `grua` (además de categorías v2: `workshop`, `cafe`, `club`, `re_dealer`, `tire_shop`, `gas_station`, `viewpoint`, `lodging`, `other`)
+- `q` *(opcional)*: búsqueda libre en nombre, descripción, ciudad, departamento o dirección
+- `lat` y `lng` *(opcionales en pareja)*: si se envían ambos, filtra negocios georreferenciados por radio Haversine
+- `radius_km` *(opcional con `lat`/`lng`, default `25`, máx. `200`)*
+- `only_verified` *(opcional, `1` o `0`, default `0`)*
+- `only_re` *(opcional, `1` o `0`, default `0`)*: solo especialistas Royal Enfield
+- `limit` *(opcional, default `100`, máx. `200`)*
 
 ### Ejemplo Request
-`GET /api/places?lat=5.0689&lng=-75.5174&radius_km=30&category=workshop`
+`GET /api/places?city=Medell%C3%ADn&category=taller&q=Royal`
 
 ### Response `200 OK`
 ```json

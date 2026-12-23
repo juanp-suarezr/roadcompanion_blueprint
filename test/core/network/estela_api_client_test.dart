@@ -379,6 +379,8 @@ void main() {
           300,
           scrollable: find.byType(Scrollable).first,
         );
+        await tester.ensureVisible(testBtn);
+        await tester.pumpAndSettle();
 
         expect(find.text('Nube y respaldo (Estela API)'), findsOneWidget);
         expect(

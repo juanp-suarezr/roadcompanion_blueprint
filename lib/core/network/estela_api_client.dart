@@ -332,6 +332,196 @@ class SyncPullResponse {
   }
 }
 
+/// Negocio o aliado comunitario del directorio (`GET /api/places`).
+class DirectoryPlace {
+  final int id;
+  final String? slug;
+  final String name;
+  final String category;
+  final String? description;
+  final String? address;
+  final String? city;
+  final String? department;
+  final String countryCode;
+  final double? latitude;
+  final double? longitude;
+  final double? distanceKm;
+  final String? phone;
+  final String? whatsapp;
+  final String? websiteUrl;
+  final String? instagramHandle;
+  final String? openingHours;
+  final bool isRoyalEnfieldSpecialist;
+  final bool isVerifiedAlly;
+  final String allyTier;
+  final String? benefitSummary;
+  final double ratingAvg;
+  final int ratingCount;
+
+  const DirectoryPlace({
+    required this.id,
+    this.slug,
+    required this.name,
+    required this.category,
+    this.description,
+    this.address,
+    this.city,
+    this.department,
+    this.countryCode = 'CO',
+    this.latitude,
+    this.longitude,
+    this.distanceKm,
+    this.phone,
+    this.whatsapp,
+    this.websiteUrl,
+    this.instagramHandle,
+    this.openingHours,
+    this.isRoyalEnfieldSpecialist = false,
+    this.isVerifiedAlly = false,
+    this.allyTier = 'community',
+    this.benefitSummary,
+    this.ratingAvg = 0.0,
+    this.ratingCount = 0,
+  });
+
+  bool get hasPhone => phone != null && phone!.trim().isNotEmpty;
+
+  String? get cleanedWhatsAppDigits {
+    final raw = (whatsapp?.trim().isNotEmpty == true ? whatsapp : phone)?.trim();
+    if (raw == null || raw.isEmpty) return null;
+    final digits = raw.replaceAll(RegExp(r'[^0-9]'), '');
+    if (digits.isEmpty) return null;
+    if (digits.length == 10 && countryCode.toUpperCase() == 'CO') {
+      return '57$digits';
+    }
+    return digits;
+  }
+
+  bool get hasWhatsApp => cleanedWhatsAppDigits != null;
+
+  bool get isMapWebsite {
+    final url = websiteUrl?.toLowerCase() ?? '';
+    return url.contains('maps.app.goo.gl') ||
+        url.contains('google.com/maps') ||
+        url.contains('goo.gl/maps');
+  }
+
+  /// URL directa de mapa (URL de Google Maps guardada o generada desde lat/lng).
+  String? get mapUrl {
+    if (isMapWebsite) return websiteUrl!.trim();
+    if (latitude != null && longitude != null) {
+      return 'https://www.google.com/maps/search/?api=1&query=$latitude,$longitude';
+    }
+    return null;
+  }
+
+  bool get hasMapUrl => mapUrl != null;
+
+  /// URL web informativa (cuando `websiteUrl` no es un enlace de mapa).
+  String? get infoWebsiteUrl {
+    final url = websiteUrl?.trim();
+    if (url == null || url.isEmpty || isMapWebsite) return null;
+    return url;
+  }
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'slug': slug,
+    'name': name,
+    'category': category,
+    'description': description,
+    'address': address,
+    'city': city,
+    'department': department,
+    'country_code': countryCode,
+    'latitude': latitude,
+    'longitude': longitude,
+    'distance_km': distanceKm,
+    'phone': phone,
+    'whatsapp': whatsapp,
+    'website_url': websiteUrl,
+    'instagram_handle': instagramHandle,
+    'opening_hours': openingHours,
+    'is_royal_enfield_specialist': isRoyalEnfieldSpecialist,
+    'is_verified_ally': isVerifiedAlly,
+    'ally_tier': allyTier,
+    'benefit_summary': benefitSummary,
+    'rating_avg': ratingAvg,
+    'rating_count': ratingCount,
+  };
+
+  factory DirectoryPlace.fromJson(Map<String, dynamic> json) {
+    return DirectoryPlace(
+      id: (json['id'] as num?)?.toInt() ?? 0,
+      slug: (json['slug'] as String?)?.trim(),
+      name: (json['name'] as String? ?? '').trim(),
+      category: (json['category'] as String? ?? 'taller').trim().toLowerCase(),
+      description: (json['description'] as String?)?.trim(),
+      address: (json['address'] as String?)?.trim(),
+      city: (json['city'] as String?)?.trim(),
+      department: (json['department'] as String?)?.trim(),
+      countryCode: (json['country_code'] as String? ?? 'CO').trim(),
+      latitude: (json['latitude'] as num?)?.toDouble(),
+      longitude: (json['longitude'] as num?)?.toDouble(),
+      distanceKm: (json['distance_km'] as num?)?.toDouble(),
+      phone: (json['phone'] as String?)?.trim(),
+      whatsapp: (json['whatsapp'] as String?)?.trim(),
+      websiteUrl: (json['website_url'] as String?)?.trim(),
+      instagramHandle: (json['instagram_handle'] as String?)?.trim(),
+      openingHours: (json['opening_hours'] as String?)?.trim(),
+      isRoyalEnfieldSpecialist: _asBool(
+        json['is_royal_enfield_specialist'],
+        defaultValue: false,
+      ),
+      isVerifiedAlly: _asBool(json['is_verified_ally'], defaultValue: false),
+      allyTier: (json['ally_tier'] as String? ?? 'community').trim(),
+      benefitSummary: (json['benefit_summary'] as String?)?.trim(),
+      ratingAvg: (json['rating_avg'] as num?)?.toDouble() ?? 0.0,
+      ratingCount: (json['rating_count'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
+
+/// Respuesta de `GET /api/places`.
+class PlacesDirectoryResponse {
+  final bool ok;
+  final int count;
+  final List<String> cities;
+  final List<DirectoryPlace> places;
+
+  const PlacesDirectoryResponse({
+    required this.ok,
+    required this.count,
+    this.cities = const [],
+    this.places = const [],
+  });
+
+  factory PlacesDirectoryResponse.fromJson(Map<String, dynamic> json) {
+    final rawPlaces = json['places'];
+    final places = rawPlaces is List
+        ? rawPlaces
+              .whereType<Map>()
+              .map((e) => DirectoryPlace.fromJson(Map<String, dynamic>.from(e)))
+              .toList(growable: false)
+        : const <DirectoryPlace>[];
+
+    final rawCities = json['cities'];
+    final cities = rawCities is List
+        ? rawCities
+              .map((e) => e.toString().trim())
+              .where((s) => s.isNotEmpty)
+              .toList(growable: false)
+        : const <String>[];
+
+    return PlacesDirectoryResponse(
+      ok: json['ok'] == true,
+      count: (json['count'] as num?)?.toInt() ?? places.length,
+      cities: List<String>.unmodifiable(cities),
+      places: List<DirectoryPlace>.unmodifiable(places),
+    );
+  }
+}
+
 /// Cliente HTTP tolerante a fallos para la API REST de Estela.
 ///
 /// Todos los métodos aplican timeouts cortos y capturan errores de red, TLS,
@@ -467,6 +657,41 @@ class EstelaApiClient {
     }
   }
 
+  /// Consulta el directorio de negocios y aliados (`GET /api/places`) con filtros
+  /// opcionales por ciudad, categoría, texto `q` o coordenadas `lat`/`lng`.
+  Future<PlacesDirectoryResponse?> fetchPlaces({
+    String? city,
+    String? category,
+    String? query,
+    double? lat,
+    double? lng,
+    double? radiusKm,
+    bool onlyRoyalEnfield = false,
+    int limit = 100,
+  }) async {
+    final params = <String, String>{
+      'limit': limit.clamp(1, 200).toString(),
+      if (city != null && city.trim().isNotEmpty) 'city': city.trim(),
+      if (category != null && category.trim().isNotEmpty)
+        'category': category.trim().toLowerCase(),
+      if (query != null && query.trim().isNotEmpty) 'q': query.trim(),
+      if (lat != null && lng != null) ...{
+        'lat': lat.toString(),
+        'lng': lng.toString(),
+        if (radiusKm != null) 'radius_km': radiusKm.toString(),
+      },
+      if (onlyRoyalEnfield) 'only_re': '1',
+    };
+
+    final json = await _getJson('/api/places', queryParameters: params);
+    if (json == null) return null;
+    try {
+      return PlacesDirectoryResponse.fromJson(json);
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<Map<String, dynamic>?> _getJson(
     String path, {
     Map<String, String>? queryParameters,
@@ -528,10 +753,14 @@ class EstelaApiClient {
     if (response.statusCode < 200 || response.statusCode >= 300) {
       return null;
     }
-    if (response.body.trim().isEmpty) {
+    if (response.bodyBytes.isEmpty) {
       return null;
     }
-    final decoded = jsonDecode(response.body);
+    final decodedBody = utf8.decode(response.bodyBytes, allowMalformed: true);
+    if (decodedBody.trim().isEmpty) {
+      return null;
+    }
+    final decoded = jsonDecode(decodedBody);
     if (decoded is Map<String, dynamic>) {
       return decoded;
     }
