@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import 'state/app_settings_state.dart';
 import 'theme/app_theme.dart';
+import '../core/network/sync_service.dart';
 import '../features/entitlements/domain/entities/feature_key.dart';
 import '../features/entitlements/domain/services/entitlement_service.dart';
 import '../features/fuel_tracker/domain/services/trip_distance_tracker.dart';
@@ -55,6 +56,7 @@ class _RoadCompanionAppState extends State<RoadCompanionApp> {
       await TripperReconnectionCoordinator.instance.initialize();
       _syncAutoReconnectEntitlement();
       await TripDistanceTracker.instance.initialize();
+      unawaited(SyncService.instance.initialize());
     } catch (_) {
       // Tolerar entornos de prueba sin almacenamiento o plataforma nativa
     }

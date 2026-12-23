@@ -1,0 +1,565 @@
+import 'dart:async';
+import 'dart:convert';
+import 'package:http/http.dart' as http;
+
+import 'api_config.dart';
+
+/// Respuesta de `GET /api/health`.
+class HealthCheckResponse {
+  final bool ok;
+  final String service;
+  final String version;
+  final String env;
+  final String database;
+  final DateTime? serverTimeUtc;
+
+  const HealthCheckResponse({
+    required this.ok,
+    required this.service,
+    required this.version,
+    required this.env,
+    required this.database,
+    this.serverTimeUtc,
+  });
+
+  bool get isHealthy => ok && database == 'connected';
+
+  factory HealthCheckResponse.fromJson(Map<String, dynamic> json) {
+    return HealthCheckResponse(
+      ok: json['ok'] == true,
+      service: (json['service'] as String? ?? 'estela-api').trim(),
+      version: (json['version'] as String? ?? '').trim(),
+      env: (json['env'] as String? ?? '').trim(),
+      database: (json['database'] as String? ?? '').trim(),
+      serverTimeUtc: _parseIsoDate(json['server_time_utc']),
+    );
+  }
+}
+
+/// Configuración remota pública entregada en `app_config` por `POST /api/device/status`.
+class RemoteAppConfig {
+  final bool adsEnabledFree;
+  final bool adsEnabledPro;
+  final String minAppVersion;
+  final String latestAppVersion;
+  final bool forceUpdate;
+  final String betaMessage;
+  final bool betaBannerEnabled;
+  final int trialDays;
+  final int trialTripsLimit;
+  final bool placesV2Enabled;
+
+  const RemoteAppConfig({
+    this.adsEnabledFree = true,
+    this.adsEnabledPro = false,
+    this.minAppVersion = '1.0.0',
+    this.latestAppVersion = '1.0.0',
+    this.forceUpdate = false,
+    this.betaMessage = '',
+    this.betaBannerEnabled = false,
+    this.trialDays = 7,
+    this.trialTripsLimit = 7,
+    this.placesV2Enabled = false,
+  });
+
+  Map<String, dynamic> toJson() => {
+    'ads_enabled_free': adsEnabledFree,
+    'ads_enabled_pro': adsEnabledPro,
+    'min_app_version': minAppVersion,
+    'latest_app_version': latestAppVersion,
+    'force_update': forceUpdate,
+    'beta_message': betaMessage,
+    'beta_banner_enabled': betaBannerEnabled,
+    'trial_days': trialDays,
+    'trial_trips_limit': trialTripsLimit,
+    'places_v2_enabled': placesV2Enabled,
+  };
+
+  factory RemoteAppConfig.fromJson(Map<String, dynamic> json) {
+    return RemoteAppConfig(
+      adsEnabledFree: _asBool(json['ads_enabled_free'], defaultValue: true),
+      adsEnabledPro: _asBool(json['ads_enabled_pro'], defaultValue: false),
+      minAppVersion: (json['min_app_version'] as String? ?? '1.0.0').trim(),
+      latestAppVersion: (json['latest_app_version'] as String? ?? '1.0.0')
+          .trim(),
+      forceUpdate: _asBool(json['force_update'], defaultValue: false),
+      betaMessage: (json['beta_message'] as String? ?? '').trim(),
+      betaBannerEnabled: _asBool(
+        json['beta_banner_enabled'],
+        defaultValue: false,
+      ),
+      trialDays: (json['trial_days'] as num?)?.toInt() ?? 7,
+      trialTripsLimit: (json['trial_trips_limit'] as num?)?.toInt() ?? 7,
+      placesV2Enabled: _asBool(json['places_v2_enabled'], defaultValue: false),
+    );
+  }
+}
+
+/// Estado remoto de suscripción entregado por el servidor (`subscription`).
+class RemoteSubscriptionStatus {
+  final String plan;
+  final String status;
+  final String provider;
+  final String? productId;
+  final DateTime? expiresAt;
+  final Map<String, bool> featureOverrides;
+  final bool? explicitIsPro;
+
+  const RemoteSubscriptionStatus({
+    this.plan = 'free',
+    this.status = 'active',
+    this.provider = 'offline_trial',
+    this.productId,
+    this.expiresAt,
+    this.featureOverrides = const {},
+    this.explicitIsPro,
+  });
+
+  bool get isPro {
+    if (explicitIsPro != null) return explicitIsPro!;
+    return status == 'active' &&
+        (plan == 'pro' || plan == 'plus' || plan == 'trial');
+  }
+
+  Map<String, dynamic> toJson() => {
+    'plan': plan,
+    'status': status,
+    'provider': provider,
+    'product_id': productId,
+    'expires_at': expiresAt?.toUtc().toIso8601String(),
+    'is_pro': isPro,
+    'feature_overrides': featureOverrides,
+  };
+
+  factory RemoteSubscriptionStatus.fromJson(Map<String, dynamic> json) {
+    final overrides = <String, bool>{};
+    final rawOverrides = json['feature_overrides'];
+    if (rawOverrides is Map) {
+      for (final entry in rawOverrides.entries) {
+        if (entry.value is bool) {
+          overrides[entry.key.toString()] = entry.value as bool;
+        }
+      }
+    }
+
+    return RemoteSubscriptionStatus(
+      plan: (json['plan'] as String? ?? 'free').trim(),
+      status: (json['status'] as String? ?? 'active').trim(),
+      provider: (json['provider'] as String? ?? 'offline_trial').trim(),
+      productId: json['product_id'] as String?,
+      expiresAt: _parseIsoDate(json['expires_at']),
+      featureOverrides: Map<String, bool>.unmodifiable(overrides),
+      explicitIsPro: json['is_pro'] is bool ? json['is_pro'] as bool : null,
+    );
+  }
+}
+
+/// Respuesta completa de `POST /api/device/status`.
+class DeviceStatusResponse {
+  final bool ok;
+  final DateTime? serverTimeUtc;
+  final String deviceUuid;
+  final int? linkedUserId;
+  final RemoteSubscriptionStatus subscription;
+  final bool adsEnabled;
+  final RemoteAppConfig appConfig;
+  final bool updateRequired;
+
+  const DeviceStatusResponse({
+    required this.ok,
+    this.serverTimeUtc,
+    required this.deviceUuid,
+    this.linkedUserId,
+    required this.subscription,
+    required this.adsEnabled,
+    required this.appConfig,
+    this.updateRequired = false,
+  });
+
+  Map<String, dynamic> toJson() => {
+    'ok': ok,
+    'server_time_utc': serverTimeUtc?.toUtc().toIso8601String(),
+    'device': {
+      'device_uuid': deviceUuid,
+      'linked_user_id': linkedUserId,
+    },
+    'subscription': subscription.toJson(),
+    'ads': {'enabled': adsEnabled},
+    'app_config': appConfig.toJson(),
+    'update_required': updateRequired,
+  };
+
+  factory DeviceStatusResponse.fromJson(Map<String, dynamic> json) {
+    final deviceMap = json['device'] is Map
+        ? Map<String, dynamic>.from(json['device'] as Map)
+        : const <String, dynamic>{};
+    final subMap = json['subscription'] is Map
+        ? Map<String, dynamic>.from(json['subscription'] as Map)
+        : const <String, dynamic>{};
+    final adsMap = json['ads'] is Map
+        ? Map<String, dynamic>.from(json['ads'] as Map)
+        : const <String, dynamic>{};
+    final cfgMap = json['app_config'] is Map
+        ? Map<String, dynamic>.from(json['app_config'] as Map)
+        : const <String, dynamic>{};
+
+    return DeviceStatusResponse(
+      ok: json['ok'] == true,
+      serverTimeUtc: _parseIsoDate(json['server_time_utc']),
+      deviceUuid: (deviceMap['device_uuid'] as String? ?? '').trim(),
+      linkedUserId: (deviceMap['linked_user_id'] as num?)?.toInt(),
+      subscription: RemoteSubscriptionStatus.fromJson(subMap),
+      adsEnabled: _asBool(adsMap['enabled'], defaultValue: true),
+      appConfig: RemoteAppConfig.fromJson(cfgMap),
+      updateRequired: _asBool(json['update_required'], defaultValue: false),
+    );
+  }
+}
+
+/// Respuesta de `POST /api/auth/google` (preparada para integración de Google Sign-In).
+class GoogleAuthResponse {
+  final bool ok;
+  final String token;
+  final String tokenType;
+  final int expiresIn;
+  final Map<String, dynamic> user;
+  final RemoteSubscriptionStatus subscription;
+  final bool adsEnabled;
+
+  const GoogleAuthResponse({
+    required this.ok,
+    required this.token,
+    this.tokenType = 'Bearer',
+    this.expiresIn = 0,
+    this.user = const {},
+    required this.subscription,
+    this.adsEnabled = false,
+  });
+
+  factory GoogleAuthResponse.fromJson(Map<String, dynamic> json) {
+    final userMap = json['user'] is Map
+        ? Map<String, dynamic>.from(json['user'] as Map)
+        : const <String, dynamic>{};
+    final subMap = json['subscription'] is Map
+        ? Map<String, dynamic>.from(json['subscription'] as Map)
+        : const <String, dynamic>{};
+    final adsMap = json['ads'] is Map
+        ? Map<String, dynamic>.from(json['ads'] as Map)
+        : const <String, dynamic>{};
+
+    return GoogleAuthResponse(
+      ok: json['ok'] == true,
+      token: (json['token'] as String? ?? '').trim(),
+      tokenType: (json['token_type'] as String? ?? 'Bearer').trim(),
+      expiresIn: (json['expires_in'] as num?)?.toInt() ?? 0,
+      user: Map<String, dynamic>.unmodifiable(userMap),
+      subscription: RemoteSubscriptionStatus.fromJson(subMap),
+      adsEnabled: _asBool(adsMap['enabled'], defaultValue: false),
+    );
+  }
+}
+
+/// Respuesta de `POST /api/sync/push`.
+class SyncPushResponse {
+  final bool ok;
+  final DateTime? serverTimeUtc;
+  final Map<String, int> counts;
+  final List<String> warnings;
+
+  const SyncPushResponse({
+    required this.ok,
+    this.serverTimeUtc,
+    this.counts = const {},
+    this.warnings = const [],
+  });
+
+  factory SyncPushResponse.fromJson(Map<String, dynamic> json) {
+    final counts = <String, int>{};
+    if (json['counts'] is Map) {
+      for (final entry in (json['counts'] as Map).entries) {
+        if (entry.value is num) {
+          counts[entry.key.toString()] = (entry.value as num).toInt();
+        }
+      }
+    }
+    final warnings = <String>[];
+    if (json['warnings'] is List) {
+      for (final item in (json['warnings'] as List)) {
+        warnings.add(item.toString());
+      }
+    }
+    return SyncPushResponse(
+      ok: json['ok'] == true,
+      serverTimeUtc: _parseIsoDate(json['server_time_utc']),
+      counts: Map<String, int>.unmodifiable(counts),
+      warnings: List<String>.unmodifiable(warnings),
+    );
+  }
+}
+
+/// Respuesta de `GET /api/sync/pull`.
+class SyncPullResponse {
+  final bool ok;
+  final DateTime? serverTimeUtc;
+  final DateTime? since;
+  final Map<String, List<Map<String, dynamic>>> data;
+
+  const SyncPullResponse({
+    required this.ok,
+    this.serverTimeUtc,
+    this.since,
+    this.data = const {},
+  });
+
+  factory SyncPullResponse.fromJson(Map<String, dynamic> json) {
+    final parsedData = <String, List<Map<String, dynamic>>>{};
+    if (json['data'] is Map) {
+      for (final entry in (json['data'] as Map).entries) {
+        if (entry.value is List) {
+          parsedData[entry.key.toString()] = (entry.value as List)
+              .whereType<Map>()
+              .map((e) => Map<String, dynamic>.from(e))
+              .toList(growable: false);
+        }
+      }
+    }
+    return SyncPullResponse(
+      ok: json['ok'] == true,
+      serverTimeUtc: _parseIsoDate(json['server_time_utc']),
+      since: _parseIsoDate(json['since']),
+      data: Map<String, List<Map<String, dynamic>>>.unmodifiable(parsedData),
+    );
+  }
+}
+
+/// Cliente HTTP tolerante a fallos para la API REST de Estela.
+///
+/// Todos los métodos aplican timeouts cortos y capturan errores de red, TLS,
+/// timeout o formato JSON retornando `null` en lugar de propagar excepciones a la UI.
+class EstelaApiClient {
+  final http.Client _httpClient;
+  final bool _ownsClient;
+  final String baseUrl;
+  final Duration timeout;
+
+  EstelaApiClient({
+    http.Client? httpClient,
+    String? baseUrl,
+    this.timeout = ApiConfig.defaultTimeout,
+  }) : _httpClient = httpClient ?? http.Client(),
+       _ownsClient = httpClient == null,
+       baseUrl = (baseUrl ?? ApiConfig.baseUrl).trim();
+
+  String get hostDisplayName => ApiConfig.hostFromUrl(baseUrl);
+
+  /// Verifica disponibilidad del servidor y conexión MySQL (`GET /api/health`).
+  Future<HealthCheckResponse?> checkHealth() async {
+    final json = await _getJson('/api/health');
+    if (json == null) return null;
+    try {
+      return HealthCheckResponse.fromJson(json);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Consulta `app_config`, anuncios y suscripción vigente para un `device_uuid`
+  /// (`POST /api/device/status`), incluso sin sesión iniciada.
+  Future<DeviceStatusResponse?> fetchDeviceStatus({
+    required String deviceUuid,
+    required String appVersion,
+    String platform = 'android',
+    String? osVersion,
+    String? deviceModel,
+    String? bearerToken,
+  }) async {
+    final payload = <String, dynamic>{
+      'device_uuid': deviceUuid,
+      'platform': platform,
+      'app_version': appVersion,
+      if (osVersion != null && osVersion.isNotEmpty) 'os_version': osVersion,
+      if (deviceModel != null && deviceModel.isNotEmpty)
+        'device_model': deviceModel,
+    };
+
+    final json = await _postJson(
+      '/api/device/status',
+      payload,
+      bearerToken: bearerToken,
+    );
+    if (json == null) return null;
+    try {
+      return DeviceStatusResponse.fromJson(json);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Intercambia un `id_token` de Google Sign-In por un Bearer token de Estela
+  /// vinculando `device_uuid` (`POST /api/auth/google`). Preparado para Tarea 5.
+  Future<GoogleAuthResponse?> authWithGoogle({
+    required String idToken,
+    required String deviceUuid,
+    String platform = 'android',
+    String appVersion = ApiConfig.appVersion,
+    String? osVersion,
+    String? deviceModel,
+  }) async {
+    final payload = <String, dynamic>{
+      'id_token': idToken,
+      'device_uuid': deviceUuid,
+      'platform': platform,
+      'app_version': appVersion,
+      if (osVersion != null && osVersion.isNotEmpty) 'os_version': osVersion,
+      if (deviceModel != null && deviceModel.isNotEmpty)
+        'device_model': deviceModel,
+    };
+
+    final json = await _postJson('/api/auth/google', payload);
+    if (json == null) return null;
+    try {
+      return GoogleAuthResponse.fromJson(json);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Envía cambios locales en lote con upsert idempotente por `local_uuid`
+  /// (`POST /api/sync/push`).
+  Future<SyncPushResponse?> syncPush({
+    required String bearerToken,
+    required Map<String, dynamic> payload,
+  }) async {
+    if (bearerToken.trim().isEmpty) return null;
+    final json = await _postJson(
+      '/api/sync/push',
+      payload,
+      bearerToken: bearerToken,
+    );
+    if (json == null) return null;
+    try {
+      return SyncPushResponse.fromJson(json);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Descarga cambios remotos desde [sinceIso] o respaldo completo si se omite
+  /// (`GET /api/sync/pull`).
+  Future<SyncPullResponse?> syncPull({
+    required String bearerToken,
+    String? sinceIso,
+  }) async {
+    if (bearerToken.trim().isEmpty) return null;
+    final query = (sinceIso != null && sinceIso.trim().isNotEmpty)
+        ? {'since': sinceIso.trim()}
+        : null;
+    final json = await _getJson(
+      '/api/sync/pull',
+      queryParameters: query,
+      bearerToken: bearerToken,
+    );
+    if (json == null) return null;
+    try {
+      return SyncPullResponse.fromJson(json);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<Map<String, dynamic>?> _getJson(
+    String path, {
+    Map<String, String>? queryParameters,
+    String? bearerToken,
+  }) async {
+    try {
+      final uri = ApiConfig.endpoint(
+        path,
+        base: baseUrl,
+        queryParameters: queryParameters,
+      );
+      final response = await _httpClient
+          .get(uri, headers: _buildHeaders(bearerToken: bearerToken))
+          .timeout(timeout);
+      return _decodeSuccessBody(response);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<Map<String, dynamic>?> _postJson(
+    String path,
+    Map<String, dynamic> body, {
+    String? bearerToken,
+  }) async {
+    try {
+      final uri = ApiConfig.endpoint(path, base: baseUrl);
+      final response = await _httpClient
+          .post(
+            uri,
+            headers: _buildHeaders(
+              bearerToken: bearerToken,
+              includeContentType: true,
+            ),
+            body: jsonEncode(body),
+          )
+          .timeout(timeout);
+      return _decodeSuccessBody(response);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Map<String, String> _buildHeaders({
+    String? bearerToken,
+    bool includeContentType = false,
+  }) {
+    final headers = <String, String>{
+      'Accept': 'application/json',
+      if (includeContentType) 'Content-Type': 'application/json; charset=utf-8',
+    };
+    if (bearerToken != null && bearerToken.trim().isNotEmpty) {
+      headers['Authorization'] = 'Bearer ${bearerToken.trim()}';
+    }
+    return headers;
+  }
+
+  Map<String, dynamic>? _decodeSuccessBody(http.Response response) {
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      return null;
+    }
+    if (response.body.trim().isEmpty) {
+      return null;
+    }
+    final decoded = jsonDecode(response.body);
+    if (decoded is Map<String, dynamic>) {
+      return decoded;
+    }
+    if (decoded is Map) {
+      return Map<String, dynamic>.from(decoded);
+    }
+    return null;
+  }
+
+  void dispose() {
+    if (_ownsClient) {
+      _httpClient.close();
+    }
+  }
+}
+
+DateTime? _parseIsoDate(dynamic raw) {
+  if (raw is! String || raw.trim().isEmpty) return null;
+  return DateTime.tryParse(raw.trim());
+}
+
+bool _asBool(dynamic raw, {required bool defaultValue}) {
+  if (raw is bool) return raw;
+  if (raw is num) return raw != 0;
+  if (raw is String) {
+    final norm = raw.trim().toLowerCase();
+    if (norm == '1' || norm == 'true' || norm == 'yes') return true;
+    if (norm == '0' || norm == 'false' || norm == 'no') return false;
+  }
+  return defaultValue;
+}

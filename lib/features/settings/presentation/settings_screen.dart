@@ -1,8 +1,10 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../../app/state/app_settings_state.dart';
 import '../../../app/theme/app_colors.dart';
 import '../../../app/theme/app_typography.dart';
+import '../../../core/network/sync_service.dart';
 import '../../../core/widgets/estela_logo.dart';
 import '../../../core/widgets/app_build_info_widget.dart';
 import '../../../core/widgets/storm_badge.dart';
@@ -21,8 +23,9 @@ import '../../bridge/presentation/screens/bridge_diagnostic_screen.dart';
 /// personalizado de la motocicleta, indicaciones por voz TTS y el estado transparente de dispositivos externos.
 class SettingsScreen extends StatefulWidget {
   final VoiceNavigationService? voiceService;
+  final SyncService? syncService;
 
-  const SettingsScreen({super.key, this.voiceService});
+  const SettingsScreen({super.key, this.voiceService, this.syncService});
 
   @override
   State<SettingsScreen> createState() => _SettingsScreenState();
@@ -33,6 +36,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   late final TextEditingController _modelController;
   late final TextEditingController _customNameController;
   late final VoiceNavigationService _voiceService;
+  late final SyncService _syncService;
   bool _initialized = false;
   bool _isTestingVoice = false;
   String? _voiceTestMessage;
@@ -44,6 +48,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _voiceService.init().then((_) {
       if (mounted) setState(() {});
     });
+    _syncService = widget.syncService ?? SyncService.instance;
+    _syncService.addListener(_onSyncChanged);
+    if (!_syncService.isInitialized) {
+      unawaited(_syncService.initialize(fetchRemoteStatus: false));
+    }
+  }
+
+  void _onSyncChanged() {
+    if (mounted) setState(() {});
   }
 
   @override
@@ -62,6 +75,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   @override
   void dispose() {
+    _syncService.removeListener(_onSyncChanged);
     _brandController.dispose();
     _modelController.dispose();
     _customNameController.dispose();
@@ -586,6 +600,100 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             builder: (_) => const BridgeDiagnosticScreen(),
                           ),
                         ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 24.0),
+
+            // --- SECCIÓN 3B: NUBE Y RESPALDO (ESTELA API) ---
+            _buildSectionHeader(
+              'NUBE Y RESPALDO (ESTELA API)',
+              Icons.cloud_outlined,
+            ),
+            const SizedBox(height: 10.0),
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(16.0),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const Expanded(
+                          child: Text(
+                            'Nube y respaldo (Estela API)',
+                            style: TextStyle(
+                              fontSize: 15.5,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8.0),
+                        StormBadge(
+                          label: _syncService.isServerReachable
+                              ? 'CONECTADO'
+                              : 'MODO LOCAL',
+                          variant: _syncService.isServerReachable
+                              ? StormBadgeVariant.success
+                              : StormBadgeVariant.neutral,
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8.0),
+                    Text(
+                      _syncService.connectionStatusLabel,
+                      style: TextStyle(
+                        fontSize: 13.0,
+                        fontWeight: FontWeight.w600,
+                        color: _syncService.isServerReachable
+                            ? const Color(0xFF4CD97B)
+                            : (isDark
+                                  ? AppColors.secondaryTextDark
+                                  : AppColors.secondaryTextLight),
+                      ),
+                    ),
+                    const SizedBox(height: 4.0),
+                    Text(
+                      'ID dispositivo: ${_syncService.shortDeviceId}',
+                      style: TextStyle(
+                        fontSize: 12.0,
+                        color: isDark
+                            ? AppColors.secondaryTextDark
+                            : AppColors.secondaryTextLight,
+                      ),
+                    ),
+                    const SizedBox(height: 12.0),
+                    SizedBox(
+                      width: double.infinity,
+                      child: OutlinedButton.icon(
+                        key: const Key('settings_test_server_connection_button'),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: AppColors.cyanLuminous,
+                          side: const BorderSide(color: AppColors.cyanLuminous),
+                          padding: const EdgeInsets.symmetric(vertical: 11.0),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(10.0),
+                          ),
+                        ),
+                        icon: Icon(
+                          _syncService.isCheckingConnection
+                              ? Icons.hourglass_top_rounded
+                              : Icons.cloud_done_outlined,
+                          size: 18.0,
+                        ),
+                        label: Text(
+                          _syncService.isCheckingConnection
+                              ? 'Probando conexión...'
+                              : 'Probar conexión',
+                          style: const TextStyle(fontWeight: FontWeight.bold),
+                        ),
+                        onPressed: _syncService.isCheckingConnection
+                            ? null
+                            : () => unawaited(_syncService.testConnection()),
                       ),
                     ),
                   ],
