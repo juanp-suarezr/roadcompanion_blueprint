@@ -72,6 +72,8 @@ class TripSession {
   final double estimatedAvgSpeedKmh;
   final double? odometerStartKm;
   final double? odometerEndKm;
+  final String? title;
+  final String? notes;
 
   const TripSession({
     required this.id,
@@ -85,7 +87,19 @@ class TripSession {
     this.estimatedAvgSpeedKmh = 0.0,
     this.odometerStartKm,
     this.odometerEndKm,
+    this.title,
+    this.notes,
   });
+
+  /// Título legible para mostrar en el historial de Mis viajes.
+  String get displayTitle {
+    final clean = title?.trim();
+    if (clean != null && clean.isNotEmpty) return clean;
+    final hour = startedAt.hour;
+    if (hour >= 5 && hour < 12) return 'Rodada de la mañana';
+    if (hour >= 12 && hour < 18) return 'Rodada de la tarde';
+    return 'Rodada nocturna';
+  }
 
   TripSession copyWith({
     String? id,
@@ -102,6 +116,10 @@ class TripSession {
     bool clearOdometerStartKm = false,
     double? odometerEndKm,
     bool clearOdometerEndKm = false,
+    String? title,
+    bool clearTitle = false,
+    String? notes,
+    bool clearNotes = false,
   }) {
     return TripSession(
       id: id ?? this.id,
@@ -120,6 +138,8 @@ class TripSession {
       odometerEndKm: clearOdometerEndKm
           ? null
           : (odometerEndKm ?? this.odometerEndKm),
+      title: clearTitle ? null : (title ?? this.title),
+      notes: clearNotes ? null : (notes ?? this.notes),
     );
   }
 
@@ -135,11 +155,15 @@ class TripSession {
     'estimatedAvgSpeedKmh': estimatedAvgSpeedKmh,
     'odometerStartKm': odometerStartKm,
     'odometerEndKm': odometerEndKm,
+    if (title != null) 'title': title,
+    if (notes != null) 'notes': notes,
   };
 
   factory TripSession.fromJson(Map<String, dynamic> json) {
     final startedRaw = json['startedAt'] as String?;
     final endedRaw = json['endedAt'] as String?;
+    final titleRaw = (json['title'] as String?)?.trim();
+    final notesRaw = (json['notes'] as String?)?.trim();
     return TripSession(
       id: (json['id'] as String?) ?? '',
       startedAt:
@@ -155,6 +179,8 @@ class TripSession {
           (json['estimatedAvgSpeedKmh'] as num?)?.toDouble() ?? 0.0,
       odometerStartKm: (json['odometerStartKm'] as num?)?.toDouble(),
       odometerEndKm: (json['odometerEndKm'] as num?)?.toDouble(),
+      title: (titleRaw != null && titleRaw.isNotEmpty) ? titleRaw : null,
+      notes: (notesRaw != null && notesRaw.isNotEmpty) ? notesRaw : null,
     );
   }
 
@@ -172,7 +198,9 @@ class TripSession {
         other.pointCount == pointCount &&
         other.estimatedAvgSpeedKmh == estimatedAvgSpeedKmh &&
         other.odometerStartKm == odometerStartKm &&
-        other.odometerEndKm == odometerEndKm;
+        other.odometerEndKm == odometerEndKm &&
+        other.title == title &&
+        other.notes == notes;
   }
 
   @override
@@ -188,5 +216,7 @@ class TripSession {
     estimatedAvgSpeedKmh,
     odometerStartKm,
     odometerEndKm,
+    title,
+    notes,
   );
 }

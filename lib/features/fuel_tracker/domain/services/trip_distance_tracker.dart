@@ -333,6 +333,38 @@ class TripDistanceTracker extends ChangeNotifier {
     return _finalizeActiveTrip();
   }
 
+  /// Actualiza el título y/o notas personalizadas de un viaje guardado por [id].
+  Future<TripSession?> updateSessionDetails(
+    String id, {
+    String? title,
+    String? notes,
+  }) async {
+    if (_isDisposed) return null;
+    TripSession? existing;
+    for (final s in _sessions) {
+      if (s.id == id) {
+        existing = s;
+        break;
+      }
+    }
+    if (existing == null) return null;
+
+    final cleanTitle = title?.trim();
+    final cleanNotes = notes?.trim();
+    final updated = existing.copyWith(
+      title: (cleanTitle != null && cleanTitle.isNotEmpty) ? cleanTitle : null,
+      clearTitle: cleanTitle == null || cleanTitle.isEmpty,
+      notes: (cleanNotes != null && cleanNotes.isNotEmpty) ? cleanNotes : null,
+      clearNotes: cleanNotes == null || cleanNotes.isEmpty,
+    );
+
+    await _repository.save(updated);
+    if (_isDisposed) return updated;
+    _sessions = await _repository.loadAll();
+    if (!_isDisposed) notifyListeners();
+    return updated;
+  }
+
   /// Elimina un tramo guardado por [id].
   Future<void> deleteSession(String id) async {
     if (_isDisposed) return;

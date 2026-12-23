@@ -16,10 +16,10 @@ import '../../navigation/infrastructure/services/tripper_reconnection_coordinato
 import '../../navigation/presentation/navigation_screen.dart';
 import '../../navigation/presentation/screens/tripper_diagnostic_screen.dart';
 import '../../navigation/presentation/widgets/tripper_quick_reconnect_card.dart';
-import '../../placeholder/presentation/coming_soon_screen.dart';
 import '../../places/presentation/screens/places_directory_screen.dart';
 import '../../settings/presentation/motorcycle_screen.dart';
 import '../../settings/presentation/settings_screen.dart';
+import '../../trips/presentation/screens/my_trips_screen.dart';
 import 'widgets/external_display_banner.dart';
 import 'widgets/feature_badge.dart';
 import 'widgets/home_grid_card.dart';
@@ -195,16 +195,9 @@ class HomeScreen extends StatelessWidget {
                   HomeWideCard(
                     icon: Icons.map_outlined,
                     title: 'Mis viajes',
-                    subtitle: 'Historial y bitácora de rutas',
-                    onTap: () => _navigateTo(
-                      context,
-                      const ComingSoonScreen(
-                        title: 'Mis viajes',
-                        description:
-                            'Próximamente podrás registrar, guardar y revivir tus recorridos favoritos con métricas completas de ruta.',
-                        icon: Icons.map_outlined,
-                      ),
-                    ),
+                    subtitle: 'Historial, logros y bitácora de rutas',
+                    onTap: () =>
+                        _navigateTo(context, const MyTripsScreen()),
                   ),
                   const SizedBox(height: 20.0),
 

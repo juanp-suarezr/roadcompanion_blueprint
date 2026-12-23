@@ -6,8 +6,8 @@ import 'package:road_companion/app/state/app_settings_state.dart';
 import 'package:road_companion/features/home/presentation/home_screen.dart';
 import 'package:road_companion/features/navigation/infrastructure/services/navigation_instruction_bridge.dart';
 import 'package:road_companion/features/navigation/presentation/navigation_screen.dart';
-import 'package:road_companion/features/placeholder/presentation/coming_soon_screen.dart';
 import 'package:road_companion/features/settings/presentation/settings_screen.dart';
+import 'package:road_companion/features/trips/presentation/screens/my_trips_screen.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -183,7 +183,7 @@ void main() {
     expect(find.text('Perfil de motocicleta actualizado.'), findsOneWidget);
   });
 
-  testWidgets('Acceso a Mis viajes muestra pantalla informativa Próximamente', (
+  testWidgets('Acceso a Mis viajes abre la pantalla real de historial de viajes', (
     WidgetTester tester,
   ) async {
     await pumpApp(tester);
@@ -193,11 +193,11 @@ void main() {
     await tester.tap(misViajesFinder);
     await tester.pumpAndSettle();
 
-    expect(find.byType(ComingSoonScreen), findsOneWidget);
-    expect(find.text('PRÓXIMAMENTE'), findsOneWidget);
-    expect(find.text('Volver al inicio'), findsOneWidget);
+    expect(find.byType(MyTripsScreen), findsOneWidget);
+    expect(find.text('HISTORIAL DE VIAJES · 0'), findsOneWidget);
+    expect(find.text('LOGROS DE RUTA'), findsOneWidget);
 
-    await tester.tap(find.text('Volver al inicio'));
+    await tester.pageBack();
     await tester.pumpAndSettle();
 
     expect(find.byType(HomeScreen), findsOneWidget);
