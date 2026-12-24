@@ -18,11 +18,13 @@ class AppSettingsState extends ChangeNotifier {
   late List<MotoProfile> _garage;
   late String _activeMotorcycleId;
   late SelectedNavigationSourceType _selectedNavigationSource;
+  late bool _developerModeEnabled;
   int _idCounter = 0;
 
   AppSettingsState(this._service) {
     _themeMode = _service.loadThemeMode();
     _selectedNavigationSource = _service.loadSelectedNavigationSource();
+    _developerModeEnabled = _service.loadDeveloperModeEnabled();
 
     final loadedGarage = _service.loadGarage();
     if (loadedGarage.isNotEmpty) {
@@ -112,6 +114,17 @@ class AppSettingsState extends ChangeNotifier {
   /// Fuente de navegación principal seleccionada (Waze, Google Maps o Interna).
   SelectedNavigationSourceType get selectedNavigationSource =>
       _selectedNavigationSource;
+
+  /// Indica si el Modo desarrollador (herramientas avanzadas de diagnóstico) está activo.
+  bool get developerModeEnabled => _developerModeEnabled;
+
+  /// Activa o desactiva el Modo desarrollador y persiste el cambio.
+  void setDeveloperModeEnabled(bool enabled) {
+    if (_developerModeEnabled == enabled) return;
+    _developerModeEnabled = enabled;
+    notifyListeners();
+    unawaited(_service.saveDeveloperModeEnabled(enabled));
+  }
 
   /// Actualiza y persiste la fuente de navegación seleccionada.
   void setSelectedNavigationSource(SelectedNavigationSourceType source) {

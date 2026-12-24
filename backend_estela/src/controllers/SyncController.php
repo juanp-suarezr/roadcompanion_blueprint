@@ -28,20 +28,22 @@ final class SyncController
                 $stmt = $pdo->prepare(
                     'INSERT INTO motorcycles (
                         local_uuid, user_id, device_id, custom_name, brand, brand_preset, model_name,
-                        plate_number, tank_capacity_liters, has_first_service, first_service_km,
-                        recurring_service_interval_km, chain_interval_km, paired_tripper_mac,
-                        paired_tripper_name, is_primary, deleted_at, client_updated_at
+                        color, model_year, plate_number, tank_capacity_liters, has_first_service,
+                        first_service_km, recurring_service_interval_km, chain_interval_km,
+                        paired_tripper_mac, paired_tripper_name, is_primary, deleted_at, client_updated_at
                      ) VALUES (
                         :local_uuid, :user_id, :device_id, :custom_name, :brand, :brand_preset, :model_name,
-                        :plate_number, :tank_capacity_liters, :has_first_service, :first_service_km,
-                        :recurring_service_interval_km, :chain_interval_km, :paired_tripper_mac,
-                        :paired_tripper_name, :is_primary, :deleted_at, :client_updated_at
+                        :color, :model_year, :plate_number, :tank_capacity_liters, :has_first_service,
+                        :first_service_km, :recurring_service_interval_km, :chain_interval_km,
+                        :paired_tripper_mac, :paired_tripper_name, :is_primary, :deleted_at, :client_updated_at
                      )
                      ON DUPLICATE KEY UPDATE
                         custom_name = IF(user_id = VALUES(user_id) AND VALUES(client_updated_at) >= client_updated_at, VALUES(custom_name), custom_name),
                         brand = IF(user_id = VALUES(user_id) AND VALUES(client_updated_at) >= client_updated_at, VALUES(brand), brand),
                         brand_preset = IF(user_id = VALUES(user_id) AND VALUES(client_updated_at) >= client_updated_at, VALUES(brand_preset), brand_preset),
                         model_name = IF(user_id = VALUES(user_id) AND VALUES(client_updated_at) >= client_updated_at, VALUES(model_name), model_name),
+                        color = IF(user_id = VALUES(user_id) AND VALUES(client_updated_at) >= client_updated_at, VALUES(color), color),
+                        model_year = IF(user_id = VALUES(user_id) AND VALUES(client_updated_at) >= client_updated_at, VALUES(model_year), model_year),
                         plate_number = IF(user_id = VALUES(user_id) AND VALUES(client_updated_at) >= client_updated_at, VALUES(plate_number), plate_number),
                         tank_capacity_liters = IF(user_id = VALUES(user_id) AND VALUES(client_updated_at) >= client_updated_at, VALUES(tank_capacity_liters), tank_capacity_liters),
                         has_first_service = IF(user_id = VALUES(user_id) AND VALUES(client_updated_at) >= client_updated_at, VALUES(has_first_service), has_first_service),
@@ -63,6 +65,13 @@ final class SyncController
                         ? strtoupper(trim((string) $item['paired_tripper_mac']))
                         : null;
                     $preset = ($item['brand_preset'] ?? 'royal_enfield') === 'other' ? 'other' : 'royal_enfield';
+                    $color = isset($item['color']) && trim((string) $item['color']) !== ''
+                        ? substr(trim((string) $item['color']), 0, 60)
+                        : null;
+                    $rawYear = $item['model_year'] ?? null;
+                    $modelYear = (is_numeric($rawYear) && (int) $rawYear >= 1950 && (int) $rawYear <= 2100)
+                        ? (int) $rawYear
+                        : null;
 
                     $stmt->execute([
                         ':local_uuid' => substr(trim((string) $item['local_uuid']), 0, 64),
@@ -72,6 +81,8 @@ final class SyncController
                         ':brand' => substr(trim((string) ($item['brand'] ?? 'Royal Enfield')), 0, 80),
                         ':brand_preset' => $preset,
                         ':model_name' => substr(trim((string) ($item['model_name'] ?? 'Meteor 350')), 0, 100),
+                        ':color' => $color,
+                        ':model_year' => $modelYear,
                         ':plate_number' => isset($item['plate_number']) ? substr(trim((string) $item['plate_number']), 0, 24) : null,
                         ':tank_capacity_liters' => (float) ($item['tank_capacity_liters'] ?? 15.0),
                         ':has_first_service' => !empty($item['has_first_service']) ? 1 : 0,
@@ -90,6 +101,7 @@ final class SyncController
 
             // Mapa local_uuid -> id para las motos del usuario
             $motoMap = self::loadUserMotorcycleMap($pdo, $userId);
+            $fallbackMotoId = $motoMap !== [] ? (int) reset($motoMap) : null;
 
             // 2. Upsert odometer_anchors
             if (isset($body['odometer_anchors']) && is_array($body['odometer_anchors'])) {
@@ -205,12 +217,12 @@ final class SyncController
                         local_uuid, user_id, motorcycle_id, started_at, ended_at,
                         distance_km, duration_seconds, mode, had_external_navigation,
                         point_count, estimated_avg_speed_kmh, odometer_start_km, odometer_end_km,
-                        deleted_at, client_updated_at
+                        title, notes, deleted_at, client_updated_at
                      ) VALUES (
                         :local_uuid, :user_id, :motorcycle_id, :started_at, :ended_at,
                         :distance_km, :duration_seconds, :mode, :had_external_navigation,
                         :point_count, :estimated_avg_speed_kmh, :odometer_start_km, :odometer_end_km,
-                        :deleted_at, :client_updated_at
+                        :title, :notes, :deleted_at, :client_updated_at
                      )
                      ON DUPLICATE KEY UPDATE
                         started_at = IF(user_id = VALUES(user_id) AND VALUES(client_updated_at) >= client_updated_at, VALUES(started_at), started_at),
@@ -223,6 +235,8 @@ final class SyncController
                         estimated_avg_speed_kmh = IF(user_id = VALUES(user_id) AND VALUES(client_updated_at) >= client_updated_at, VALUES(estimated_avg_speed_kmh), estimated_avg_speed_kmh),
                         odometer_start_km = IF(user_id = VALUES(user_id) AND VALUES(client_updated_at) >= client_updated_at, VALUES(odometer_start_km), odometer_start_km),
                         odometer_end_km = IF(user_id = VALUES(user_id) AND VALUES(client_updated_at) >= client_updated_at, VALUES(odometer_end_km), odometer_end_km),
+                        title = IF(user_id = VALUES(user_id) AND VALUES(client_updated_at) >= client_updated_at, VALUES(title), title),
+                        notes = IF(user_id = VALUES(user_id) AND VALUES(client_updated_at) >= client_updated_at, VALUES(notes), notes),
                         deleted_at = IF(user_id = VALUES(user_id) AND VALUES(client_updated_at) >= client_updated_at, VALUES(deleted_at), deleted_at),
                         client_updated_at = IF(user_id = VALUES(user_id) AND VALUES(client_updated_at) >= client_updated_at, VALUES(client_updated_at), client_updated_at)'
                 );
@@ -232,12 +246,18 @@ final class SyncController
                     if (!is_array($item) || empty($item['local_uuid'])) {
                         continue;
                     }
-                    $motoId = self::resolveMotoId($motoMap, $item['motorcycle_local_uuid'] ?? null);
+                    $motoId = self::resolveMotoId($motoMap, $item['motorcycle_local_uuid'] ?? null) ?? $fallbackMotoId;
                     if ($motoId === null) {
                         $warnings[] = 'trip_session omitido por motorcycle_local_uuid inexistente: ' . $item['local_uuid'];
                         continue;
                     }
                     $mode = in_array($item['mode'] ?? '', $validModes, true) ? (string) $item['mode'] : 'free_ride';
+                    $title = isset($item['title']) && trim((string) $item['title']) !== ''
+                        ? substr(trim((string) $item['title']), 0, 120)
+                        : null;
+                    $notes = isset($item['notes']) && trim((string) $item['notes']) !== ''
+                        ? (string) $item['notes']
+                        : null;
 
                     $stmt->execute([
                         ':local_uuid' => substr(trim((string) $item['local_uuid']), 0, 64),
@@ -253,6 +273,8 @@ final class SyncController
                         ':estimated_avg_speed_kmh' => (float) ($item['estimated_avg_speed_kmh'] ?? 0),
                         ':odometer_start_km' => isset($item['odometer_start_km']) ? (float) $item['odometer_start_km'] : null,
                         ':odometer_end_km' => isset($item['odometer_end_km']) ? (float) $item['odometer_end_km'] : null,
+                        ':title' => $title,
+                        ':notes' => $notes,
                         ':deleted_at' => estela_parse_iso_to_mysql($item['deleted_at'] ?? null),
                         ':client_updated_at' => estela_parse_iso_to_mysql($item['client_updated_at'] ?? null) ?? gmdate('Y-m-d H:i:s'),
                     ]);
@@ -356,8 +378,8 @@ final class SyncController
 
         // 1. Motorcycles
         $stmtMotos = $pdo->prepare(
-            "SELECT local_uuid, custom_name, brand, brand_preset, model_name, plate_number,
-                    tank_capacity_liters, has_first_service, first_service_km,
+            "SELECT local_uuid, custom_name, brand, brand_preset, model_name, color, model_year,
+                    plate_number, tank_capacity_liters, has_first_service, first_service_km,
                     recurring_service_interval_km, chain_interval_km, paired_tripper_mac,
                     paired_tripper_name, is_primary, deleted_at, client_updated_at, updated_at
              FROM motorcycles t
@@ -371,6 +393,8 @@ final class SyncController
             'brand' => $r['brand'],
             'brand_preset' => $r['brand_preset'],
             'model_name' => $r['model_name'],
+            'color' => $r['color'] !== null ? (string) $r['color'] : null,
+            'model_year' => $r['model_year'] !== null ? (int) $r['model_year'] : null,
             'plate_number' => $r['plate_number'],
             'tank_capacity_liters' => (float) $r['tank_capacity_liters'],
             'has_first_service' => (bool) $r['has_first_service'],
@@ -439,10 +463,11 @@ final class SyncController
 
         // 4. Trip sessions
         $stmtTrips = $pdo->prepare(
-            "SELECT t.local_uuid, m.local_uuid AS motorcycle_local_uuid, t.started_at, t.ended_at,
+            "SELECT t.local_uuid, m.local_uuid AS motorcycle_local_uuid, m.custom_name AS motorcycle_custom_name,
+                    m.model_name AS motorcycle_model_name, t.started_at, t.ended_at,
                     t.distance_km, t.duration_seconds, t.mode, t.had_external_navigation,
                     t.point_count, t.estimated_avg_speed_kmh, t.odometer_start_km, t.odometer_end_km,
-                    t.deleted_at, t.client_updated_at, t.updated_at
+                    t.title, t.notes, t.deleted_at, t.client_updated_at, t.updated_at
              FROM trip_sessions t
              INNER JOIN motorcycles m ON m.id = t.motorcycle_id
              WHERE t.user_id = :user_id{$whereSince}
@@ -452,6 +477,9 @@ final class SyncController
         $trips = array_map(static fn(array $r): array => [
             'local_uuid' => $r['local_uuid'],
             'motorcycle_local_uuid' => $r['motorcycle_local_uuid'],
+            'motorcycle_name' => trim((string) ($r['motorcycle_custom_name'] ?? '')) !== ''
+                ? trim((string) $r['motorcycle_custom_name']) . ' · ' . trim((string) ($r['motorcycle_model_name'] ?? ''))
+                : trim((string) ($r['motorcycle_model_name'] ?? '')),
             'started_at' => estela_mysql_to_iso($r['started_at']),
             'ended_at' => estela_mysql_to_iso($r['ended_at']),
             'distance_km' => (float) $r['distance_km'],
@@ -462,6 +490,8 @@ final class SyncController
             'estimated_avg_speed_kmh' => (float) $r['estimated_avg_speed_kmh'],
             'odometer_start_km' => $r['odometer_start_km'] !== null ? (float) $r['odometer_start_km'] : null,
             'odometer_end_km' => $r['odometer_end_km'] !== null ? (float) $r['odometer_end_km'] : null,
+            'title' => $r['title'] !== null ? (string) $r['title'] : null,
+            'notes' => $r['notes'] !== null ? (string) $r['notes'] : null,
             'deleted_at' => estela_mysql_to_iso($r['deleted_at']),
             'client_updated_at' => estela_mysql_to_iso($r['client_updated_at']),
             'updated_at' => estela_mysql_to_iso($r['updated_at']),

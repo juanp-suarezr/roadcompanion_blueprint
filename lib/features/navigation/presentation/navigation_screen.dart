@@ -74,12 +74,12 @@ enum NavigationScreenMode {
   demo,
 }
 
-/// Pantalla principal de navegación de REstelar.
+/// Pantalla principal de navegación de REstellar.
 ///
 /// Integra tres experiencias complementarias:
 /// 1. Mapa cartográfico real (OpenStreetMap / CartoDB Dark Matter) con búsqueda y cálculo de rutas.
 /// 2. Seguimiento y biblioteca de rutas GPX.
-/// 3. Simulación determinista de demostración.
+/// 3. Simulación determinista de demostración (disponible en Modo desarrollador).
 class NavigationScreen extends StatefulWidget {
   final ImportedRouteState? routeState;
   final LocationService? locationService;
@@ -94,6 +94,7 @@ class NavigationScreen extends StatefulWidget {
   final NavigationSimulatorService? simulatorService;
   final NavigationScreenMode? initialMode;
   final Duration routeRequestTimeout;
+  final bool? developerModeOverride;
 
   const NavigationScreen({
     super.key,
@@ -110,6 +111,7 @@ class NavigationScreen extends StatefulWidget {
     this.simulatorService,
     this.initialMode,
     this.routeRequestTimeout = const Duration(seconds: 12),
+    this.developerModeOverride,
   });
 
   @override
@@ -725,7 +727,7 @@ class NavigationScreenState extends State<NavigationScreen>
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            'Reporte vial "${report.typeLabel}" registrado en la memoria de REstelar.',
+            'Reporte vial "${report.typeLabel}" registrado en la memoria de REstellar.',
           ),
           backgroundColor: AppColors.cardNavy,
           behavior: SnackBarBehavior.floating,
@@ -1171,6 +1173,10 @@ class NavigationScreenState extends State<NavigationScreen>
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
     final routeState = _resolveRouteState(context);
+    final settings = AppSettingsScope.maybeOf(context);
+    final isDevMode =
+        widget.developerModeOverride ??
+        (settings?.developerModeEnabled ?? (settings == null));
 
     return ListenableBuilder(
       listenable: routeState,
@@ -1180,28 +1186,43 @@ class NavigationScreenState extends State<NavigationScreen>
         return Scaffold(
           resizeToAvoidBottomInset: false,
           appBar: AppBar(
-            title: const Text('Navegación Asistida'),
+            titleSpacing: 4,
+            title: const Text(
+              'Navegación',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
             actions: [
-              // Selector visual de modo (Mapa Real / GPX / Demo)
-              _buildModeBadge(),
+              // Indicador compacto de GPS / Modo
+              _buildModeBadge(isDevMode: isDevMode),
               IconButton(
                 tooltip: 'Biblioteca de rutas GPX',
-                icon: const Icon(Icons.folder_open_outlined),
+                visualDensity: VisualDensity.compact,
+                constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+                icon: const Icon(Icons.folder_open_outlined, size: 21),
                 onPressed: () => _openSavedRoutes(routeState),
               ),
               IconButton(
                 tooltip: 'Importar ruta GPX',
-                icon: const Icon(Icons.file_open_outlined),
+                visualDensity: VisualDensity.compact,
+                constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+                icon: const Icon(Icons.file_open_outlined, size: 21),
                 onPressed: routeState.isLoading
                     ? null
                     : () => _handleImportGpx(routeState),
               ),
-              if (_activeTracker != null)
+              if (isDevMode && _activeTracker != null)
                 IconButton(
                   tooltip: 'Panel de Diagnóstico GPS',
+                  visualDensity: VisualDensity.compact,
+                  constraints: const BoxConstraints(
+                    minWidth: 36,
+                    minHeight: 36,
+                  ),
                   icon: const Icon(
                     Icons.troubleshoot_rounded,
                     color: AppColors.cyanLuminous,
+                    size: 21,
                   ),
                   onPressed: () {
                     NavigationSessionDiagnosticSheet.show(
@@ -1212,28 +1233,36 @@ class NavigationScreenState extends State<NavigationScreen>
                     );
                   },
                 ),
-              IconButton(
-                tooltip: 'Laboratorio Tripper Pod & GPS',
-                icon: const Icon(
-                  Icons.two_wheeler_rounded,
-                  color: AppColors.primaryGold,
-                ),
-                onPressed: () {
-                  Navigator.of(context).push(
-                    MaterialPageRoute(
-                      builder: (_) => TripperDiagnosticScreen(
-                        activeTracker: _activeTracker,
-                        bleService: _tripperBleService,
-                        voiceService: _voiceService,
-                        simulatorService: _simulatorService,
+              if (isDevMode)
+                IconButton(
+                  tooltip: 'Laboratorio Tripper Pod & GPS',
+                  visualDensity: VisualDensity.compact,
+                  constraints: const BoxConstraints(
+                    minWidth: 36,
+                    minHeight: 36,
+                  ),
+                  icon: const Icon(
+                    Icons.two_wheeler_rounded,
+                    color: AppColors.primaryGold,
+                    size: 21,
+                  ),
+                  onPressed: () {
+                    Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => TripperDiagnosticScreen(
+                          activeTracker: _activeTracker,
+                          bleService: _tripperBleService,
+                          voiceService: _voiceService,
+                          simulatorService: _simulatorService,
+                        ),
                       ),
-                    ),
-                  );
-                },
-              ),
+                    );
+                  },
+                ),
               PopupMenuButton<NavigationScreenMode>(
                 tooltip: 'Modo de navegación',
-                icon: const Icon(Icons.more_vert_rounded),
+                icon: const Icon(Icons.more_vert_rounded, size: 21),
+                padding: EdgeInsets.zero,
                 onSelected: (mode) {
                   setState(() => _currentMode = mode);
                 },
@@ -1252,20 +1281,21 @@ class NavigationScreenState extends State<NavigationScreen>
                       ],
                     ),
                   ),
-                  const PopupMenuItem(
-                    value: NavigationScreenMode.demo,
-                    child: Row(
-                      children: [
-                        Icon(
-                          Icons.science_outlined,
-                          size: 18,
-                          color: AppColors.cyanLuminous,
-                        ),
-                        SizedBox(width: 10),
-                        Text('Simulación DEMO'),
-                      ],
+                  if (isDevMode)
+                    const PopupMenuItem(
+                      value: NavigationScreenMode.demo,
+                      child: Row(
+                        children: [
+                          Icon(
+                            Icons.science_outlined,
+                            size: 18,
+                            color: AppColors.cyanLuminous,
+                          ),
+                          SizedBox(width: 10),
+                          Text('Simulación DEMO'),
+                        ],
+                      ),
                     ),
-                  ),
                   const PopupMenuItem(
                     value: NavigationScreenMode.gpx,
                     child: Row(
@@ -1282,7 +1312,7 @@ class NavigationScreenState extends State<NavigationScreen>
                   ),
                 ],
               ),
-              const SizedBox(width: 6.0),
+              const SizedBox(width: 4.0),
             ],
           ),
           body: SafeArea(child: _buildCurrentModeContent(isDark, routeState)),
@@ -1291,7 +1321,7 @@ class NavigationScreenState extends State<NavigationScreen>
     );
   }
 
-  Widget _buildModeBadge() {
+  Widget _buildModeBadge({required bool isDevMode}) {
     switch (_currentMode) {
       case NavigationScreenMode.realMap:
         final hasFix = _currentRiderCoordinates != null;
@@ -1303,7 +1333,7 @@ class NavigationScreenState extends State<NavigationScreen>
           children: [
             Container(
               padding: const EdgeInsets.symmetric(
-                horizontal: 7.0,
+                horizontal: 6.0,
                 vertical: 3.0,
               ),
               decoration: BoxDecoration(
@@ -1324,14 +1354,16 @@ class NavigationScreenState extends State<NavigationScreen>
                     hasFix
                         ? Icons.gps_fixed_rounded
                         : Icons.gps_not_fixed_rounded,
-                    size: 12.0,
+                    size: 11.0,
                     color: hasFix ? AppColors.success : AppColors.warning,
                   ),
-                  const SizedBox(width: 4.0),
+                  const SizedBox(width: 3.0),
                   Text(
-                    hasFix ? 'GPS REAL$accuracyText' : 'BUSCANDO GPS',
+                    hasFix ? 'GPS$accuracyText' : 'BUSCANDO GPS',
+                    maxLines: 1,
+                    softWrap: false,
                     style: TextStyle(
-                      fontSize: 10.0,
+                      fontSize: 9.5,
                       fontWeight: FontWeight.w800,
                       color: hasFix ? AppColors.success : AppColors.warning,
                     ),
@@ -1339,18 +1371,19 @@ class NavigationScreenState extends State<NavigationScreen>
                 ],
               ),
             ),
-            TextButton(
-              onPressed: () =>
-                  setState(() => _currentMode = NavigationScreenMode.demo),
-              style: TextButton.styleFrom(
-                visualDensity: VisualDensity.compact,
-                padding: const EdgeInsets.symmetric(horizontal: 4.0),
+            if (isDevMode)
+              TextButton(
+                onPressed: () =>
+                    setState(() => _currentMode = NavigationScreenMode.demo),
+                style: TextButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(horizontal: 4.0),
+                ),
+                child: const Text(
+                  'DEMO',
+                  style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.bold),
+                ),
               ),
-              child: const Text(
-                'DEMO',
-                style: TextStyle(fontSize: 11.0, fontWeight: FontWeight.bold),
-              ),
-            ),
           ],
         );
       case NavigationScreenMode.gpx:
@@ -1362,18 +1395,19 @@ class NavigationScreenState extends State<NavigationScreen>
               icon: Icons.route_outlined,
               variant: StormBadgeVariant.success,
             ),
-            TextButton(
-              onPressed: () =>
-                  setState(() => _currentMode = NavigationScreenMode.demo),
-              style: TextButton.styleFrom(
-                visualDensity: VisualDensity.compact,
-                padding: const EdgeInsets.symmetric(horizontal: 4.0),
+            if (isDevMode)
+              TextButton(
+                onPressed: () =>
+                    setState(() => _currentMode = NavigationScreenMode.demo),
+                style: TextButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(horizontal: 4.0),
+                ),
+                child: const Text(
+                  'DEMO',
+                  style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.bold),
+                ),
               ),
-              child: const Text(
-                'DEMO',
-                style: TextStyle(fontSize: 11.0, fontWeight: FontWeight.bold),
-              ),
-            ),
           ],
         );
       case NavigationScreenMode.demo:
@@ -1394,7 +1428,7 @@ class NavigationScreenState extends State<NavigationScreen>
               ),
               child: const Text(
                 'GPS REAL',
-                style: TextStyle(fontSize: 11.0, fontWeight: FontWeight.bold),
+                style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.bold),
               ),
             ),
           ],
@@ -1625,61 +1659,83 @@ class NavigationScreenState extends State<NavigationScreen>
             _calculatedRoute == null &&
             _mapSelectedDestination == null)
           Positioned(
-            left: 16.0,
-            bottom: 24.0,
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Material(
-                  color: isDark ? AppColors.nightBlue : AppColors.whiteSurface,
-                  elevation: 4.0,
-                  borderRadius: BorderRadius.circular(24.0),
-                  child: FilledButton.tonalIcon(
-                    onPressed: () => _handleImportGpx(routeState),
-                    icon: const Icon(Icons.file_upload_outlined, size: 16.0),
-                    label: const Text('Importar ruta GPX'),
-                    style: FilledButton.styleFrom(
-                      visualDensity: VisualDensity.compact,
+            left: 12.0,
+            right: 12.0,
+            bottom: 20.0,
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Material(
+                    color: isDark
+                        ? AppColors.nightBlue
+                        : AppColors.whiteSurface,
+                    elevation: 4.0,
+                    borderRadius: BorderRadius.circular(24.0),
+                    child: FilledButton.tonalIcon(
+                      onPressed: () => _handleImportGpx(routeState),
+                      icon: const Icon(Icons.file_upload_outlined, size: 16.0),
+                      label: const Text('Importar GPX'),
+                      style: FilledButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12.0,
+                          vertical: 8.0,
+                        ),
+                      ),
                     ),
                   ),
-                ),
-                const SizedBox(width: 8.0),
-                Material(
-                  color: isDark ? AppColors.nightBlue : AppColors.whiteSurface,
-                  elevation: 4.0,
-                  borderRadius: BorderRadius.circular(24.0),
-                  child: FilledButton.tonalIcon(
-                    onPressed: _openFavoritePlaces,
-                    icon: const Icon(
-                      Icons.star_rounded,
-                      size: 18.0,
-                      color: AppColors.cyanLuminous,
-                    ),
-                    label: const Text('Favoritos'),
-                    style: FilledButton.styleFrom(
-                      visualDensity: VisualDensity.compact,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8.0),
-                Material(
-                  color: isDark ? AppColors.nightBlue : AppColors.whiteSurface,
-                  elevation: 4.0,
-                  borderRadius: BorderRadius.circular(24.0),
-                  child: FilledButton.tonalIcon(
-                    onPressed: _openFavoriteRoutes,
-                    icon: const Icon(
-                      Icons.alt_route_rounded,
-                      size: 16.0,
-                      color: AppColors.electricBlue,
-                    ),
-                    label: const Text('Rutas'),
-                    style: FilledButton.styleFrom(
-                      visualDensity: VisualDensity.compact,
+                  const SizedBox(width: 8.0),
+                  Material(
+                    color: isDark
+                        ? AppColors.nightBlue
+                        : AppColors.whiteSurface,
+                    elevation: 4.0,
+                    borderRadius: BorderRadius.circular(24.0),
+                    child: FilledButton.tonalIcon(
+                      onPressed: _openFavoritePlaces,
+                      icon: const Icon(
+                        Icons.star_rounded,
+                        size: 17.0,
+                        color: AppColors.cyanLuminous,
+                      ),
+                      label: const Text('Favoritos'),
+                      style: FilledButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12.0,
+                          vertical: 8.0,
+                        ),
+                      ),
                     ),
                   ),
-                ),
-              ],
+                  const SizedBox(width: 8.0),
+                  Material(
+                    color: isDark
+                        ? AppColors.nightBlue
+                        : AppColors.whiteSurface,
+                    elevation: 4.0,
+                    borderRadius: BorderRadius.circular(24.0),
+                    child: FilledButton.tonalIcon(
+                      onPressed: _openFavoriteRoutes,
+                      icon: const Icon(
+                        Icons.alt_route_rounded,
+                        size: 16.0,
+                        color: AppColors.electricBlue,
+                      ),
+                      label: const Text('Rutas'),
+                      style: FilledButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12.0,
+                          vertical: 8.0,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
       ],

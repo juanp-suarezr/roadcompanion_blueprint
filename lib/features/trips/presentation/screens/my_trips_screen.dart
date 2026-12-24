@@ -7,9 +7,7 @@ import '../../../../app/theme/app_typography.dart';
 import '../../../entitlements/presentation/screens/estela_pro_paywall_screen.dart';
 import '../../../fuel_tracker/domain/entities/trip_session.dart';
 import '../../../fuel_tracker/domain/services/trip_distance_tracker.dart';
-import '../../../maintenance/domain/entities/moto_profile.dart';
-import '../../../maintenance/domain/services/maintenance_service.dart';
-import '../../../settings/presentation/motorcycle_screen.dart';
+import '../../../settings/presentation/widgets/active_motorcycle_bar.dart';
 import '../../domain/services/trip_stats_calculator.dart';
 
 /// Pantalla **Mis viajes**: bitácora real de recorridos GPS registrados por
@@ -150,123 +148,6 @@ class _MyTripsScreenState extends State<MyTripsScreen> {
     );
   }
 
-  Future<void> _showQuickMotoSwitcher(AppSettingsState settings) async {
-    final selected = await showModalBottomSheet<MotoProfile>(
-      context: context,
-      backgroundColor: Colors.transparent,
-      builder: (ctx) {
-        final garage = settings.garage;
-        final activeId = settings.activeMotorcycleId;
-        return Container(
-          padding: const EdgeInsets.fromLTRB(20, 18, 20, 24),
-          decoration: const BoxDecoration(
-            color: AppColors.stormNavy,
-            borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
-            border: Border(top: BorderSide(color: Color(0xFF2B4B68))),
-          ),
-          child: SafeArea(
-            top: false,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                const Text(
-                  '¿Con qué moto vas a rodar?',
-                  style: TextStyle(
-                    color: AppColors.whiteSurface,
-                    fontSize: 16.5,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                const Text(
-                  'El próximo viaje GPS quedará asociado a la motocicleta seleccionada.',
-                  style: TextStyle(color: AppColors.silver, fontSize: 12),
-                ),
-                const SizedBox(height: 12),
-                for (final moto in garage) ...[
-                  Material(
-                    color: moto.id == activeId
-                        ? AppColors.cardNavy
-                        : AppColors.surfaceNavy,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
-                      side: BorderSide(
-                        color: moto.id == activeId
-                            ? AppColors.cyanLuminous
-                            : const Color(0xFF223C54),
-                      ),
-                    ),
-                    clipBehavior: Clip.antiAlias,
-                    child: ListTile(
-                      key: ValueKey('quick_switch_moto_${moto.id}'),
-                      contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 2,
-                      ),
-                      leading: Icon(
-                        Icons.two_wheeler_rounded,
-                        color: moto.id == activeId
-                            ? AppColors.cyanLuminous
-                            : AppColors.silver,
-                      ),
-                      title: Text(
-                        moto.shortLabel,
-                        style: const TextStyle(
-                          color: AppColors.whiteSurface,
-                          fontSize: 14,
-                          fontWeight: FontWeight.w800,
-                        ),
-                      ),
-                      subtitle: Text(
-                        moto.hasTripperMac
-                            ? 'Tripper MAC: ${moto.tripperMacAddress}'
-                            : moto.brand,
-                        style: const TextStyle(
-                          color: AppColors.silver,
-                          fontSize: 11.5,
-                        ),
-                      ),
-                      trailing: moto.id == activeId
-                          ? const Icon(
-                              Icons.check_circle_rounded,
-                              color: AppColors.cyanLuminous,
-                            )
-                          : null,
-                      onTap: () => Navigator.of(ctx).pop(moto),
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                ],
-                TextButton.icon(
-                  onPressed: () {
-                    Navigator.of(ctx).pop();
-                    Navigator.of(context).push(
-                      MaterialPageRoute(
-                        builder: (_) => const MotorcycleScreen(),
-                      ),
-                    );
-                  },
-                  icon: const Icon(Icons.garage_outlined, size: 18),
-                  label: const Text('Gestionar garaje'),
-                ),
-              ],
-            ),
-          ),
-        );
-      },
-    );
-
-    if (selected == null || !mounted) return;
-    await settings.setActiveMotorcycle(selected.id);
-    if (MaintenanceService.instance.isInitialized) {
-      await MaintenanceService.instance.updateMotoProfile(selected);
-    }
-    if (_tracker.isRecording) {
-      _tracker.updateActiveTripMotorcycle(selected.id, selected.shortLabel);
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final settings = AppSettingsScope.maybeOf(context);
@@ -316,7 +197,12 @@ class _MyTripsScreenState extends State<MyTripsScreen> {
             padding: const EdgeInsets.fromLTRB(16, 14, 16, 28),
             children: [
               if (settings != null) ...[
-                _buildActiveMotorcycleBar(settings),
+                ActiveMotorcycleBar(
+                  settings: settings,
+                  tripTracker: _tracker,
+                  barKey: const Key('my_trips_active_moto_bar'),
+                  switchButtonKey: const Key('my_trips_switch_moto_button'),
+                ),
                 const SizedBox(height: 12),
               ],
               // 1. Tarjeta de perfil de piloto + progreso de nivel + 4 métricas clave
@@ -385,82 +271,6 @@ class _MyTripsScreenState extends State<MyTripsScreen> {
             ],
           ),
         ),
-      ),
-    );
-  }
-
-  Widget _buildActiveMotorcycleBar(AppSettingsState settings) {
-    final active = settings.activeMotorcycle;
-    final garageCount = settings.garage.length;
-
-    return Container(
-      key: const Key('my_trips_active_moto_bar'),
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-      decoration: BoxDecoration(
-        color: AppColors.surfaceNavy,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(
-          color: AppColors.cyanLuminous.withValues(alpha: 0.35),
-        ),
-      ),
-      child: Row(
-        children: [
-          const Icon(
-            Icons.two_wheeler_rounded,
-            color: AppColors.cyanLuminous,
-            size: 20,
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  garageCount > 1
-                      ? 'MOTO ACTIVA ($garageCount en garaje)'
-                      : 'MOTO ACTIVA',
-                  style: const TextStyle(
-                    color: AppColors.secondaryTextDark,
-                    fontSize: 10,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: 0.8,
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  active.shortLabel,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    color: AppColors.whiteSurface,
-                    fontSize: 13.5,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 8),
-          OutlinedButton(
-            key: const Key('my_trips_switch_moto_button'),
-            style: OutlinedButton.styleFrom(
-              foregroundColor: AppColors.cyanLuminous,
-              side: BorderSide(
-                color: AppColors.cyanLuminous.withValues(alpha: 0.55),
-              ),
-              visualDensity: VisualDensity.compact,
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(10),
-              ),
-            ),
-            onPressed: () => unawaited(_showQuickMotoSwitcher(settings)),
-            child: Text(
-              garageCount > 1 ? 'Cambiar' : 'Garaje',
-              style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800),
-            ),
-          ),
-        ],
       ),
     );
   }
@@ -540,7 +350,7 @@ class _MyTripsScreenState extends State<MyTripsScreen> {
           Text(
             nextLevel != null
                 ? 'Te faltan ${stats.kmToNextLevel.toStringAsFixed(1)} km para alcanzar "${nextLevel.name}" (${nextLevel.minKm.toStringAsFixed(0)} km).'
-                : 'Has alcanzado el rango máximo local de piloto Estela.',
+                : 'Has alcanzado el rango máximo local de piloto REstellar.',
             style: const TextStyle(
               color: AppColors.silver,
               fontSize: 11.5,
@@ -658,7 +468,9 @@ class _MyTripsScreenState extends State<MyTripsScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'Registro automático GPS · Estela Pro',
+                    'GPS automático · REstellar Pro',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       color: AppColors.whiteSurface,
                       fontSize: 13,
@@ -958,7 +770,7 @@ class _MyTripsScreenState extends State<MyTripsScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 const Text(
-                  'Ranking comunitario y beneficios · v2',
+                  'Ranking comunitario y beneficios',
                   style: TextStyle(
                     color: AppColors.whiteSurface,
                     fontSize: 12.5,
@@ -967,7 +779,7 @@ class _MyTripsScreenState extends State<MyTripsScreen> {
                 ),
                 const SizedBox(height: 3),
                 Text(
-                  'Tus ${stats.totalDistanceKm.toStringAsFixed(1)} km y ${stats.totalTrips} ${stats.totalTrips == 1 ? 'viaje' : 'viajes'} GPS quedan en tu bitácora base para futuros rankings por kilómetro, por viaje más largo y beneficios con Aliados Estela.',
+                  'Tus ${stats.totalDistanceKm.toStringAsFixed(1)} km y ${stats.totalTrips} ${stats.totalTrips == 1 ? 'viaje' : 'viajes'} GPS quedan en tu bitácora base para futuros rankings por kilómetro, por viaje más largo y beneficios con Aliados REstellar.',
                   style: const TextStyle(
                     color: AppColors.silver,
                     fontSize: 11.5,
@@ -1116,7 +928,7 @@ class _MyTripsScreenState extends State<MyTripsScreen> {
           Text(
             hasAnyTrips
                 ? 'Cambia el filtro de periodo a "Todos" para consultar tu bitácora completa.'
-                : 'Cuando ruedes con tu Tripper Pod conectado o inicies un viaje manual, cada recorrido aparecerá aquí con sus kilómetros, duración y velocidad media.',
+                : 'Cuando inicies un viaje manual o ruedes con tu Tripper Pod conectado, cada recorrido aparecerá aquí con sus kilómetros, duración y velocidad media.',
             textAlign: TextAlign.center,
             style: const TextStyle(
               color: AppColors.silver,

@@ -136,7 +136,7 @@ class TripStatsCalculator {
     ),
     RiderLevel(
       tierIndex: 4,
-      name: 'Rutero Estela',
+      name: 'Rutero REstellar',
       minKm: 1000,
       nextLevelKm: 2500,
     ),
@@ -148,7 +148,7 @@ class TripStatsCalculator {
     ),
     RiderLevel(
       tierIndex: 6,
-      name: 'Embajador Estela',
+      name: 'Embajador REstellar',
       minKm: 5000,
       nextLevelKm: null,
     ),

@@ -243,7 +243,7 @@ void main() {
         expect(service.activeRemindersCount, equals(2));
         expect(
           find.textContaining(
-            'Activa Estela Pro para agregar mantenimientos ilimitados',
+            'Activa REstellar Pro para agregar mantenimientos ilimitados',
           ),
           findsOneWidget,
         );
@@ -252,7 +252,7 @@ void main() {
         await tester.tap(find.text('Tensión de cadena'));
         await tester.pumpAndSettle();
         expect(service.activeRemindersCount, equals(2));
-        expect(find.text('Estela Pro'), findsOneWidget);
+        expect(find.text('REstellar Pro'), findsOneWidget);
       },
     );
 

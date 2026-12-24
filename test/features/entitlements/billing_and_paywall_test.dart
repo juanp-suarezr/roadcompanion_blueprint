@@ -263,13 +263,13 @@ void main() {
         await tester.pumpAndSettle();
 
         // 1. Plan Gratis sin Trial usado -> muestra botón de prueba, compra con precio dinámico y restaurar
-        expect(find.text('GRATIS VS. ESTELA PRO'), findsOneWidget);
+        expect(find.text('GRATIS VS. RESTELLAR PRO'), findsOneWidget);
         expect(
           find.text('Iniciar prueba gratis (7 días o 7 viajes)'),
           findsOneWidget,
         );
         expect(
-          find.text(r'Desbloquear Estela Pro · $19.900'),
+          find.text(r'Desbloquear REstellar Pro · $19.900'),
           findsOneWidget,
         );
         expect(find.text('Restaurar compras'), findsOneWidget);
@@ -300,9 +300,9 @@ void main() {
         // 4. Compra pendiente -> muestra banner de espera sin otorgar Pro
         billingRepo.autoEmitOnBuy = BillingPurchaseStatus.pending;
         await tester.ensureVisible(
-          find.text(r'Desbloquear Estela Pro · $19.900'),
+          find.text(r'Desbloquear REstellar Pro · $19.900'),
         );
-        await tester.tap(find.text(r'Desbloquear Estela Pro · $19.900'));
+        await tester.tap(find.text(r'Desbloquear REstellar Pro · $19.900'));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 50));
 
@@ -319,20 +319,20 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(entitlementService.currentTier, equals(UserTier.pro));
-        expect(find.text('Ya disfrutas de Estela Pro'), findsOneWidget);
+        expect(find.text('Ya disfrutas de REstellar Pro'), findsOneWidget);
         expect(
           find.text('Iniciar prueba gratis (7 días o 7 viajes)'),
           findsNothing,
         );
         expect(
-          find.textContaining('Desbloquear Estela Pro'),
+          find.textContaining('Desbloquear REstellar Pro'),
           findsNothing,
         );
       },
     );
 
     testWidgets(
-      'Maneja tienda sin conexión mostrando botón deshabilitado informativo sin crashear',
+      'Maneja tienda sin conexión en versión beta ocultando errores técnicos y manteniendo la prueba gratis',
       (tester) async {
         tester.view.physicalSize = const Size(1080, 2400);
         tester.view.devicePixelRatio = 1.0;
@@ -353,12 +353,20 @@ void main() {
         );
         await tester.pumpAndSettle();
 
+        // En APK beta sin tienda no muestra botón "(sin conexión)" ni errores técnicos
         expect(
-          find.text('Desbloquear Estela Pro (sin conexión)'),
+          find.text('Iniciar prueba gratis (7 días o 7 viajes)'),
           findsOneWidget,
         );
+        expect(find.textContaining('(sin conexión)'), findsNothing);
         expect(
           find.textContaining('Sin conexión con Google Play'),
+          findsNothing,
+        );
+        expect(
+          find.textContaining(
+            'La compra única de REstellar Pro estará disponible muy pronto en Google Play',
+          ),
           findsOneWidget,
         );
       },

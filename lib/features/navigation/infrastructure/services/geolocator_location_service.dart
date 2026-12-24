@@ -85,7 +85,7 @@ class GeolocatorLocationService implements LocationService {
         foregroundNotificationConfig: enableBackgroundNotification
             ? ForegroundNotificationConfig(
                 notificationTitle:
-                    notificationTitle ?? 'Navegación activa — REstelar',
+                    notificationTitle ?? 'Navegación activa — REstellar',
                 notificationText:
                     notificationText ?? 'Siguiendo ruta en segundo plano',
                 notificationIcon: const AndroidResource(

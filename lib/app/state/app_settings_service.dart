@@ -21,6 +21,7 @@ class AppSettingsService {
   static const String _keySelectedNavigationSource = 'rc_selected_nav_source';
   static const String _keyMotorcycleGarage = 'rc_moto_garage_v1';
   static const String _keyActiveMotorcycleId = 'rc_active_moto_id_v1';
+  static const String _keyDeveloperMode = 'rc_developer_mode_v1';
 
   final SharedPreferences? _prefs;
 
@@ -173,5 +174,15 @@ class AppSettingsService {
     SelectedNavigationSourceType source,
   ) async {
     await _prefs?.setString(_keySelectedNavigationSource, source.name);
+  }
+
+  /// Carga el estado del Modo desarrollador (por defecto desactivado para el público).
+  bool loadDeveloperModeEnabled() {
+    return _prefs?.getBool(_keyDeveloperMode) ?? false;
+  }
+
+  /// Persiste el estado del Modo desarrollador.
+  Future<void> saveDeveloperModeEnabled(bool enabled) async {
+    await _prefs?.setBool(_keyDeveloperMode, enabled);
   }
 }

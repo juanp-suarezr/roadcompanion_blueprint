@@ -34,10 +34,13 @@ class _PlacesDirectoryScreenState extends State<PlacesDirectoryScreen> {
   static const MethodChannel _controlChannel = MethodChannel(
     'es.estela/bridge_controls',
   );
+  static const int _pageSize = 10;
 
   late final PlacesDirectoryService _service;
   late final DivipolaService _divipola;
   final TextEditingController _searchCtrl = TextEditingController();
+  int _visiblePages = 1;
+  String _lastFilterSignature = '';
 
   @override
   void initState() {
@@ -112,6 +115,18 @@ class _PlacesDirectoryScreenState extends State<PlacesDirectoryScreen> {
     final selectedDeptCode = _service.selectedDepartmentCode;
     final municipalities = _divipola.municipalitiesFor(selectedDeptCode);
     final selectedMuniCode = _service.selectedMunicipalityCode;
+
+    final filterSignature =
+        '${_service.searchQuery}|$selectedDeptCode|$selectedMuniCode|${_service.selectedCategory}';
+    if (filterSignature != _lastFilterSignature) {
+      _lastFilterSignature = filterSignature;
+      _visiblePages = 1;
+    }
+
+    final displayedCount = (_visiblePages * _pageSize).clamp(0, filtered.length);
+    final displayedPlaces = filtered.take(displayedCount).toList();
+    final remainingCount = filtered.length - displayedPlaces.length;
+    final hasMore = remainingCount > 0;
 
     final deptCounts = _service.placeCountByDepartmentCode;
     final muniCounts = _service.placeCountByMunicipalityCode;
@@ -349,6 +364,7 @@ class _PlacesDirectoryScreenState extends State<PlacesDirectoryScreen> {
                       itemCount: PlacesDirectoryService.categoryOptions.length,
                       separatorBuilder: (_, _) => const SizedBox(width: 8),
                       itemBuilder: (context, index) {
+                        const selectedChipTextColor = Color(0xFF0B1220);
                         final opt =
                             PlacesDirectoryService.categoryOptions[index];
                         final selected = _service.selectedCategory == opt.key;
@@ -358,22 +374,32 @@ class _PlacesDirectoryScreenState extends State<PlacesDirectoryScreen> {
                             opt.label,
                             style: TextStyle(
                               fontSize: 12,
-                              fontWeight: FontWeight.w700,
+                              fontWeight: FontWeight.w800,
                               color: selected
-                                  ? AppColors.nightBlue
+                                  ? selectedChipTextColor
                                   : AppColors.whiteSurface,
                             ),
                           ),
+                          labelStyle: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w800,
+                            color: selected
+                                ? selectedChipTextColor
+                                : AppColors.whiteSurface,
+                          ),
+                          checkmarkColor: selectedChipTextColor,
+                          surfaceTintColor: Colors.transparent,
                           selected: selected,
                           selectedColor: AppColors.cyanLuminous,
-                          backgroundColor: AppColors.nightBlue,
+                          backgroundColor: AppColors.surfaceNavy,
                           side: BorderSide(
                             color: selected
                                 ? AppColors.cyanLuminous
                                 : const Color(0xFF2B4B68),
                           ),
                           visualDensity: VisualDensity.compact,
-                          onSelected: (_) => _service.setCategoryFilter(opt.key),
+                          onSelected: (_) =>
+                              _service.setCategoryFilter(opt.key),
                         );
                       },
                     ),
@@ -418,11 +444,17 @@ class _PlacesDirectoryScreenState extends State<PlacesDirectoryScreen> {
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text(
-                    'RECOMENDACIONES ENTREMOTEROS · ${filtered.length}',
-                    style: AppTypography.badgeLabel.copyWith(
-                      color: AppColors.silver,
-                      letterSpacing: 1.0,
+                  Expanded(
+                    child: Text(
+                      hasMore
+                          ? 'RECOMENDACIONES ENTREMOTEROS · ${displayedPlaces.length} de ${filtered.length}'
+                          : 'RECOMENDACIONES ENTREMOTEROS · ${filtered.length}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTypography.badgeLabel.copyWith(
+                        color: AppColors.silver,
+                        letterSpacing: 1.0,
+                      ),
                     ),
                   ),
                   if (hasActiveFilters)
@@ -445,7 +477,7 @@ class _PlacesDirectoryScreenState extends State<PlacesDirectoryScreen> {
               ),
             ),
 
-            // Lista principal
+            // Lista principal con paginación de 10 en 10
             Expanded(
               child: _service.isLoading && _service.allPlaces.isEmpty
                   ? const Center(
@@ -460,9 +492,46 @@ class _PlacesDirectoryScreenState extends State<PlacesDirectoryScreen> {
                       onRefresh: _refreshAll,
                       child: ListView.separated(
                         padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
-                        itemCount: filtered.length,
+                        itemCount: displayedPlaces.length + (hasMore ? 1 : 0),
                         separatorBuilder: (_, _) => const SizedBox(height: 12),
-                        itemBuilder: (_, idx) => _buildPlaceCard(filtered[idx]),
+                        itemBuilder: (_, idx) {
+                          if (hasMore && idx == displayedPlaces.length) {
+                            return OutlinedButton.icon(
+                              key: const Key('places_load_more_button'),
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: AppColors.cyanLuminous,
+                                side: BorderSide(
+                                  color: AppColors.cyanLuminous.withValues(
+                                    alpha: 0.55,
+                                  ),
+                                ),
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 12,
+                                ),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
+                              ),
+                              icon: const Icon(
+                                Icons.expand_more_rounded,
+                                size: 20,
+                              ),
+                              label: Text(
+                                'Cargar más ($remainingCount restantes)',
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 13,
+                                ),
+                              ),
+                              onPressed: () {
+                                setState(() {
+                                  _visiblePages++;
+                                });
+                              },
+                            );
+                          }
+                          return _buildPlaceCard(displayedPlaces[idx]);
+                        },
                       ),
                     ),
             ),

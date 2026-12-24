@@ -3,10 +3,10 @@ import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:road_companion/road_companion.dart';
 
-/// Pantalla minimalista de planificación de viajes multiparada en REstelar.
+/// Pantalla minimalista de planificación de viajes multiparada en REstellar.
 ///
 /// Permite al motociclista definir un origen, un destino final y paradas intermedias,
-/// calcular el itinerario continuo en OSRM, explorar POIs sobre el corredor vial y exportar la ruta.
+/// calcular el itinerario continuo, explorar POIs sobre el corredor vial y exportar la ruta.
 /// Estado de obtención y disponibilidad del origen GPS en el planificador.
 enum GpsOriginStatus {
   idle,
@@ -17,10 +17,10 @@ enum GpsOriginStatus {
   error,
 }
 
-/// Pantalla minimalista de planificación de viajes multiparada en REstelar.
+/// Pantalla minimalista de planificación de viajes multiparada en REstellar.
 ///
 /// Permite al motociclista definir un origen, un destino final y paradas intermedias,
-/// calcular el itinerario continuo en OSRM, explorar POIs sobre el corredor vial y exportar la ruta.
+/// calcular el itinerario continuo, explorar POIs sobre el corredor vial y exportar la ruta.
 class TripPlannerScreen extends StatefulWidget {
   final TripItinerary? initialItinerary;
   final RoutingService? routingService;
@@ -46,6 +46,8 @@ class TripPlannerScreen extends StatefulWidget {
 }
 
 class _TripPlannerScreenState extends State<TripPlannerScreen> {
+  static const String _unsetDestinationId = 'unset_dest';
+
   late RoutingService _routingService;
   late GeocodingService _geocodingService;
   late ExternalNavigationLauncher _launcher;
@@ -82,11 +84,11 @@ class _TripPlannerScreenState extends State<TripPlannerScreen> {
     _locationService =
         widget.locationService ?? const GeolocatorLocationService();
 
-    final defaultDest = Destination(
-      id: 'default_dest',
-      title: 'Villa de Leyva',
-      subtitle: 'Boyacá, Colombia',
-      coordinates: Coordinates(5.6322, -73.5244),
+    final unsetDest = Destination(
+      id: _unsetDestinationId,
+      title: '',
+      subtitle: '',
+      coordinates: Coordinates(0.0, 0.0),
     );
 
     if (widget.initialItinerary != null) {
@@ -111,7 +113,7 @@ class _TripPlannerScreenState extends State<TripPlannerScreen> {
           id: 'trip_${now.millisecondsSinceEpoch}',
           title: 'Mi Viaje en Moto',
           origin: origin,
-          destination: defaultDest,
+          destination: unsetDest,
           createdAt: now,
           updatedAt: now,
         );
@@ -129,7 +131,7 @@ class _TripPlannerScreenState extends State<TripPlannerScreen> {
           id: 'trip_${now.millisecondsSinceEpoch}',
           title: 'Mi Viaje en Moto',
           origin: placeholderOrigin,
-          destination: defaultDest,
+          destination: unsetDest,
           createdAt: now,
           updatedAt: now,
         );
@@ -138,6 +140,10 @@ class _TripPlannerScreenState extends State<TripPlannerScreen> {
       }
     }
   }
+
+  bool get _hasDestination =>
+      _itinerary.destination.id != _unsetDestinationId &&
+      _itinerary.destination.title.trim().isNotEmpty;
 
   @override
   void dispose() {
@@ -246,6 +252,14 @@ class _TripPlannerScreenState extends State<TripPlannerScreen> {
   }
 
   Future<void> _calculateRoute() async {
+    if (!_hasDestination) {
+      setState(() {
+        _statusFeedback =
+            'Selecciona un destino final antes de calcular la ruta.';
+      });
+      return;
+    }
+
     if (!_isOriginManual) {
       if (_gpsOriginStatus == GpsOriginStatus.obtaining) {
         setState(() {
@@ -392,6 +406,13 @@ class _TripPlannerScreenState extends State<TripPlannerScreen> {
   }
 
   Future<void> _exportToGoogleMaps() async {
+    if (!_hasDestination) {
+      setState(() {
+        _statusFeedback =
+            'Selecciona un destino final antes de exportar a Google Maps.';
+      });
+      return;
+    }
     final result = await _launcher.launchGoogleMaps(
       _itinerary,
       maxWaypoints: 3,
@@ -417,6 +438,13 @@ class _TripPlannerScreenState extends State<TripPlannerScreen> {
   }
 
   Future<void> _exportToWaze() async {
+    if (!_hasDestination) {
+      setState(() {
+        _statusFeedback =
+            'Selecciona un destino final antes de exportar a Waze.';
+      });
+      return;
+    }
     final result = await _launcher.launchWaze(_itinerary);
     setState(() {
       _warningFeedback = result.warningMessage;
@@ -571,11 +599,22 @@ class _TripPlannerScreenState extends State<TripPlannerScreen> {
                           if (query.length < 2) return;
                           setSheetState(() => isSearching = true);
                           try {
+                            final hintCoords = isOrigin
+                                ? (_hasDestination
+                                      ? _itinerary.destination.coordinates
+                                      : null)
+                                : (_itinerary.origin.coordinates.latitude !=
+                                              0.0 ||
+                                          _itinerary
+                                                  .origin
+                                                  .coordinates
+                                                  .longitude !=
+                                              0.0
+                                      ? _itinerary.origin.coordinates
+                                      : null);
                             final results = await _geocodingService.search(
                               query,
-                              proximityHint: isOrigin
-                                  ? _itinerary.destination.coordinates
-                                  : _itinerary.origin.coordinates,
+                              proximityHint: hintCoords,
                             );
                             setSheetState(() {
                               searchResults = results;
@@ -976,7 +1015,7 @@ class _TripPlannerScreenState extends State<TripPlannerScreen> {
       appBar: AppBar(
         backgroundColor: AppColors.surfaceNavy,
         title: const Text(
-          'Planificador de Viaje REstelar',
+          'Planificador de Viaje REstellar',
           style: TextStyle(
             color: AppColors.coldWhite,
             fontWeight: FontWeight.bold,
@@ -1252,44 +1291,58 @@ class _TripPlannerScreenState extends State<TripPlannerScreen> {
         children: [
           _buildOriginRow(),
           const Divider(color: AppColors.cardNavy, height: 20),
-          Row(
-            children: [
-              const Icon(Icons.flag_rounded, color: AppColors.error, size: 20),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text(
-                      'DESTINO FINAL',
-                      style: TextStyle(
-                        color: AppColors.secondaryText,
-                        fontSize: 10,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                    Text(
-                      _itinerary.destination.name,
-                      style: const TextStyle(
-                        color: AppColors.coldWhite,
-                        fontSize: 14,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ],
+          InkWell(
+            onTap: () => _promptChangeEndpoint(isOrigin: false),
+            borderRadius: BorderRadius.circular(8),
+            child: Row(
+              children: [
+                const Icon(
+                  Icons.flag_rounded,
+                  color: AppColors.error,
+                  size: 20,
                 ),
-              ),
-              IconButton(
-                key: const ValueKey('edit_destination_button'),
-                icon: const Icon(
-                  Icons.edit_outlined,
-                  color: AppColors.cyanLuminous,
-                  size: 18,
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'DESTINO FINAL',
+                        style: TextStyle(
+                          color: AppColors.secondaryText,
+                          fontSize: 10,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      Text(
+                        _hasDestination
+                            ? _itinerary.destination.name
+                            : '¿A dónde vas? Toca para elegir destino',
+                        style: TextStyle(
+                          color: _hasDestination
+                              ? AppColors.coldWhite
+                              : AppColors.secondaryText,
+                          fontSize: 14,
+                          fontWeight: _hasDestination
+                              ? FontWeight.w600
+                              : FontWeight.normal,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-                tooltip: 'Cambiar Destino Final',
-                onPressed: () => _promptChangeEndpoint(isOrigin: false),
-              ),
-            ],
+                IconButton(
+                  key: const ValueKey('edit_destination_button'),
+                  icon: const Icon(
+                    Icons.edit_outlined,
+                    color: AppColors.cyanLuminous,
+                    size: 18,
+                  ),
+                  tooltip: 'Cambiar Destino Final',
+                  onPressed: () => _promptChangeEndpoint(isOrigin: false),
+                ),
+              ],
+            ),
           ),
         ],
       ),
@@ -1526,7 +1579,7 @@ class _TripPlannerScreenState extends State<TripPlannerScreen> {
             label: Text(
               _isCalculatingRoute
                   ? 'Calculando itinerario...'
-                  : 'Calcular Ruta en REstelar (OSRM)',
+                  : 'Calcular Ruta en REstellar',
               style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
             ),
             onPressed: _isCalculatingRoute ? null : _calculateRoute,
@@ -1605,7 +1658,7 @@ class _TripPlannerScreenState extends State<TripPlannerScreen> {
             ),
             const SizedBox(height: 6),
             const Text(
-              'Calcula primero la ruta en REstelar para habilitar la búsqueda inteligente de gasolineras, talleres, restaurantes y miradores a lo largo de tu recorrido.',
+              'Calcula primero la ruta en REstellar para habilitar la búsqueda inteligente de gasolineras, talleres, restaurantes y miradores a lo largo de tu recorrido.',
               textAlign: TextAlign.center,
               style: TextStyle(color: AppColors.secondaryText, fontSize: 12),
             ),

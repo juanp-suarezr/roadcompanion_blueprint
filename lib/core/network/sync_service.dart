@@ -3,9 +3,37 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../app/state/app_settings_state.dart';
+import '../../features/fuel_tracker/domain/entities/trip_session.dart';
+import '../../features/fuel_tracker/domain/services/trip_distance_tracker.dart';
+import '../../features/maintenance/domain/entities/moto_profile.dart';
 import 'api_config.dart';
 import 'device_identity_service.dart';
 import 'estela_api_client.dart';
+
+/// Resumen del resultado de una sincronización manual (`POST /api/sync/push` + `GET /api/sync/pull`).
+class CloudSyncResult {
+  final bool ok;
+  final int pushedMotorcycles;
+  final int pushedTrips;
+  final int pulledMotorcycles;
+  final int pulledTrips;
+  final DateTime? syncedAt;
+  final String message;
+
+  const CloudSyncResult({
+    required this.ok,
+    this.pushedMotorcycles = 0,
+    this.pushedTrips = 0,
+    this.pulledMotorcycles = 0,
+    this.pulledTrips = 0,
+    this.syncedAt,
+    required this.message,
+  });
+
+  int get totalSyncedItems =>
+      pushedMotorcycles + pushedTrips + pulledMotorcycles + pulledTrips;
+}
 
 /// Servicio local-first de estado remoto, caché de `app_config` y sincronización
 /// idempotente (`POST /api/sync/push` y `GET /api/sync/pull`) con la API de Estela.
@@ -48,6 +76,7 @@ class SyncService extends ChangeNotifier {
   DeviceStatusResponse? _lastRemoteStatus;
   DateTime? _lastSyncAt;
   String? _lastHealthMessage;
+  String? _lastSyncSummary;
 
   SyncService({
     EstelaApiClient? apiClient,
@@ -91,6 +120,7 @@ class SyncService extends ChangeNotifier {
       : 'Sin conexión (modo local activo)';
 
   String? get lastHealthMessage => _lastHealthMessage;
+  String? get lastSyncSummary => _lastSyncSummary;
 
   Future<SharedPreferences?> _resolvePrefs() async {
     if (_prefs != null) return _prefs;
@@ -238,6 +268,220 @@ class SyncService extends ChangeNotifier {
         _isServerReachable = false;
       }
       return response;
+    } finally {
+      _isSyncing = false;
+      _safeNotifyListeners();
+    }
+  }
+
+  /// Ejecuta respaldo completo bidireccional (push local + pull de elementos faltantes)
+  /// del garaje de motocicletas y el historial de viajes GPS sin sobrescribir datos
+  /// locales más recientes.
+  Future<CloudSyncResult> syncGarageAndTrips({
+    required String bearerToken,
+    required AppSettingsState settings,
+    required TripDistanceTracker tripTracker,
+  }) async {
+    if (_isDisposed || _isSyncing || bearerToken.trim().isEmpty) {
+      return const CloudSyncResult(
+        ok: false,
+        message: 'Inicia sesión con Google para sincronizar con la nube.',
+      );
+    }
+
+    _isSyncing = true;
+    _safeNotifyListeners();
+
+    try {
+      final uuid =
+          _deviceUuid ?? await _deviceIdentityService.getOrCreateDeviceUuid();
+      _deviceUuid = uuid;
+
+      final nowIso = _clock().toUtc().toIso8601String();
+      final activeId = settings.activeMotorcycleId;
+      final localGarage = settings.garage;
+      final localTrips = tripTracker.sessions;
+
+      final motorcyclesPayload = localGarage
+          .map(
+            (m) => {
+              'local_uuid': m.id,
+              'custom_name': m.displayName,
+              'brand': m.brand,
+              'brand_preset': m.brandPreset.wireValue,
+              'model_name': m.modelName,
+              'color': m.color,
+              'model_year': m.modelYear,
+              'has_first_service': m.hasFirstService,
+              'first_service_km': m.firstServiceKm,
+              'recurring_service_interval_km': m.recurringServiceIntervalKm,
+              'chain_interval_km': m.chainIntervalKm,
+              'paired_tripper_mac': m.tripperMacAddress,
+              'is_primary': m.id == activeId,
+              'client_updated_at': nowIso,
+            },
+          )
+          .toList(growable: false);
+
+      final tripsPayload = localTrips
+          .map(
+            (t) => {
+              'local_uuid': t.id,
+              'motorcycle_local_uuid': t.motorcycleId ?? activeId,
+              'started_at': t.startedAt.toUtc().toIso8601String(),
+              'ended_at': t.endedAt?.toUtc().toIso8601String(),
+              'distance_km': t.distanceKm,
+              'duration_seconds': t.durationSeconds,
+              'mode': t.mode.wireValue,
+              'had_external_navigation': t.hadExternalNavigation,
+              'point_count': t.pointCount,
+              'estimated_avg_speed_kmh': t.estimatedAvgSpeedKmh,
+              'odometer_start_km': t.odometerStartKm,
+              'odometer_end_km': t.odometerEndKm,
+              'title': t.title,
+              'notes': t.notes,
+              'client_updated_at': (t.endedAt ?? t.startedAt)
+                  .toUtc()
+                  .toIso8601String(),
+            },
+          )
+          .toList(growable: false);
+
+      final pushRes = await _apiClient.syncPush(
+        bearerToken: bearerToken,
+        payload: {
+          'device_uuid': uuid,
+          'motorcycles': motorcyclesPayload,
+          'trip_sessions': tripsPayload,
+        },
+      );
+      if (_isDisposed) {
+        return const CloudSyncResult(ok: false, message: 'Sincronización cancelada.');
+      }
+      if (pushRes == null || !pushRes.ok) {
+        _isServerReachable = false;
+        _lastSyncSummary =
+            'No se pudo sincronizar con el servidor. Tus datos locales siguen seguros.';
+        return CloudSyncResult(ok: false, message: _lastSyncSummary!);
+      }
+
+      final pushedMotos =
+          pushRes.counts['motorcycles'] ?? motorcyclesPayload.length;
+      final pushedTrips =
+          pushRes.counts['trip_sessions'] ?? tripsPayload.length;
+
+      // Descargar respaldo remoto y fusionar únicamente registros ausentes localmente
+      var pulledMotos = 0;
+      var pulledTrips = 0;
+      final pullRes = await _apiClient.syncPull(bearerToken: bearerToken);
+      if (_isDisposed) {
+        return const CloudSyncResult(ok: false, message: 'Sincronización cancelada.');
+      }
+
+      if (pullRes != null && pullRes.ok) {
+        final existingMotoIds = settings.garage.map((m) => m.id).toSet();
+        final remoteMotos = pullRes.data['motorcycles'] ?? const [];
+        for (final item in remoteMotos) {
+          if (item['deleted_at'] != null) continue;
+          final remoteId = (item['local_uuid'] as String? ?? '').trim();
+          if (remoteId.isEmpty || existingMotoIds.contains(remoteId)) continue;
+
+          final preset = MotoBrandPreset.fromWireValue(
+            item['brand_preset'] as String?,
+          );
+          final moto = MotoProfile(
+            id: remoteId,
+            nickname: (item['custom_name'] as String?)?.trim(),
+            brandPreset: preset,
+            brand: (item['brand'] as String?)?.trim(),
+            modelName:
+                (item['model_name'] as String?)?.trim().isNotEmpty == true
+                    ? (item['model_name'] as String).trim()
+                    : 'Motocicleta',
+            color: (item['color'] as String?)?.trim(),
+            modelYear: (item['model_year'] as num?)?.toInt(),
+            tripperMacAddress: MotoProfile.normalizeMac(
+              item['paired_tripper_mac'] as String?,
+            ),
+            hasFirstService: item['has_first_service'] == true,
+            firstServiceKm:
+                (item['first_service_km'] as num?)?.toDouble() ?? 500.0,
+            recurringServiceIntervalKm:
+                (item['recurring_service_interval_km'] as num?)?.toDouble() ??
+                5000.0,
+            chainIntervalKm:
+                (item['chain_interval_km'] as num?)?.toDouble() ?? 500.0,
+          );
+          await settings.addMotorcycle(moto, setActive: false);
+          existingMotoIds.add(remoteId);
+          pulledMotos++;
+        }
+
+        final existingTripIds = tripTracker.sessions.map((t) => t.id).toSet();
+        final remoteTrips = pullRes.data['trip_sessions'] ?? const [];
+        for (final item in remoteTrips) {
+          if (item['deleted_at'] != null) continue;
+          final remoteId = (item['local_uuid'] as String? ?? '').trim();
+          if (remoteId.isEmpty || existingTripIds.contains(remoteId)) continue;
+
+          final startedAt =
+              DateTime.tryParse((item['started_at'] as String? ?? '').trim()) ??
+              _clock().toUtc();
+          final endedRaw = (item['ended_at'] as String?)?.trim();
+          final session = TripSession(
+            id: remoteId,
+            startedAt: startedAt.toLocal(),
+            endedAt: endedRaw != null
+                ? DateTime.tryParse(endedRaw)?.toLocal()
+                : null,
+            distanceKm: (item['distance_km'] as num?)?.toDouble() ?? 0.0,
+            durationSeconds: (item['duration_seconds'] as num?)?.toInt() ?? 0,
+            mode: TripRecordingMode.fromWireValue(item['mode'] as String?),
+            hadExternalNavigation: item['had_external_navigation'] == true,
+            pointCount: (item['point_count'] as num?)?.toInt() ?? 0,
+            estimatedAvgSpeedKmh:
+                (item['estimated_avg_speed_kmh'] as num?)?.toDouble() ?? 0.0,
+            odometerStartKm: (item['odometer_start_km'] as num?)?.toDouble(),
+            odometerEndKm: (item['odometer_end_km'] as num?)?.toDouble(),
+            title: (item['title'] as String?)?.trim(),
+            notes: (item['notes'] as String?)?.trim(),
+            motorcycleId: (item['motorcycle_local_uuid'] as String?)?.trim(),
+            motorcycleName: (item['motorcycle_name'] as String?)?.trim(),
+          );
+          await tripTracker.repository.save(session);
+          existingTripIds.add(remoteId);
+          pulledTrips++;
+        }
+        if (pulledTrips > 0) {
+          await tripTracker.refresh();
+        }
+      }
+
+      final syncedAt = _clock().toUtc();
+      _isServerReachable = true;
+      _lastSyncAt = syncedAt;
+      await _persistLastSyncAt();
+
+      final restoredPart = (pulledMotos > 0 || pulledTrips > 0)
+          ? ' · Restaurados: $pulledMotos motos, $pulledTrips viajes'
+          : '';
+      _lastSyncSummary =
+          'Respaldados: $pushedMotos motos, $pushedTrips viajes$restoredPart.';
+
+      return CloudSyncResult(
+        ok: true,
+        pushedMotorcycles: pushedMotos,
+        pushedTrips: pushedTrips,
+        pulledMotorcycles: pulledMotos,
+        pulledTrips: pulledTrips,
+        syncedAt: syncedAt,
+        message: _lastSyncSummary!,
+      );
+    } catch (_) {
+      _isServerReachable = false;
+      _lastSyncSummary =
+          'Error al sincronizar. Verifica tu conexión e intenta nuevamente.';
+      return CloudSyncResult(ok: false, message: _lastSyncSummary!);
     } finally {
       _isSyncing = false;
       _safeNotifyListeners();

@@ -10,12 +10,14 @@ class ReadyToRideCard extends StatelessWidget {
   final VoidCallback onExploreNavigation;
   final String primaryButtonLabel;
   final IconData primaryButtonIcon;
+  final String? activeMotoName;
 
   const ReadyToRideCard({
     super.key,
     required this.onExploreNavigation,
     this.primaryButtonLabel = 'Abrir Cockpit',
     this.primaryButtonIcon = Icons.speed_rounded,
+    this.activeMotoName,
   });
 
   @override
@@ -46,24 +48,47 @@ class ReadyToRideCard extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
-                // Fila de estado y badge
-                const Row(
+                // Fila de estado y moto activa (sin etiqueta suelta "ESTADO")
+                Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    StormBadge(
+                    const StormBadge(
                       label: 'Listo para rodar',
                       icon: Icons.check_circle_outline,
                       variant: StormBadgeVariant.success,
                     ),
-                    Text(
-                      'ESTADO',
-                      style: TextStyle(
-                        fontSize: 10.5,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: 1.0,
-                        color: AppColors.secondaryTextLight,
+                    if (activeMotoName != null &&
+                        activeMotoName!.trim().isNotEmpty)
+                      Flexible(
+                        child: Padding(
+                          padding: const EdgeInsets.only(left: 8.0),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(
+                                Icons.two_wheeler_rounded,
+                                size: 13.0,
+                                color: AppColors.cyanLuminous,
+                              ),
+                              const SizedBox(width: 4.0),
+                              Flexible(
+                                child: Text(
+                                  activeMotoName!.trim(),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: isDark
+                                        ? AppColors.silver
+                                        : AppColors.secondaryTextLight,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
                       ),
-                    ),
                   ],
                 ),
                 const SizedBox(height: 11.0),

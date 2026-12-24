@@ -38,6 +38,7 @@ void main() {
       'rc_moto_brand': 'Royal Enfield',
       'rc_moto_model': 'Meteor 350',
       'rc_moto_custom_name': 'StormBlue',
+      'rc_developer_mode_v1': true,
     });
     final prefs = await SharedPreferences.getInstance();
     final service = AppSettingsService(prefs);
@@ -74,7 +75,7 @@ void main() {
 
         expect(find.byType(NavigationScreen), findsOneWidget);
         expect(find.text('DEMO'), findsOneWidget);
-        expect(find.text('Importar ruta GPX'), findsOneWidget);
+        expect(find.text('Importar GPX'), findsOneWidget);
         expect(find.byIcon(Icons.file_open_outlined), findsOneWidget);
         expect(find.byType(GpxRouteCard), findsNothing);
         expect(find.byType(GpxTrackView), findsNothing);
@@ -105,7 +106,7 @@ void main() {
         await pumpNavigationApp(tester);
 
         // Tocar el botón "Importar ruta GPX"
-        await tester.tap(find.text('Importar ruta GPX'));
+        await tester.tap(find.text('Importar GPX'));
         await tester.pumpAndSettle();
 
         // Verificación de actualización del estado visual
@@ -130,7 +131,7 @@ void main() {
 
         await pumpNavigationApp(tester);
 
-        await tester.tap(find.text('Importar ruta GPX'));
+        await tester.tap(find.text('Importar GPX'));
         await tester.pumpAndSettle();
 
         // Se muestra SnackBar de cancelación
@@ -155,7 +156,7 @@ void main() {
 
         await pumpNavigationApp(tester);
 
-        await tester.tap(find.text('Importar ruta GPX'));
+        await tester.tap(find.text('Importar GPX'));
         await tester.pumpAndSettle();
 
         // Debe mostrar la tarjeta de error
@@ -188,7 +189,7 @@ void main() {
         await pumpNavigationApp(tester);
 
         // Cargar ruta
-        await tester.tap(find.text('Importar ruta GPX'));
+        await tester.tap(find.text('Importar GPX'));
         await tester.pumpAndSettle();
 
         expect(find.text('Ruta Retirable'), findsOneWidget);

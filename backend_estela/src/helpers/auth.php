@@ -166,6 +166,9 @@ function estela_verify_google_id_token(string $idToken): ?array
     }
 
     $expectedClientId = estela_env('GOOGLE_WEB_CLIENT_ID');
+    if ($expectedClientId === '') {
+        $expectedClientId = estela_env('GOOGLE_CLIENT_ID');
+    }
     if ($expectedClientId !== '' && ($data['aud'] ?? '') !== $expectedClientId) {
         return null;
     }

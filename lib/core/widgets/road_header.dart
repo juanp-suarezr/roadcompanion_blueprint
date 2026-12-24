@@ -4,9 +4,9 @@ import '../../app/theme/app_colors.dart';
 import '../../app/theme/app_typography.dart';
 import 'estela_logo.dart';
 
-/// Encabezado principal de la aplicación REstelar.
+/// Encabezado principal de la aplicación REstellar.
 ///
-/// Presenta el emblema luminoso oficial, el nombre REstelar, el descriptor/eslogan
+/// Presenta el emblema luminoso oficial, el nombre REstellar, el descriptor/eslogan
 /// y acceso táctil a Ajustes.
 class RoadHeader extends StatelessWidget {
   final VoidCallback onSettingsTap;
@@ -34,23 +34,24 @@ class RoadHeader extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.baseline,
-                  textBaseline: TextBaseline.alphabetic,
-                  children: [
-                    Text(
-                      'REstelar',
-                      style: AppTypography.appTitle.copyWith(
-                        color: theme.colorScheme.onSurface,
-                        letterSpacing: 2.0,
-                        fontWeight: FontWeight.w900,
-                      ),
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    'REstellar',
+                    maxLines: 1,
+                    style: AppTypography.appTitle.copyWith(
+                      color: theme.colorScheme.onSurface,
+                      letterSpacing: 1.6,
+                      fontWeight: FontWeight.w900,
                     ),
-                  ],
+                  ),
                 ),
                 const SizedBox(height: 1.0),
                 Text(
                   'NAVEGADOR DE RUTA COMPLEMENTARIO',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: AppTypography.appSlogan.copyWith(
                     fontSize: 9.5,
                     letterSpacing: 1.2,

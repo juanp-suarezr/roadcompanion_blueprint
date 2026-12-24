@@ -31,7 +31,7 @@ enum SelectedNavigationSourceType {
       case SelectedNavigationSourceType.auto:
         return 'AUTO (Waze / Google Maps)';
       case SelectedNavigationSourceType.internal:
-        return 'RoadCompanion Interno';
+        return 'REstellar Interno';
       case SelectedNavigationSourceType.waze:
         return 'Waze';
       case SelectedNavigationSourceType.googleMaps:

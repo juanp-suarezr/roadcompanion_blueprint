@@ -100,6 +100,16 @@ final class AuthController
             );
             $linkMotos->execute([':user_id' => $userId, ':device_id' => $deviceId]);
 
+            // Vincular perfil de ranking v2 si la tabla ya existe en el servidor
+            try {
+                $linkRanking = $pdo->prepare(
+                    'UPDATE rider_ranking_profiles SET user_id = :user_id WHERE device_id = :device_uuid AND user_id IS NULL'
+                );
+                $linkRanking->execute([':user_id' => $userId, ':device_uuid' => $deviceUuid]);
+            } catch (Throwable) {
+                // Ignorar si la tabla rider_ranking_profiles aún no fue migrada
+            }
+
             $pdo->commit();
         } catch (Throwable $e) {
             if ($pdo->inTransaction()) {

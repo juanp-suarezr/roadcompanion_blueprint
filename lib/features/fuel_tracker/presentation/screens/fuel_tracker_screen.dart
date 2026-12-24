@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 
+import '../../../../app/state/app_settings_state.dart';
 import '../../../../app/theme/app_colors.dart';
 import '../../../../app/theme/app_typography.dart';
 import '../../../entitlements/domain/entities/feature_key.dart';
@@ -12,6 +13,7 @@ import '../../domain/services/fuel_analytics_service.dart';
 import '../../domain/services/fuel_tracker_service.dart';
 import '../../domain/services/trip_distance_tracker.dart';
 import '../../../settings/presentation/motorcycle_screen.dart';
+import '../../../settings/presentation/widgets/active_motorcycle_bar.dart';
 
 /// Pantalla de registro y consulta de tanqueadas de combustible (`fuel_tracker`)
 /// y tramos automáticos registrados con el Tripper Pod (`trip_sessions`).
@@ -135,6 +137,7 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final settings = AppSettingsScope.maybeOf(context);
     final consumption = _service.latestConsumption;
     final visibleLogs = _service.visibleLogs;
 
@@ -161,8 +164,16 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
       ),
       body: SafeArea(
         child: ListView(
-          padding: const EdgeInsets.fromLTRB(20, 16, 20, 96),
+          padding: const EdgeInsets.fromLTRB(20, 16, 20, 112),
           children: [
+            if (settings != null) ...[
+              ActiveMotorcycleBar(
+                settings: settings,
+                tripTracker: _tripTracker,
+                barKey: const Key('fuel_active_moto_bar'),
+              ),
+              const SizedBox(height: 12),
+            ],
             _buildOdometerCard(),
             const SizedBox(height: 14),
             _buildSummaryCard(
@@ -436,7 +447,7 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'Analítica y Autonomía · Estela Pro',
+                    'Analítica y Autonomía · REstellar Pro',
                     style: TextStyle(
                       color: AppColors.whiteSurface,
                       fontSize: 13,
@@ -851,7 +862,7 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
                   ? (_tripTracker.isRecording
                         ? 'Grabando en vivo'
                         : '${completedSessions.length} ${completedSessions.length == 1 ? "tramo" : "tramos"}')
-                  : 'Estela Pro',
+                  : 'REstellar Pro',
               style: TextStyle(
                 color: _tripTracker.isRecording
                     ? const Color(0xFF4CD97B)
@@ -1021,7 +1032,7 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
           const SizedBox(width: 10),
           const Expanded(
             child: Text(
-              'El rastreo automático de tramos (con Maps/Waze o solo Tripper) es una función de Estela Pro.',
+              'El rastreo automático de tramos (GPS en segundo plano o con Tripper Pod) es una función de REstellar Pro.',
               style: TextStyle(
                 color: AppColors.whiteSurface,
                 fontSize: 12,
@@ -1037,7 +1048,7 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
             ),
             onPressed: _openPaywall,
             child: const Text(
-              'Estela Pro',
+              'REstellar Pro',
               style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5),
             ),
           ),

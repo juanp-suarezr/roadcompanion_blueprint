@@ -8,12 +8,13 @@ class AppBuildInfo {
 
   const AppBuildInfo({this.buildTime, required this.buildMode});
 
-  /// Formatea la fecha y hora de compilación según la especificación:
-  /// `Última actualización: 01 nov 2026 · 20:33 · RELEASE`
+  /// Formatea la fecha y hora de compilación:
+  /// `Versión beta · 24 dic 2026 · 12:23` (en DEBUG añade `· DEBUG`).
   String formatDisplay() {
     final mode = buildMode.toUpperCase();
+    final isDebug = mode == 'DEBUG';
     if (buildTime == null) {
-      return 'Modo $mode';
+      return isDebug ? 'Versión beta · DEBUG' : 'Versión beta';
     }
 
     final local = buildTime!.toLocal();
@@ -37,7 +38,9 @@ class AppBuildInfo {
     final hour = local.hour.toString().padLeft(2, '0');
     final minute = local.minute.toString().padLeft(2, '0');
 
-    return 'Última actualización: $day $month $year · $hour:$minute · $mode';
+    return isDebug
+        ? 'Versión beta · $day $month $year · $hour:$minute · DEBUG'
+        : 'Versión beta · $day $month $year · $hour:$minute';
   }
 }
 

@@ -47,8 +47,8 @@ void main() {
       // El puente unificado global debe quedar activo al iniciar la app
       expect(NavigationInstructionBridge.instance.isActive, isTrue);
 
-      // Verificación de elementos clave de la identidad REstelar
-      expect(find.text('REstelar'), findsWidgets);
+      // Verificación de elementos clave de la identidad REstellar
+      expect(find.text('REstellar'), findsWidgets);
       expect(find.text('NAVEGADOR DE RUTA COMPLEMENTARIO'), findsOneWidget);
       expect(find.text('LISTO PARA RODAR'), findsOneWidget);
       expect(find.text('Ir ahora'), findsOneWidget);
@@ -82,8 +82,9 @@ void main() {
   );
 
   testWidgets(
-    'Navega a la pantalla de navegación asistida y renderiza componentes demo',
+    'Navega a la pantalla de navegación asistida y renderiza componentes demo (en Modo desarrollador)',
     (WidgetTester tester) async {
+      settings.setDeveloperModeEnabled(true);
       await pumpApp(tester);
 
       // Abrir selector "Planificador y mapa" y elegir "Navegación interna"
@@ -94,7 +95,7 @@ void main() {
 
       // Verificación de pantalla de navegación
       expect(find.byType(NavigationScreen), findsOneWidget);
-      expect(find.text('Navegación Asistida'), findsOneWidget);
+      expect(find.text('Navegación'), findsOneWidget);
       expect(find.text('DEMO'), findsOneWidget);
 
       // Cambiar a la vista Demo

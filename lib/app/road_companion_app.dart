@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import 'state/app_settings_state.dart';
 import 'theme/app_theme.dart';
+import '../core/network/auth_service.dart';
 import '../core/network/sync_service.dart';
 import '../features/entitlements/domain/entities/feature_key.dart';
 import '../features/entitlements/domain/services/entitlement_service.dart';
@@ -69,6 +70,7 @@ class _RoadCompanionAppState extends State<RoadCompanionApp> {
       _syncAutoReconnectEntitlement();
       _onTripperConnectionUpdated();
       await TripDistanceTracker.instance.initialize();
+      unawaited(AuthService.instance.initialize());
       unawaited(SyncService.instance.initialize());
     } catch (_) {
       // Tolerar entornos de prueba sin almacenamiento o plataforma nativa
@@ -141,7 +143,7 @@ class _RoadCompanionAppState extends State<RoadCompanionApp> {
           listenable: widget.settings,
           builder: (context, _) {
             return MaterialApp(
-              title: 'REstelar',
+              title: 'REstellar',
               debugShowCheckedModeBanner: false,
               themeMode: widget.settings.themeMode,
               theme: AppTheme.lightTheme,

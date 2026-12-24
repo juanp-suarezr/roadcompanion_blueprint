@@ -786,15 +786,7 @@ class _MotorcycleScreenState extends State<MotorcycleScreen> {
                                           ),
                                         ),
                                       )
-                                    : const Text(
-                                        'Seleccionada',
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(
-                                          color: Color(0xFF4CD97B),
-                                          fontSize: 11,
-                                          fontWeight: FontWeight.w700,
-                                        ),
-                                      ),
+                                    : const SizedBox.shrink(),
                               ),
                             ),
                             if (garage.length > 1)
@@ -1049,7 +1041,7 @@ class _MotorcycleScreenState extends State<MotorcycleScreen> {
                   textCapitalization: TextCapitalization.characters,
                   style: const TextStyle(color: AppColors.whiteSurface),
                   decoration: _inputDecoration(
-                    'MAC Tripper Pod (opcional)',
+                    'MAC Tripper (opcional)',
                     hint: 'Ej. 00:60:37:C8:F3:AD',
                   ),
                 ),
@@ -1633,7 +1625,7 @@ class _AddMotorcycleSheetState extends State<_AddMotorcycleSheet> {
                       textCapitalization: TextCapitalization.characters,
                       style: const TextStyle(color: AppColors.whiteSurface),
                       decoration: _dec(
-                        'MAC Tripper Pod (opcional)',
+                        'MAC Tripper (opcional)',
                         hint: '00:60:37:C8:F3:AD',
                       ),
                     ),

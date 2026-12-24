@@ -70,7 +70,7 @@ class _EstelaProPaywallScreenState extends State<EstelaProPaywallScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text(
-            '¡Prueba gratis de Estela Pro activada (7 días o 7 viajes)!',
+            '¡Prueba gratis de REstellar Pro activada (7 días o 7 viajes)!',
           ),
           backgroundColor: AppColors.deepBlue,
         ),
@@ -105,7 +105,7 @@ class _EstelaProPaywallScreenState extends State<EstelaProPaywallScreen> {
         foregroundColor: AppColors.whiteSurface,
         elevation: 0,
         title: const Text(
-          'Estela Pro',
+          'REstellar Pro',
           style: TextStyle(fontWeight: FontWeight.w800),
         ),
       ),
@@ -129,11 +129,16 @@ class _EstelaProPaywallScreenState extends State<EstelaProPaywallScreen> {
                 title: 'Compra pendiente de confirmación',
                 message:
                     _billingController.statusMessage ??
-                    'Esperando confirmación de Google Play. Estela Pro se activará automáticamente al acreditarse.',
+                    'Esperando confirmación de Google Play. REstellar Pro se activará automáticamente al acreditarse.',
               ),
               const SizedBox(height: 14),
             ] else if (_billingController.statusMessage != null &&
-                _billingController.statusMessage!.trim().isNotEmpty) ...[
+                _billingController.statusMessage!.trim().isNotEmpty &&
+                (_billingController.lastPurchaseStatus ==
+                        BillingPurchaseStatus.purchased ||
+                    _billingController.lastPurchaseStatus ==
+                        BillingPurchaseStatus.restored ||
+                    product != null)) ...[
               _buildNoticeBanner(
                 icon:
                     _billingController.lastPurchaseStatus ==
@@ -182,72 +187,68 @@ class _EstelaProPaywallScreenState extends State<EstelaProPaywallScreen> {
             ],
 
             if (!isPro) ...[
-              ElevatedButton.icon(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: product != null
-                      ? AppColors.cyanLuminous
-                      : AppColors.cardNavy,
-                  foregroundColor: product != null
-                      ? AppColors.nightBlue
-                      : AppColors.secondaryTextDark,
-                  disabledBackgroundColor: AppColors.cardNavy,
-                  disabledForegroundColor: AppColors.secondaryTextDark,
-                  minimumSize: const Size.fromHeight(52),
-                  shape: RoundedRectangleBorder(
+              if (product != null || isLoadingProduct || isPending) ...[
+                ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: product != null
+                        ? AppColors.cyanLuminous
+                        : AppColors.cardNavy,
+                    foregroundColor: product != null
+                        ? const Color(0xFF0B1220)
+                        : AppColors.secondaryTextDark,
+                    disabledBackgroundColor: AppColors.cardNavy,
+                    disabledForegroundColor: AppColors.secondaryTextDark,
+                    minimumSize: const Size.fromHeight(52),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                  icon: isLoadingProduct || isPending
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: AppColors.cyanLuminous,
+                          ),
+                        )
+                      : const Icon(Icons.workspace_premium_rounded, size: 20),
+                  label: Text(
+                    _buildBuyButtonLabel(
+                      product: product,
+                      isLoading: isLoadingProduct,
+                      isPending: isPending,
+                    ),
+                    style: const TextStyle(
+                      fontSize: 14.5,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  onPressed:
+                      (product != null && !isPending && !isLoadingProduct)
+                      ? _handlePurchasePro
+                      : null,
+                ),
+              ] else ...[
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 12,
+                  ),
+                  decoration: BoxDecoration(
+                    color: AppColors.surfaceNavy,
                     borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: const Color(0xFF223C54)),
                   ),
-                ),
-                icon: isLoadingProduct || isPending
-                    ? const SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2,
-                          color: AppColors.cyanLuminous,
-                        ),
-                      )
-                    : const Icon(Icons.workspace_premium_rounded, size: 20),
-                label: Text(
-                  _buildBuyButtonLabel(
-                    product: product,
-                    isLoading: isLoadingProduct,
-                    isPending: isPending,
-                  ),
-                  style: const TextStyle(
-                    fontSize: 14.5,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-                onPressed: (product != null && !isPending && !isLoadingProduct)
-                    ? _handlePurchasePro
-                    : null,
-              ),
-              if (!isLoadingProduct && product == null) ...[
-                const SizedBox(height: 8),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    const Expanded(
-                      child: Text(
-                        'Sin conexión con Google Play o producto aún no disponible. Tus funciones gratuitas siguen operando normalmente.',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          color: AppColors.secondaryTextDark,
-                          fontSize: 12,
-                          height: 1.35,
-                        ),
-                      ),
+                  child: const Text(
+                    'La compra única de REstellar Pro estará disponible muy pronto en Google Play. Mientras tanto, disfruta la prueba gratis y todas las funciones base.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: AppColors.silver,
+                      fontSize: 12.5,
+                      height: 1.35,
                     ),
-                    IconButton(
-                      tooltip: 'Reintentar consulta de precio',
-                      icon: const Icon(
-                        Icons.refresh_rounded,
-                        color: AppColors.cyanLuminous,
-                        size: 18,
-                      ),
-                      onPressed: () => _billingController.refreshProduct(),
-                    ),
-                  ],
+                  ),
                 ),
               ],
               const SizedBox(height: 10),
@@ -293,9 +294,9 @@ class _EstelaProPaywallScreenState extends State<EstelaProPaywallScreen> {
     if (isPending) return 'Compra pendiente en Google Play...';
     if (isLoading) return 'Consultando precio en Google Play...';
     if (product != null) {
-      return 'Desbloquear Estela Pro · ${product.priceLabel}';
+      return 'Desbloquear REstellar Pro · ${product.priceLabel}';
     }
-    return 'Desbloquear Estela Pro (sin conexión)';
+    return 'Desbloquear REstellar Pro';
   }
 
   Widget _buildHeroStatusCard({
@@ -312,7 +313,7 @@ class _EstelaProPaywallScreenState extends State<EstelaProPaywallScreen> {
 
     if (isPro) {
       badgeText = 'LICENCIA ACTIVA · ${tier.displayName.toUpperCase()}';
-      titleText = 'Ya disfrutas de Estela Pro';
+      titleText = 'Ya disfrutas de REstellar Pro';
       subtitleText =
           'Todas las funciones avanzadas de reconexión automática, analítica y exportación están desbloqueadas en este dispositivo.';
       accent = AppColors.cyanLuminous;
@@ -321,11 +322,11 @@ class _EstelaProPaywallScreenState extends State<EstelaProPaywallScreen> {
       titleText =
           '$daysRemaining ${daysRemaining == 1 ? "día" : "días"} · $tripsRemaining ${tripsRemaining == 1 ? "viaje" : "viajes"} restantes';
       subtitleText =
-          'Estás probando todas las ventajas de Estela Pro. Desbloquéalo en un pago único para conservarlas sin límite.';
+          'Estás probando todas las ventajas de REstellar Pro. Desbloquéalo en un pago único para conservarlas sin límite.';
       accent = AppColors.cyanLuminous;
     } else {
       badgeText = 'PLAN ACTUAL · GRATIS';
-      titleText = 'Lleva tu Tripper Pod al siguiente nivel';
+      titleText = 'Lleva tu experiencia en ruta al siguiente nivel';
       subtitleText =
           'Pago único vitalicio sin suscripciones mensuales. Tu conexión BLE y reconexión en 1 toque siempre serán gratuitas.';
       accent = AppColors.electricBlue;
@@ -498,7 +499,7 @@ class _EstelaProPaywallScreenState extends State<EstelaProPaywallScreen> {
               Expanded(
                 flex: 5,
                 child: Text(
-                  'GRATIS VS. ESTELA PRO',
+                  'GRATIS VS. RESTELLAR PRO',
                   style: TextStyle(
                     color: AppColors.silver,
                     fontSize: 11.5,

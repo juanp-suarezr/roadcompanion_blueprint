@@ -140,7 +140,7 @@ class UrlExternalNavigationLauncher implements ExternalNavigationLauncher {
       warning =
           'Google Maps en navegadores móviles admite un número acotado de paradas intermedias (hasta $maxWaypoints). '
           'Se exportaron las primeras $includedCount de ${pendingStops.length} paradas pendientes. '
-          'Las $omittedCount restantes permanecen guardadas en tu itinerario de REstelar. '
+          'Las $omittedCount restantes permanecen guardadas en tu itinerario de REstellar. '
           'Aviso: la ruta se abre en modo conducción vehicular (driving), ya que Google Maps no admite modo motocicleta en URLs universales.';
     }
 
@@ -193,7 +193,7 @@ class UrlExternalNavigationLauncher implements ExternalNavigationLauncher {
       warning =
           'Waze no admite paradas intermedias múltiples vía enlace externo. '
           'Se ha enviado la navegación hacia la siguiente parada activa: "${target.name}". '
-          'El itinerario completo se conserva en REstelar para continuar tras cada tramo.';
+          'El itinerario completo se conserva en REstellar para continuar tras cada tramo.';
     }
 
     if (!launchExternal) {

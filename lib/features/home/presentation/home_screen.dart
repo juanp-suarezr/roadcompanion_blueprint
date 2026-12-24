@@ -150,6 +150,7 @@ class HomeScreen extends StatelessWidget {
                   ReadyToRideCard(
                     primaryButtonLabel: 'Ir ahora',
                     primaryButtonIcon: Icons.near_me_rounded,
+                    activeMotoName: settings.motorcycleCustomName,
                     onExploreNavigation: () =>
                         _navigateTo(context, const QuickNavigationScreen()),
                   ),
@@ -212,7 +213,7 @@ class HomeScreen extends StatelessWidget {
                     HomeGridCard(
                       icon: Icons.local_gas_station_outlined,
                       title: 'Combustible',
-                      subtitle: 'Tanqueadas y consumo real',
+                      subtitle: 'Tanqueadas y consumo',
                       onTap: () =>
                           _navigateTo(context, const FuelTrackerScreen()),
                     ),
@@ -255,22 +256,33 @@ class HomeScreen extends StatelessWidget {
                     subtitle: 'Vincular pod BLE y puente Maps/Waze',
                     badge: const FeatureBadge.royalEnfield(),
                     accentColor: reAccent,
-                    onTap: () => _showTripperPodSelector(
-                      context,
-                      settings.selectedNavigationSource.displayName,
-                    ),
+                    onTap: () {
+                      if (settings.developerModeEnabled) {
+                        _showTripperPodSelector(
+                          context,
+                          settings.selectedNavigationSource.displayName,
+                        );
+                      } else {
+                        _navigateTo(
+                          context,
+                          TripperDiagnosticScreen(
+                            bleService: FlutterBluePlusTripperService(),
+                          ),
+                        );
+                      }
+                    },
                   ),
                   const SizedBox(height: 20.0),
 
-                  // 7. SECCIÓN 4 — PLAN ESTELA
+                  // 7. SECCIÓN 4 — PLAN RESTELLAR
                   const HomeSectionHeader(
-                    title: 'PLAN ESTELA',
+                    title: 'PLAN RESTELLAR',
                     icon: Icons.workspace_premium_outlined,
                   ),
                   const SizedBox(height: 10.0),
                   HomeWideCard(
                     icon: Icons.workspace_premium_outlined,
-                    title: 'Estela Pro',
+                    title: 'REstellar Pro',
                     subtitle: 'Auto-reconexión, tramos GPS y analítica',
                     badge: const FeatureBadge.pro(),
                     accentColor: proAccent,

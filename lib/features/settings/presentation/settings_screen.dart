@@ -4,10 +4,12 @@ import 'package:flutter/material.dart';
 import '../../../app/state/app_settings_state.dart';
 import '../../../app/theme/app_colors.dart';
 import '../../../app/theme/app_typography.dart';
+import '../../../core/network/auth_service.dart';
 import '../../../core/network/sync_service.dart';
 import '../../../core/widgets/estela_logo.dart';
 import '../../../core/widgets/app_build_info_widget.dart';
 import '../../../core/widgets/storm_badge.dart';
+import '../../fuel_tracker/domain/services/trip_distance_tracker.dart';
 
 import '../../../features/navigation/domain/services/navigation_source.dart';
 import '../../../features/navigation/domain/services/voice_navigation_service.dart';
@@ -24,8 +26,16 @@ import '../../bridge/presentation/screens/bridge_diagnostic_screen.dart';
 class SettingsScreen extends StatefulWidget {
   final VoiceNavigationService? voiceService;
   final SyncService? syncService;
+  final AuthService? authService;
+  final TripDistanceTracker? tripTracker;
 
-  const SettingsScreen({super.key, this.voiceService, this.syncService});
+  const SettingsScreen({
+    super.key,
+    this.voiceService,
+    this.syncService,
+    this.authService,
+    this.tripTracker,
+  });
 
   @override
   State<SettingsScreen> createState() => _SettingsScreenState();
@@ -37,9 +47,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
   late final TextEditingController _customNameController;
   late final VoiceNavigationService _voiceService;
   late final SyncService _syncService;
+  late final AuthService _authService;
   bool _initialized = false;
   bool _isTestingVoice = false;
   String? _voiceTestMessage;
+  int _versionTapCount = 0;
+  DateTime? _lastVersionTapAt;
 
   @override
   void initState() {
@@ -49,9 +62,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
       if (mounted) setState(() {});
     });
     _syncService = widget.syncService ?? SyncService.instance;
+    _authService = widget.authService ?? AuthService.instance;
     _syncService.addListener(_onSyncChanged);
+    _authService.addListener(_onSyncChanged);
     if (!_syncService.isInitialized) {
       unawaited(_syncService.initialize(fetchRemoteStatus: false));
+    }
+    if (!_authService.isInitialized) {
+      unawaited(_authService.initialize());
     }
   }
 
@@ -76,6 +94,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   @override
   void dispose() {
     _syncService.removeListener(_onSyncChanged);
+    _authService.removeListener(_onSyncChanged);
     _brandController.dispose();
     _modelController.dispose();
     _customNameController.dispose();
@@ -92,7 +111,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     });
 
     final success = await _voiceService.testVoice(
-      sampleText: 'REstelar: audio de navegación por voz listo en español.',
+      sampleText: 'REstellar: audio de navegación por voz listo en español.',
     );
 
     if (mounted) {
@@ -102,6 +121,117 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ? 'Prueba emitida correctamente.'
             : 'Fallo al reproducir. Verifica que los Servicios de Voz de Google estén activos.';
       });
+    }
+  }
+
+  Future<void> _handleGoogleSignIn() async {
+    final ok = await _authService.signInWithGoogle();
+    if (!mounted) return;
+    if (ok) {
+      final token = _authService.bearerToken;
+      if (token != null && token.isNotEmpty) {
+        unawaited(_syncService.refreshDeviceStatus(bearerToken: token));
+      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Sesión iniciada como ${_authService.session?.email ?? ''}',
+          ),
+          backgroundColor: AppColors.deepBlue,
+        ),
+      );
+    }
+  }
+
+  Future<void> _handleSyncNow() async {
+    final token = _authService.bearerToken;
+    if (token == null || token.isEmpty) return;
+
+    final settings = AppSettingsScope.read(context);
+    final tracker = widget.tripTracker ?? TripDistanceTracker.instance;
+    if (!tracker.isInitialized) {
+      await tracker.initialize();
+    }
+
+    final result = await _syncService.syncGarageAndTrips(
+      bearerToken: token,
+      settings: settings,
+      tripTracker: tracker,
+    );
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(result.message),
+        backgroundColor: AppColors.deepBlue,
+      ),
+    );
+  }
+
+  Future<void> _handleSignOut() async {
+    await _authService.signOut();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text(
+          'Sesión cerrada. Tus motos y viajes locales permanecen intactos.',
+        ),
+        backgroundColor: AppColors.deepBlue,
+      ),
+    );
+  }
+
+  String _formatSyncTimestamp(DateTime dt) {
+    final local = dt.toLocal();
+    final d = local.day.toString().padLeft(2, '0');
+    final m = local.month.toString().padLeft(2, '0');
+    final h = local.hour.toString().padLeft(2, '0');
+    final min = local.minute.toString().padLeft(2, '0');
+    return '$d/$m/${local.year} · $h:$min';
+  }
+
+  void _handleVersionTap(AppSettingsState settings) {
+    final now = DateTime.now();
+    if (_lastVersionTapAt != null &&
+        now.difference(_lastVersionTapAt!) > const Duration(seconds: 3)) {
+      _versionTapCount = 0;
+    }
+    _lastVersionTapAt = now;
+    _versionTapCount++;
+
+    if (settings.developerModeEnabled) {
+      if (_versionTapCount >= 3) {
+        _versionTapCount = 0;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('El Modo desarrollador ya está activo.'),
+            backgroundColor: AppColors.deepBlue,
+          ),
+        );
+      }
+      return;
+    }
+
+    final remaining = 7 - _versionTapCount;
+    if (remaining <= 0) {
+      _versionTapCount = 0;
+      settings.setDeveloperModeEnabled(true);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Modo desarrollador activado.'),
+          backgroundColor: AppColors.deepBlue,
+        ),
+      );
+    } else if (remaining <= 3) {
+      ScaffoldMessenger.of(context).hideCurrentSnackBar();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Te ${remaining == 1 ? "falta 1 toque" : "faltan $remaining toques"} para activar el Modo desarrollador.',
+          ),
+          duration: const Duration(milliseconds: 900),
+          backgroundColor: AppColors.deepBlue,
+        ),
+      );
     }
   }
 
@@ -171,23 +301,39 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     ),
                     const SizedBox(height: 16.0),
 
-                    // Selector Segmentado de Tema
+                    // Selector Segmentado de Tema (sin salto de línea en Sistema)
                     SegmentedButton<ThemeMode>(
+                      showSelectedIcon: false,
                       segments: const [
                         ButtonSegment<ThemeMode>(
                           value: ThemeMode.system,
-                          label: Text('Sistema'),
-                          icon: Icon(Icons.brightness_auto, size: 18.0),
+                          label: Text(
+                            'Sistema',
+                            maxLines: 1,
+                            softWrap: false,
+                            style: TextStyle(fontSize: 12.5),
+                          ),
+                          icon: Icon(Icons.brightness_auto, size: 16.0),
                         ),
                         ButtonSegment<ThemeMode>(
                           value: ThemeMode.light,
-                          label: Text('Claro'),
-                          icon: Icon(Icons.light_mode, size: 18.0),
+                          label: Text(
+                            'Claro',
+                            maxLines: 1,
+                            softWrap: false,
+                            style: TextStyle(fontSize: 12.5),
+                          ),
+                          icon: Icon(Icons.light_mode, size: 16.0),
                         ),
                         ButtonSegment<ThemeMode>(
                           value: ThemeMode.dark,
-                          label: Text('Oscuro'),
-                          icon: Icon(Icons.dark_mode, size: 18.0),
+                          label: Text(
+                            'Oscuro',
+                            maxLines: 1,
+                            softWrap: false,
+                            style: TextStyle(fontSize: 12.5),
+                          ),
+                          icon: Icon(Icons.dark_mode, size: 16.0),
                         ),
                       ],
                       selected: {settings.themeMode},
@@ -195,7 +341,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         settings.setThemeMode(newSelection.first);
                       },
                       style: ButtonStyle(
-                        visualDensity: VisualDensity.comfortable,
+                        visualDensity: VisualDensity.compact,
+                        padding: const WidgetStatePropertyAll(
+                          EdgeInsets.symmetric(horizontal: 6.0, vertical: 10.0),
+                        ),
                         shape: WidgetStatePropertyAll(
                           RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(12.0),
@@ -511,108 +660,96 @@ class _SettingsScreenState extends State<SettingsScreen> {
             // --- SECCIÓN 3: DISPOSITIVOS EXTERNOS ---
             _buildSectionHeader('DISPOSITIVOS', Icons.devices_other),
             const SizedBox(height: 10.0),
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.all(16.0),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            Builder(
+              builder: (context) {
+                final isTripperConnected = FlutterBluePlusTripperService()
+                    .currentState
+                    .isReadyForNavigation;
+                return Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(16.0),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            const Expanded(
+                              child: Text(
+                                'Pantalla externa / Pod',
+                                style: TextStyle(
+                                  fontSize: 16.0,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                            StormBadge(
+                              label: isTripperConnected
+                                  ? 'CONECTADO'
+                                  : 'NO CONECTADO',
+                              variant: isTripperConnected
+                                  ? StormBadgeVariant.success
+                                  : StormBadgeVariant.neutral,
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 8.0),
                         Text(
-                          'Pantalla externa / Pod',
+                          isTripperConnected
+                              ? 'Tu Royal Enfield Tripper Pod está enlazado y listo para recibir indicaciones giro a giro.'
+                              : 'Opcional: vincula tu Royal Enfield Tripper Pod por Bluetooth para ver indicaciones giro a giro en el tablero.',
                           style: TextStyle(
-                            fontSize: 16.0,
-                            fontWeight: FontWeight.w700,
+                            fontSize: 13.0,
+                            color: isDark
+                                ? AppColors.secondaryTextDark
+                                : AppColors.secondaryTextLight,
+                            height: 1.35,
                           ),
                         ),
-                        StormBadge(
-                          label: 'PENDIENTE',
-                          variant: StormBadgeVariant.neutral,
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 8.0),
-                    Text(
-                      'La integración por Bluetooth con pantallas de manillar y pods de navegación externa está en proceso de desarrollo arquitectónico.',
-                      style: TextStyle(
-                        fontSize: 13.0,
-                        color: isDark
-                            ? AppColors.secondaryTextDark
-                            : AppColors.secondaryTextLight,
-                        height: 1.35,
-                      ),
-                    ),
-                    const SizedBox(height: 12.0),
-                    SizedBox(
-                      width: double.infinity,
-                      child: ElevatedButton.icon(
-                        style: ElevatedButton.styleFrom(
-                          minimumSize: const Size(0, 48),
-                          backgroundColor: isDark
-                              ? AppColors.cyanLuminous
-                              : AppColors.surfaceNavy,
-                          foregroundColor: isDark
-                              ? AppColors.nightBlue
-                              : Colors.white,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                        ),
-                        icon: const Icon(
-                          Icons.bluetooth_searching_rounded,
-                          size: 18.0,
-                        ),
-                        label: const Text(
-                          'Conectar mi Tripper / Laboratorio BLE',
-                          style: TextStyle(fontWeight: FontWeight.bold),
-                        ),
-                        onPressed: () => Navigator.of(context).push(
-                          MaterialPageRoute(
-                            builder: (_) => TripperDiagnosticScreen(
-                              bleService: FlutterBluePlusTripperService(),
-                              voiceService: _voiceService,
+                        const SizedBox(height: 12.0),
+                        SizedBox(
+                          width: double.infinity,
+                          child: ElevatedButton.icon(
+                            style: ElevatedButton.styleFrom(
+                              minimumSize: const Size(0, 48),
+                              backgroundColor: isDark
+                                  ? AppColors.cyanLuminous
+                                  : AppColors.surfaceNavy,
+                              foregroundColor: isDark
+                                  ? const Color(0xFF0B1220)
+                                  : Colors.white,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                            ),
+                            icon: const Icon(
+                              Icons.bluetooth_searching_rounded,
+                              size: 18.0,
+                            ),
+                            label: const Text(
+                              'Conectar mi Tripper Pod',
+                              style: TextStyle(fontWeight: FontWeight.bold),
+                            ),
+                            onPressed: () => Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) => TripperDiagnosticScreen(
+                                  bleService: FlutterBluePlusTripperService(),
+                                  voiceService: _voiceService,
+                                ),
+                              ),
                             ),
                           ),
                         ),
-                      ),
+                      ],
                     ),
-                    const SizedBox(height: 10.0),
-                    SizedBox(
-                      width: double.infinity,
-                      child: OutlinedButton.icon(
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: AppColors.cyanLuminous,
-                          side: const BorderSide(color: AppColors.cyanLuminous),
-                          padding: const EdgeInsets.symmetric(vertical: 12.0),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(10.0),
-                          ),
-                        ),
-                        icon: const Icon(Icons.alt_route_rounded, size: 18.0),
-                        label: const Text(
-                          'ESTELA Bridge / Diagnóstico Maps & Waze',
-                          style: TextStyle(fontWeight: FontWeight.bold),
-                        ),
-                        onPressed: () => Navigator.of(context).push(
-                          MaterialPageRoute(
-                            builder: (_) => const BridgeDiagnosticScreen(),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
+                  ),
+                );
+              },
             ),
             const SizedBox(height: 24.0),
 
-            // --- SECCIÓN 3B: NUBE Y RESPALDO (ESTELA API) ---
-            _buildSectionHeader(
-              'NUBE Y RESPALDO (ESTELA API)',
-              Icons.cloud_outlined,
-            ),
+            // --- SECCIÓN 3B: NUBE Y RESPALDO ---
+            _buildSectionHeader('NUBE Y RESPALDO', Icons.cloud_outlined),
             const SizedBox(height: 10.0),
             Card(
               child: Padding(
@@ -625,7 +762,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       children: [
                         const Expanded(
                           child: Text(
-                            'Nube y respaldo (Estela API)',
+                            'Respaldo en la nube',
                             style: TextStyle(
                               fontSize: 15.5,
                               fontWeight: FontWeight.w700,
@@ -645,7 +782,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     ),
                     const SizedBox(height: 8.0),
                     Text(
-                      _syncService.connectionStatusLabel,
+                      _syncService.isServerReachable
+                          ? 'Conectado a la nube de REstellar'
+                          : 'Modo local activo (sin conexión)',
                       style: TextStyle(
                         fontSize: 13.0,
                         fontWeight: FontWeight.w600,
@@ -656,51 +795,335 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                   : AppColors.secondaryTextLight),
                       ),
                     ),
-                    const SizedBox(height: 4.0),
-                    Text(
-                      'ID dispositivo: ${_syncService.shortDeviceId}',
-                      style: TextStyle(
-                        fontSize: 12.0,
-                        color: isDark
-                            ? AppColors.secondaryTextDark
-                            : AppColors.secondaryTextLight,
+                    if (settings.developerModeEnabled) ...[
+                      const SizedBox(height: 4.0),
+                      Text(
+                        'ID dispositivo: ${_syncService.shortDeviceId}',
+                        style: TextStyle(
+                          fontSize: 12.0,
+                          color: isDark
+                              ? AppColors.secondaryTextDark
+                              : AppColors.secondaryTextLight,
+                        ),
                       ),
-                    ),
-                    const SizedBox(height: 12.0),
-                    SizedBox(
-                      width: double.infinity,
-                      child: OutlinedButton.icon(
-                        key: const Key('settings_test_server_connection_button'),
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: AppColors.cyanLuminous,
-                          side: const BorderSide(color: AppColors.cyanLuminous),
-                          padding: const EdgeInsets.symmetric(vertical: 11.0),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(10.0),
+                      const SizedBox(height: 10.0),
+                      SizedBox(
+                        width: double.infinity,
+                        child: OutlinedButton.icon(
+                          key: const Key('settings_test_server_connection_button'),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: AppColors.cyanLuminous,
+                            side: const BorderSide(color: AppColors.cyanLuminous),
+                            padding: const EdgeInsets.symmetric(vertical: 11.0),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(10.0),
+                            ),
+                          ),
+                          icon: Icon(
+                            _syncService.isCheckingConnection
+                                ? Icons.hourglass_top_rounded
+                                : Icons.cloud_done_outlined,
+                            size: 18.0,
+                          ),
+                          label: Text(
+                            _syncService.isCheckingConnection
+                                ? 'Probando conexión...'
+                                : 'Probar conexión',
+                            style: const TextStyle(fontWeight: FontWeight.bold),
+                          ),
+                          onPressed: _syncService.isCheckingConnection
+                              ? null
+                              : () => unawaited(_syncService.testConnection()),
+                        ),
+                      ),
+                    ],
+                    const Divider(height: 24.0),
+                    if (!_authService.isSignedIn) ...[
+                      Text(
+                        'Inicia sesión opcionalmente con Google para respaldar tu garaje y viajes GPS en la nube y vincular tu perfil de ranking.',
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          color: isDark
+                              ? AppColors.secondaryTextDark
+                              : AppColors.secondaryTextLight,
+                          height: 1.35,
+                        ),
+                      ),
+                      if (_authService.lastErrorMessage != null) ...[
+                        const SizedBox(height: 8.0),
+                        Text(
+                          _authService.lastErrorMessage!,
+                          style: const TextStyle(
+                            fontSize: 12.0,
+                            color: Color(0xFFFF6B6B),
+                            fontWeight: FontWeight.w600,
                           ),
                         ),
-                        icon: Icon(
-                          _syncService.isCheckingConnection
-                              ? Icons.hourglass_top_rounded
-                              : Icons.cloud_done_outlined,
-                          size: 18.0,
+                      ],
+                      const SizedBox(height: 12.0),
+                      SizedBox(
+                        width: double.infinity,
+                        child: ElevatedButton.icon(
+                          key: const Key('settings_google_signin_button'),
+                          style: ElevatedButton.styleFrom(
+                            minimumSize: const Size(0, 46),
+                            backgroundColor: isDark
+                                ? AppColors.cyanLuminous
+                                : AppColors.surfaceNavy,
+                            foregroundColor: isDark
+                                ? const Color(0xFF0B1220)
+                                : Colors.white,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(10.0),
+                            ),
+                          ),
+                          icon: Icon(
+                            _authService.isBusy
+                                ? Icons.hourglass_top_rounded
+                                : Icons.login_rounded,
+                            size: 18.0,
+                          ),
+                          label: Text(
+                            _authService.isBusy
+                                ? 'Conectando con Google...'
+                                : 'Continuar con Google',
+                            style: const TextStyle(fontWeight: FontWeight.w800),
+                          ),
+                          onPressed: _authService.isBusy
+                              ? null
+                              : () => unawaited(_handleGoogleSignIn()),
                         ),
-                        label: Text(
-                          _syncService.isCheckingConnection
-                              ? 'Probando conexión...'
-                              : 'Probar conexión',
-                          style: const TextStyle(fontWeight: FontWeight.bold),
-                        ),
-                        onPressed: _syncService.isCheckingConnection
-                            ? null
-                            : () => unawaited(_syncService.testConnection()),
                       ),
-                    ),
+                    ] else ...[
+                      Row(
+                        children: [
+                          CircleAvatar(
+                            radius: 18.0,
+                            backgroundColor: AppColors.cyanLuminous.withValues(
+                              alpha: 0.2,
+                            ),
+                            child: Text(
+                              _authService.session!.initials,
+                              style: const TextStyle(
+                                color: AppColors.cyanLuminous,
+                                fontWeight: FontWeight.w800,
+                                fontSize: 13.0,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 10.0),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  _authService.session!.displayName,
+                                  style: const TextStyle(
+                                    fontSize: 14.0,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                Text(
+                                  _authService.session!.email,
+                                  style: TextStyle(
+                                    fontSize: 12.0,
+                                    color: isDark
+                                        ? AppColors.secondaryTextDark
+                                        : AppColors.secondaryTextLight,
+                                  ),
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                      if (_syncService.lastSyncAt != null) ...[
+                        const SizedBox(height: 8.0),
+                        Text(
+                          'Última sincronización: ${_formatSyncTimestamp(_syncService.lastSyncAt!)}',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            color: isDark
+                                ? AppColors.secondaryTextDark
+                                : AppColors.secondaryTextLight,
+                          ),
+                        ),
+                      ],
+                      if (_syncService.lastSyncSummary != null) ...[
+                        const SizedBox(height: 4.0),
+                        Text(
+                          _syncService.lastSyncSummary!,
+                          style: const TextStyle(
+                            fontSize: 12.0,
+                            color: AppColors.cyanLuminous,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: 12.0),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: ElevatedButton.icon(
+                              key: const Key('settings_sync_now_button'),
+                              style: ElevatedButton.styleFrom(
+                                minimumSize: const Size(0, 44),
+                                backgroundColor: isDark
+                                    ? AppColors.cyanLuminous
+                                    : AppColors.surfaceNavy,
+                                foregroundColor: isDark
+                                    ? const Color(0xFF0B1220)
+                                    : Colors.white,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10.0,
+                                  vertical: 10.0,
+                                ),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(10.0),
+                                ),
+                              ),
+                              icon: Icon(
+                                _syncService.isSyncing
+                                    ? Icons.hourglass_top_rounded
+                                    : Icons.sync_rounded,
+                                size: 17.0,
+                              ),
+                              label: Text(
+                                _syncService.isSyncing
+                                    ? 'Sincronizando...'
+                                    : 'Sincronizar ahora',
+                                style: const TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                              onPressed: _syncService.isSyncing
+                                  ? null
+                                  : () => unawaited(_handleSyncNow()),
+                            ),
+                          ),
+                          const SizedBox(width: 8.0),
+                          OutlinedButton.icon(
+                            key: const Key('settings_sign_out_button'),
+                            style: OutlinedButton.styleFrom(
+                              minimumSize: const Size(0, 44),
+                              foregroundColor: const Color(0xFFE05A6D),
+                              side: const BorderSide(color: Color(0xFFE05A6D)),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10.0,
+                                vertical: 10.0,
+                              ),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(10.0),
+                              ),
+                            ),
+                            icon: const Icon(Icons.logout_rounded, size: 17.0),
+                            label: const Text(
+                              'Cerrar sesión',
+                              style: TextStyle(
+                                fontSize: 12.0,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            onPressed: _authService.isBusy
+                                ? null
+                                : () => unawaited(_handleSignOut()),
+                          ),
+                        ],
+                      ),
+                    ],
                   ],
                 ),
               ),
             ),
             const SizedBox(height: 24.0),
+
+            if (settings.developerModeEnabled) ...[
+              _buildSectionHeader(
+                'MODO DESARROLLADOR',
+                Icons.developer_mode_rounded,
+              ),
+              const SizedBox(height: 10.0),
+              Card(
+                key: const Key('settings_developer_mode_card'),
+                child: Padding(
+                  padding: const EdgeInsets.all(16.0),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      const Text(
+                        'Herramientas avanzadas de diagnóstico BLE, Bridge y simulación.',
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          color: AppColors.secondaryTextDark,
+                        ),
+                      ),
+                      const SizedBox(height: 12.0),
+                      OutlinedButton.icon(
+                        key: const Key('settings_dev_ble_lab_button'),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: AppColors.cyanLuminous,
+                          side: const BorderSide(color: AppColors.cyanLuminous),
+                          padding: const EdgeInsets.symmetric(vertical: 11.0),
+                        ),
+                        icon: const Icon(Icons.science_outlined, size: 18.0),
+                        label: const Text(
+                          'Laboratorio BLE avanzado',
+                          style: TextStyle(fontWeight: FontWeight.bold),
+                        ),
+                        onPressed: () => Navigator.of(context).push(
+                          MaterialPageRoute(
+                            builder: (_) => TripperDiagnosticScreen(
+                              bleService: FlutterBluePlusTripperService(),
+                              voiceService: _voiceService,
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 10.0),
+                      OutlinedButton.icon(
+                        key: const Key('settings_dev_bridge_button'),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: AppColors.cyanLuminous,
+                          side: const BorderSide(color: AppColors.cyanLuminous),
+                          padding: const EdgeInsets.symmetric(vertical: 11.0),
+                        ),
+                        icon: const Icon(Icons.alt_route_rounded, size: 18.0),
+                        label: const Text(
+                          'Diagnóstico REstellar Bridge (Maps & Waze)',
+                          style: TextStyle(fontWeight: FontWeight.bold),
+                        ),
+                        onPressed: () => Navigator.of(context).push(
+                          MaterialPageRoute(
+                            builder: (_) => const BridgeDiagnosticScreen(),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 10.0),
+                      TextButton.icon(
+                        key: const Key('settings_dev_disable_button'),
+                        onPressed: () => settings.setDeveloperModeEnabled(false),
+                        icon: const Icon(
+                          Icons.visibility_off_outlined,
+                          size: 17.0,
+                          color: Color(0xFFE05A6D),
+                        ),
+                        label: const Text(
+                          'Desactivar Modo desarrollador',
+                          style: TextStyle(
+                            color: Color(0xFFE05A6D),
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 24.0),
+            ],
 
             // --- SECCIÓN 4: ACERCA DE ---
             _buildSectionHeader('INFORMACIÓN', Icons.info_outline),
@@ -711,40 +1134,47 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Row(
-                      children: [
-                        const EstelaLogo(
-                          size: 44.0,
-                          variant: EstelaLogoVariant.emblem,
-                        ),
-                        const SizedBox(width: 14.0),
-                        const Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              'REstelar',
-                              style: TextStyle(
-                                fontSize: 17.0,
-                                fontWeight: FontWeight.w900,
-                                letterSpacing: 1.5,
-                              ),
+                    GestureDetector(
+                      key: const Key('settings_version_tap_target'),
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () => _handleVersionTap(settings),
+                      child: Row(
+                        children: [
+                          const EstelaLogo(
+                            size: 44.0,
+                            variant: EstelaLogoVariant.emblem,
+                          ),
+                          const SizedBox(width: 14.0),
+                          const Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'REstellar',
+                                  style: TextStyle(
+                                    fontSize: 17.0,
+                                    fontWeight: FontWeight.w900,
+                                    letterSpacing: 1.5,
+                                  ),
+                                ),
+                                Text(
+                                  'Versión 0.1.0 • Navegador complementario',
+                                  style: TextStyle(
+                                    fontSize: 12.0,
+                                    color: AppColors.secondaryTextLight,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                SizedBox(height: 3.0),
+                                AppBuildInfoWidget(
+                                  textAlign: TextAlign.start,
+                                  fontSize: 10.5,
+                                ),
+                              ],
                             ),
-                            Text(
-                              'Versión 0.1.0 • Navegador complementario',
-                              style: TextStyle(
-                                fontSize: 12.0,
-                                color: AppColors.secondaryTextLight,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                            SizedBox(height: 3.0),
-                            AppBuildInfoWidget(
-                              textAlign: TextAlign.start,
-                              fontSize: 10.5,
-                            ),
-                          ],
-                        ),
-                      ],
+                          ),
+                        ],
+                      ),
                     ),
                     const SizedBox(height: 14.0),
                     Text(

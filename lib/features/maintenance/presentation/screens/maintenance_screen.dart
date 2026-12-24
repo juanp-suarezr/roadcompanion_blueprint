@@ -1,11 +1,13 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 
+import '../../../../app/state/app_settings_state.dart';
 import '../../../../app/theme/app_colors.dart';
 import '../../../../app/theme/app_typography.dart';
 import '../../../entitlements/domain/services/billing_sync_controller.dart';
 import '../../../entitlements/presentation/screens/estela_pro_paywall_screen.dart';
 import '../../../settings/presentation/motorcycle_screen.dart';
+import '../../../settings/presentation/widgets/active_motorcycle_bar.dart';
 import '../../domain/entities/maintenance_reminder.dart';
 import '../../domain/entities/moto_profile.dart';
 import '../../domain/services/maintenance_service.dart';
@@ -137,6 +139,7 @@ class _MaintenanceScreenState extends State<MaintenanceScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final settings = AppSettingsScope.maybeOf(context);
     final evaluations = _service.evaluations;
     final odoKm = _service.currentEstimatedOdometerKm;
     final activeCount = _service.activeRemindersCount;
@@ -166,15 +169,25 @@ class _MaintenanceScreenState extends State<MaintenanceScreen> {
       ),
       body: SafeArea(
         child: ListView(
-          padding: const EdgeInsets.fromLTRB(20, 16, 20, 96),
+          padding: const EdgeInsets.fromLTRB(20, 16, 20, 108),
           children: [
+            if (settings != null) ...[
+              ActiveMotorcycleBar(
+                settings: settings,
+                maintenanceService: _service,
+                barKey: const Key('maintenance_active_moto_bar'),
+              ),
+              const SizedBox(height: 12),
+            ],
             _buildOdometerHeaderCard(
               odometerKm: odoKm,
               activeCount: activeCount,
               hasUnlimited: hasUnlimited,
             ),
-            const SizedBox(height: 12),
-            _buildMotoProfileCard(_service.motoProfile),
+            if (settings == null) ...[
+              const SizedBox(height: 12),
+              _buildMotoProfileCard(_service.motoProfile),
+            ],
             if (_showFreeLimitBanner || atFreeLimit) ...[
               const SizedBox(height: 14),
               _buildFreeLimitBanner(),
@@ -188,32 +201,7 @@ class _MaintenanceScreenState extends State<MaintenanceScreen> {
               ),
             ),
             const SizedBox(height: 10),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: MaintenanceTemplate.values.map((template) {
-                return ActionChip(
-                  backgroundColor: AppColors.stormNavy,
-                  side: BorderSide(
-                    color: AppColors.cyanLuminous.withValues(alpha: 0.4),
-                  ),
-                  avatar: Icon(
-                    _iconForTemplate(template),
-                    size: 16,
-                    color: AppColors.cyanLuminous,
-                  ),
-                  label: Text(
-                    template.title,
-                    style: const TextStyle(
-                      color: AppColors.whiteSurface,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                  onPressed: () => _onTemplateTap(template),
-                );
-              }).toList(),
-            ),
+            _buildQuickTemplatesGrid(),
             const SizedBox(height: 20),
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -394,6 +382,69 @@ class _MaintenanceScreenState extends State<MaintenanceScreen> {
     );
   }
 
+  Widget _buildQuickTemplatesGrid() {
+    final templates = MaintenanceTemplate.values;
+    final rows = <Widget>[];
+    for (int i = 0; i < templates.length; i += 2) {
+      final first = templates[i];
+      final second = i + 1 < templates.length ? templates[i + 1] : null;
+      if (i > 0) rows.add(const SizedBox(height: 8));
+      rows.add(
+        Row(
+          children: [
+            Expanded(child: _buildTemplateButton(first)),
+            const SizedBox(width: 8),
+            Expanded(
+              child: second != null
+                  ? _buildTemplateButton(second)
+                  : const SizedBox.shrink(),
+            ),
+          ],
+        ),
+      );
+    }
+    return Column(children: rows);
+  }
+
+  Widget _buildTemplateButton(MaintenanceTemplate template) {
+    return Material(
+      color: AppColors.stormNavy,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: BorderSide(color: AppColors.cyanLuminous.withValues(alpha: 0.4)),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: () => _onTemplateTap(template),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 11),
+          child: Row(
+            children: [
+              Icon(
+                _iconForTemplate(template),
+                size: 17,
+                color: AppColors.cyanLuminous,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  template.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: AppColors.whiteSurface,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildFreeLimitBanner() {
     return Container(
       padding: const EdgeInsets.all(14),
@@ -414,7 +465,7 @@ class _MaintenanceScreenState extends State<MaintenanceScreen> {
           const SizedBox(width: 10),
           const Expanded(
             child: Text(
-              'El plan Gratis incluye hasta 2 recordatorios activos. Activa Estela Pro para agregar mantenimientos ilimitados.',
+              'El plan Gratis incluye hasta 2 recordatorios activos. Activa REstellar Pro para agregar mantenimientos ilimitados.',
               style: TextStyle(
                 color: AppColors.whiteSurface,
                 fontSize: 12,
@@ -430,7 +481,7 @@ class _MaintenanceScreenState extends State<MaintenanceScreen> {
             ),
             onPressed: _openPaywall,
             child: const Text(
-              'Estela Pro',
+              'REstellar Pro',
               style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5),
             ),
           ),

@@ -73,7 +73,7 @@ class ExternalDisplayBanner extends StatelessWidget {
                 ),
                 const SizedBox(height: 2.0),
                 Text(
-                  'Conecta tu Tripper Pod para navegación giro a giro.',
+                  'Opcional: conecta tu Tripper Pod de Royal Enfield para navegación giro a giro.',
                   style: TextStyle(
                     fontSize: 12.0,
                     color: isDark
@@ -88,7 +88,7 @@ class ExternalDisplayBanner extends StatelessWidget {
             IconButton(
               icon: const Icon(Icons.chevron_right_rounded, size: 22.0),
               color: isDark ? AppColors.silver : AppColors.secondaryTextLight,
-              tooltip: 'Abrir Laboratorio Tripper',
+              tooltip: 'Conectar mi Tripper Pod',
               onPressed: onTap,
             ),
         ],

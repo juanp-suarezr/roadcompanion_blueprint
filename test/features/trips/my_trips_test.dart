@@ -126,7 +126,7 @@ void main() {
       // 267.4 km -> Nivel 3 "Viajero de Carretera" (250 - 1000 km)
       expect(stats.currentLevel.tierIndex, equals(3));
       expect(stats.currentLevel.name, equals('Viajero de Carretera'));
-      expect(stats.nextLevel?.name, equals('Rutero Estela'));
+      expect(stats.nextLevel?.name, equals('Rutero REstellar'));
       expect(stats.kmToNextLevel, closeTo(732.6, 0.1));
 
       final unlockedIds = stats.achievements

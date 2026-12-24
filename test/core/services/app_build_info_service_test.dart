@@ -12,7 +12,7 @@ void main() {
 
       expect(
         info.formatDisplay(),
-        equals('Última actualización: 01 nov 2026 · 20:33 · RELEASE'),
+        equals('Versión beta · 01 nov 2026 · 20:33'),
       );
     });
 
@@ -24,7 +24,7 @@ void main() {
 
         expect(
           info.formatDisplay(),
-          equals('Última actualización: 04 may 2026 · 08:05 · DEBUG'),
+          equals('Versión beta · 04 may 2026 · 08:05 · DEBUG'),
         );
       },
     );
@@ -54,7 +54,7 @@ void main() {
 
     test('handles null buildTime gracefully', () {
       const info = AppBuildInfo(buildTime: null, buildMode: 'RELEASE');
-      expect(info.formatDisplay(), equals('Modo RELEASE'));
+      expect(info.formatDisplay(), equals('Versión beta'));
     });
   });
 
@@ -91,7 +91,7 @@ void main() {
         expect(info.buildTime, equals(expectedTime));
         expect(
           info.formatDisplay(),
-          equals('Última actualización: 01 nov 2026 · 20:33 · RELEASE'),
+          equals('Versión beta · 01 nov 2026 · 20:33'),
         );
       },
     );

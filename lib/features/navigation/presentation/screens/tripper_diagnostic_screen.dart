@@ -1,16 +1,21 @@
 import 'dart:async';
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
 
+import '../../../../app/state/app_settings_state.dart';
 import '../../../../app/theme/app_colors.dart';
 import '../../../bridge/infrastructure/services/bridge_native_channel.dart';
+import '../../../fuel_tracker/domain/services/trip_distance_tracker.dart';
 import '../../domain/entities/tripper_connection_state.dart';
 import '../../domain/entities/tripper_device.dart';
 import '../../domain/entities/tripper_gatt_info.dart';
 import '../../domain/repositories/paired_device_repository.dart';
+import '../../domain/services/navigation_diagnostic_logger.dart';
 import '../../domain/services/tripper_ble_service.dart';
 import '../../domain/services/tripper_protocol.dart';
 import '../../domain/services/voice_navigation_service.dart';
@@ -35,6 +40,7 @@ class TripperDiagnosticScreen extends StatefulWidget {
   final PairedDeviceRepository? pairedDeviceRepository;
   final TripperReconnectionCoordinator? reconnectionCoordinator;
   final bool autoCheckHardware;
+  final bool? developerModeOverride;
 
   const TripperDiagnosticScreen({
     super.key,
@@ -46,6 +52,7 @@ class TripperDiagnosticScreen extends StatefulWidget {
     this.pairedDeviceRepository,
     this.reconnectionCoordinator,
     this.autoCheckHardware = true,
+    this.developerModeOverride,
   });
 
   @override
@@ -505,6 +512,77 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
     );
   }
 
+  Future<void> _exportDiagnosticReport() async {
+    final now = DateTime.now();
+    final bleReport = widget.bleService.exportFullDiagnosticReport();
+    final tripTracker = TripDistanceTracker.instance;
+    final navLogs = NavigationDiagnosticLogger.getPipelineEntries()
+        .map((e) => e.format())
+        .join('\n');
+
+    final buffer = StringBuffer()
+      ..writeln('=== REstellar · REPORTE DE DIAGNÓSTICO ===')
+      ..writeln('Fecha: ${now.toIso8601String()}')
+      ..writeln('Estado BLE: ${_connectionState.name}')
+      ..writeln(
+        'TripTracker: grabando=${tripTracker.isRecording} · '
+        'recibidos=${tripTracker.receivedPointCount} · '
+        'aceptados=${tripTracker.acceptedPointCount} · '
+        'descAcc=${tripTracker.discardedByAccuracyCount} · '
+        'descVel=${tripTracker.discardedBySpeedCount} · '
+        'recuperaciones=${tripTracker.streamRecoveryCount}',
+      )
+      ..writeln('')
+      ..writeln('--- DIAGNÓSTICO BLE / TRIPPER ---')
+      ..writeln(bleReport.isNotEmpty ? bleReport : _logs.join('\n'));
+
+    if (navLogs.isNotEmpty) {
+      buffer
+        ..writeln('')
+        ..writeln('--- TRAZA DE NAVEGACIÓN / PUENTE ---')
+        ..writeln(navLogs);
+    }
+
+    final reportText = buffer.toString();
+    try {
+      await Clipboard.setData(ClipboardData(text: reportText));
+    } catch (_) {}
+
+    String? savedPath;
+    try {
+      Directory? baseDir;
+      try {
+        baseDir = await getExternalStorageDirectory();
+      } catch (_) {}
+      baseDir ??= await getApplicationDocumentsDirectory();
+      final diagDir = Directory('${baseDir.path}/restellar_diagnostics');
+      if (!await diagDir.exists()) {
+        await diagDir.create(recursive: true);
+      }
+      final stamp =
+          '${now.year}${now.month.toString().padLeft(2, '0')}${now.day.toString().padLeft(2, '0')}_'
+          '${now.hour.toString().padLeft(2, '0')}${now.minute.toString().padLeft(2, '0')}${now.second.toString().padLeft(2, '0')}';
+      final file = File('${diagDir.path}/restellar_reporte_$stamp.txt');
+      await file.writeAsString(reportText);
+      savedPath = file.path;
+    } catch (_) {
+      savedPath = null;
+    }
+
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          savedPath != null
+              ? 'Reporte guardado y copiado al portapapeles:\n$savedPath'
+              : 'Reporte de diagnóstico copiado al portapapeles. Listo para enviar a soporte.',
+        ),
+        backgroundColor: AppColors.surfaceAccent,
+        duration: const Duration(seconds: 4),
+      ),
+    );
+  }
+
   Future<void> _handleTestVoice() async {
     if (widget.voiceService == null) {
       setState(
@@ -520,7 +598,7 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
     });
 
     final success = await widget.voiceService!.testVoice(
-      sampleText: 'REstelar: prueba de audio de navegación por voz exitosa.',
+      sampleText: 'REstellar: prueba de audio de navegación por voz exitosa.',
     );
 
     if (mounted) {
@@ -680,7 +758,7 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
                 ),
                 SizedBox(height: 4),
                 Text(
-                  'Realiza la sincronización con la motocicleta estacionada, ignición ON y el Tripper activo. REStelar opera en modo seguro sin modificar la ECU ni el velocímetro. No manipules el smartphone mientras conduces.',
+                  'Realiza la sincronización con la motocicleta estacionada, ignición ON y el Tripper activo. REstellar opera en modo seguro sin modificar la ECU ni el velocímetro. No manipules el smartphone mientras conduces.',
                   style: TextStyle(
                     color: AppColors.textSecondary,
                     fontSize: 11,
@@ -1213,7 +1291,7 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
               const SizedBox(width: 8),
               const Expanded(
                 child: Text(
-                  'Monitor Waze → REStelar → Tripper',
+                  'Monitor Waze → REstellar → Tripper',
                   style: TextStyle(
                     color: AppColors.textPrimary,
                     fontSize: 14,
@@ -1427,16 +1505,20 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
   @override
   Widget build(BuildContext context) {
     final tracker = widget.activeTracker;
+    final settings = AppSettingsScope.maybeOf(context);
+    final isDevMode =
+        widget.developerModeOverride ??
+        (settings?.developerModeEnabled ?? (settings == null));
 
     return Scaffold(
       backgroundColor: AppColors.backgroundBlack,
       appBar: AppBar(
         backgroundColor: AppColors.backgroundCard,
         elevation: 0,
-        title: const Column(
+        title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
+            const Text(
               'Conectar mi Tripper',
               style: TextStyle(
                 color: AppColors.textPrimary,
@@ -1445,8 +1527,13 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
               ),
             ),
             Text(
-              'Laboratorio Tripper & GPS',
-              style: TextStyle(color: AppColors.textSecondary, fontSize: 11),
+              isDevMode
+                  ? 'Laboratorio Tripper & GPS'
+                  : 'Royal Enfield Tripper Pod',
+              style: const TextStyle(
+                color: AppColors.textSecondary,
+                fontSize: 11,
+              ),
             ),
           ],
         ),
@@ -1459,11 +1546,12 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
             tooltip: 'Información de Segundo Plano',
             onPressed: () => BackgroundTrackingInfoDialog.show(context),
           ),
-          IconButton(
-            icon: const Icon(Icons.copy_rounded, color: AppColors.textPrimary),
-            tooltip: 'Copiar diagnóstico',
-            onPressed: _copyLogsToClipboard,
-          ),
+          if (isDevMode)
+            IconButton(
+              icon: const Icon(Icons.copy_rounded, color: AppColors.textPrimary),
+              tooltip: 'Copiar diagnóstico',
+              onPressed: _copyLogsToClipboard,
+            ),
         ],
       ),
       body: SingleChildScrollView(
@@ -1474,35 +1562,112 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
             _buildSafetyNoticeCard(),
             const SizedBox(height: 14),
             _buildHardwareAndPermissionsSection(),
-            const SizedBox(height: 14),
-            _buildConnectionTelemetryCard(),
+            if (isDevMode) ...[
+              const SizedBox(height: 14),
+              _buildConnectionTelemetryCard(),
+            ],
             if (_hasCode147Error()) ...[
               const SizedBox(height: 14),
               _buildCode147TroubleshootingCard(),
             ],
+            if (isDevMode) ...[
+              const SizedBox(height: 14),
+              _buildGpsStatusSection(tracker),
+            ],
             const SizedBox(height: 14),
-            _buildGpsStatusSection(tracker),
+            _buildBleSection(isDevMode: isDevMode),
             const SizedBox(height: 14),
-            _buildBleSection(),
-            const SizedBox(height: 14),
-            _buildManualTestingSection(),
-            const SizedBox(height: 14),
-            NavigationSimulationPanel(
-              simulator: _simulator,
-              bleService: widget.bleService,
-            ),
-            const SizedBox(height: 14),
-            _buildWazeBridgeMonitorSection(),
-            const SizedBox(height: 14),
-            _buildGattServicesSection(),
-            const SizedBox(height: 14),
-            _buildVoiceTestSection(),
-            const SizedBox(height: 14),
-            _buildProtocolStagesSection(),
-            const SizedBox(height: 14),
-            _buildDiagnosticConsoleSection(),
+            _buildDiagnosticReportExportCard(),
+            if (isDevMode) ...[
+              const SizedBox(height: 14),
+              _buildManualTestingSection(),
+              const SizedBox(height: 14),
+              NavigationSimulationPanel(
+                simulator: _simulator,
+                bleService: widget.bleService,
+              ),
+              const SizedBox(height: 14),
+              _buildWazeBridgeMonitorSection(),
+              const SizedBox(height: 14),
+              _buildGattServicesSection(),
+              const SizedBox(height: 14),
+              _buildVoiceTestSection(),
+              const SizedBox(height: 14),
+              _buildProtocolStagesSection(),
+              const SizedBox(height: 14),
+              _buildDiagnosticConsoleSection(),
+            ],
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _buildDiagnosticReportExportCard() {
+    return Container(
+      key: const Key('diagnostic_report_export_card'),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: AppColors.backgroundCard,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: AppColors.cardBorder),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Row(
+            children: [
+              Icon(
+                Icons.support_agent_rounded,
+                color: AppColors.secondaryCyan,
+                size: 18,
+              ),
+              SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Soporte y diagnóstico',
+                  style: TextStyle(
+                    color: AppColors.textPrimary,
+                    fontSize: 14,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          const Text(
+            'Si tienes algún problema con tu Tripper Pod o el GPS, exporta el reporte de diagnóstico para compartirlo con el equipo de REstellar.',
+            style: TextStyle(
+              color: AppColors.textSecondary,
+              fontSize: 12,
+              height: 1.35,
+            ),
+          ),
+          const SizedBox(height: 12),
+          SizedBox(
+            width: double.infinity,
+            child: OutlinedButton.icon(
+              key: const Key('export_diagnostic_report_button'),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: AppColors.secondaryCyan,
+                side: BorderSide(
+                  color: AppColors.secondaryCyan.withValues(alpha: 0.55),
+                ),
+                padding: const EdgeInsets.symmetric(vertical: 11),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(10),
+                ),
+              ),
+              icon: const Icon(Icons.ios_share_rounded, size: 17),
+              label: const Text(
+                'Exportar reporte de diagnóstico',
+                style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold),
+              ),
+              onPressed: _exportDiagnosticReport,
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -1532,15 +1697,18 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
                 size: 18,
               ),
               const SizedBox(width: 8),
-              const Text(
-                'Permisos y Sensores (Android 16)',
-                style: TextStyle(
-                  color: AppColors.textPrimary,
-                  fontSize: 14,
-                  fontWeight: FontWeight.bold,
+              const Expanded(
+                child: Text(
+                  'Permisos y Sensores',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: AppColors.textPrimary,
+                    fontSize: 14,
+                    fontWeight: FontWeight.bold,
+                  ),
                 ),
               ),
-              const Spacer(),
               if (_isCheckingPermissions)
                 const SizedBox(
                   width: 14,
@@ -1745,7 +1913,7 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
               const SizedBox(width: 8),
               const Expanded(
                 child: Text(
-                  'Módulo GPS y Seguimiento Satelital',
+                  'Módulo GPS',
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
                     color: AppColors.textPrimary,
@@ -1974,12 +2142,14 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
                 size: 18,
               ),
               SizedBox(width: 8),
-              Text(
-                'Sin dispositivos detectados',
-                style: TextStyle(
-                  color: AppColors.textPrimary,
-                  fontSize: 13,
-                  fontWeight: FontWeight.bold,
+              Expanded(
+                child: Text(
+                  'Sin dispositivos detectados',
+                  style: TextStyle(
+                    color: AppColors.textPrimary,
+                    fontSize: 13,
+                    fontWeight: FontWeight.bold,
+                  ),
                 ),
               ),
             ],
@@ -1996,7 +2166,7 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
           const SizedBox(height: 8),
           _buildStepRow(
             '1',
-            'Gira la llave de ignición de tu Meteor 350 a la posición ON.',
+            'Gira la llave de ignición de tu Royal Enfield a la posición ON.',
           ),
           _buildStepRow(
             '2',
@@ -2011,7 +2181,7 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
     );
   }
 
-  Widget _buildBleSection() {
+  Widget _buildBleSection({required bool isDevMode}) {
     final bool isScanning = _connectionState == TripperConnectionState.scanning;
     final bool isConnected = _connectionState.isReadyForNavigation;
     final bool isConnecting =
@@ -2048,10 +2218,10 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
                       ),
                     ),
                     Text(
-                      'Royal Enfield Tripper Pod (Meteor 350)',
+                      'Royal Enfield Tripper Pod',
                       style: TextStyle(
                         color: AppColors.primaryGold,
-                        fontSize: 10,
+                        fontSize: 10.5,
                         fontWeight: FontWeight.bold,
                       ),
                     ),
@@ -2223,25 +2393,27 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
                 ),
             ],
           ),
-          const SizedBox(height: 8),
-          OutlinedButton.icon(
-            style: OutlinedButton.styleFrom(
-              foregroundColor: AppColors.secondaryCyan,
-              side: BorderSide(
-                color: AppColors.secondaryCyan.withValues(alpha: 0.5),
+          if (isDevMode) ...[
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(
+                foregroundColor: AppColors.secondaryCyan,
+                side: BorderSide(
+                  color: AppColors.secondaryCyan.withValues(alpha: 0.5),
+                ),
+                minimumSize: const Size.fromHeight(38),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(10),
+                ),
               ),
-              minimumSize: const Size.fromHeight(38),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(10),
+              icon: const Icon(Icons.description_outlined, size: 16),
+              label: const Text(
+                'Copiar Informe Técnico BLE Completo',
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
               ),
+              onPressed: _copyLogsToClipboard,
             ),
-            icon: const Icon(Icons.description_outlined, size: 16),
-            label: const Text(
-              'Copiar Informe Técnico BLE Completo',
-              style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
-            ),
-            onPressed: _copyLogsToClipboard,
-          ),
+          ],
           if (_scanError != null) ...[
             Container(
               margin: const EdgeInsets.only(bottom: 12),
@@ -2751,15 +2923,19 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
                 size: 18,
               ),
               const SizedBox(width: 8),
-              const Text(
-                'Motor de Voz TTS (Indicaciones de Casco)',
-                style: TextStyle(
-                  color: AppColors.textPrimary,
-                  fontSize: 14,
-                  fontWeight: FontWeight.bold,
+              const Expanded(
+                child: Text(
+                  'Motor de Voz TTS',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: AppColors.textPrimary,
+                    fontSize: 14,
+                    fontWeight: FontWeight.bold,
+                  ),
                 ),
               ),
-              const Spacer(),
+              const SizedBox(width: 8),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                 decoration: BoxDecoration(
@@ -2769,6 +2945,8 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
                 ),
                 child: Text(
                   statusStr,
+                  maxLines: 1,
+                  softWrap: false,
                   style: TextStyle(
                     fontSize: 10,
                     fontWeight: FontWeight.bold,
@@ -2992,7 +3170,7 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
                 SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    'REstelar opera en modo de diagnóstico seguro no destructivo. No emite tramas de bytes especulativas ni altera la ECU o el velocímetro de la motocicleta.',
+                    'REstellar opera en modo de diagnóstico seguro no destructivo. No emite tramas de bytes especulativas ni altera la ECU o el velocímetro de la motocicleta.',
                     style: TextStyle(
                       color: Colors.white70,
                       fontSize: 11,

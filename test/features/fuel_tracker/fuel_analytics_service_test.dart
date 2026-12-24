@@ -412,7 +412,10 @@ void main() {
         expect(find.text('30.0 km/L'), findsWidgets);
         expect(find.text('Gasto del mes'), findsOneWidget);
         expect(find.text('80000 COP'), findsOneWidget);
-        expect(find.text('Analítica y Autonomía · Estela Pro'), findsOneWidget);
+        expect(
+          find.text('Analítica y Autonomía · REstellar Pro'),
+          findsOneWidget,
+        );
         expect(find.text('~450 km'), findsNothing);
 
         // Activar Pro -> muestra tarjeta completa de Analítica y Autonomía

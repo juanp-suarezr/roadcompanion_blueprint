@@ -115,7 +115,9 @@ void main() {
       expect(find.byType(ExternalDisplayBanner), findsOneWidget);
       expect(find.byType(TripperQuickReconnectCard), findsNothing);
       expect(
-        find.text('Conecta tu Tripper Pod para navegación giro a giro.'),
+        find.text(
+          'Opcional: conecta tu Tripper Pod de Royal Enfield para navegación giro a giro.',
+        ),
         findsOneWidget,
       );
 
@@ -145,8 +147,9 @@ void main() {
         scrollable: find.byType(Scrollable).first,
       );
       expect(find.text('MI MOTO'), findsOneWidget);
-      expect(find.text('StormBlue'), findsOneWidget);
+      expect(find.text('StormBlue'), findsWidgets);
       expect(find.text('Combustible'), findsOneWidget);
+      expect(find.text('Tanqueadas y consumo'), findsOneWidget);
       expect(find.text('Mantenimiento'), findsOneWidget);
       expect(find.text('Motocicleta'), findsOneWidget);
       expect(
@@ -177,24 +180,25 @@ void main() {
       expect(find.text('Laboratorio Tripper'), findsNothing);
       expect(find.text('Modo Compañero'), findsNothing);
 
-      // Al tocar "Tripper Pod" abre el selector con Laboratorio Tripper y Modo Compañero
+      // En modo normal (sin Modo desarrollador), "Tripper Pod" abre directamente la vista limpia sin mostrar "Modo Compañero"
       await tester.ensureVisible(find.text('Tripper Pod'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Tripper Pod'));
       await tester.pumpAndSettle();
-      expect(find.text('Laboratorio Tripper'), findsOneWidget);
-      expect(find.text('Modo Compañero'), findsOneWidget);
-      Navigator.of(tester.element(find.text('Laboratorio Tripper'))).pop();
+      expect(find.text('Conectar mi Tripper'), findsWidgets);
+      expect(find.text('Exportar reporte de diagnóstico'), findsOneWidget);
+      expect(find.text('Telemetría de Conexión BLE'), findsNothing);
+      Navigator.of(tester.element(find.text('Conectar mi Tripper').first)).pop();
       await tester.pumpAndSettle();
 
-      // Sección 4: PLAN ESTELA
+      // Sección 4: PLAN RESTELLAR
       await tester.scrollUntilVisible(
-        find.text('PLAN ESTELA'),
+        find.text('PLAN RESTELLAR'),
         250,
         scrollable: find.byType(Scrollable).first,
       );
-      expect(find.text('PLAN ESTELA'), findsOneWidget);
-      expect(find.text('Estela Pro'), findsOneWidget);
+      expect(find.text('PLAN RESTELLAR'), findsOneWidget);
+      expect(find.text('REstellar Pro'), findsOneWidget);
       expect(find.text('PRO'), findsWidgets);
 
       // Sin errores de RenderFlex overflow

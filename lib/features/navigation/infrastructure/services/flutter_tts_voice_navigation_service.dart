@@ -198,7 +198,7 @@ class FlutterTtsVoiceNavigationService implements VoiceNavigationService {
       return false;
     }
 
-    final text = sampleText ?? 'REstelar: audio de navegación por voz listo.';
+    final text = sampleText ?? 'REstellar: audio de navegación por voz listo.';
     await speak(text, interrupt: true);
     return true;
   }

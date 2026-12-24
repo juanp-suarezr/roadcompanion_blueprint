@@ -205,7 +205,7 @@ class GpxRouteTracker extends ChangeNotifier {
     _positionSubscription = _locationService
         .getPositionStream(
           enableBackgroundNotification: enableBackgroundTracking,
-          notificationTitle: 'REstelar — Ruta activa: ${route.name}',
+          notificationTitle: 'REstellar — Ruta activa: ${route.name}',
           notificationText: 'Siguiendo ruta en segundo plano para motocicleta',
         )
         .listen(

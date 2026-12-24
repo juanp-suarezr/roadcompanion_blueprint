@@ -326,16 +326,10 @@ void main() {
 
       // Verifica presencia de encabezado y secciones principales
       expect(find.text('Laboratorio Tripper & GPS'), findsOneWidget);
-      expect(find.text('Permisos y Sensores (Android 16)'), findsOneWidget);
-      expect(
-        find.text('Royal Enfield Tripper Pod (Meteor 350)'),
-        findsOneWidget,
-      );
+      expect(find.text('Permisos y Sensores'), findsOneWidget);
+      expect(find.text('Royal Enfield Tripper Pod'), findsOneWidget);
       expect(find.text('Servicios y Características GATT'), findsOneWidget);
-      expect(
-        find.text('Motor de Voz TTS (Indicaciones de Casco)'),
-        findsOneWidget,
-      );
+      expect(find.text('Motor de Voz TTS'), findsOneWidget);
       expect(
         find.text('Fases de Validación — Royal Enfield Tripper'),
         findsOneWidget,
@@ -501,7 +495,7 @@ void main() {
         );
         expect(
           find.text(
-            'Gira la llave de ignición de tu Meteor 350 a la posición ON.',
+            'Gira la llave de ignición de tu Royal Enfield a la posición ON.',
           ),
           findsOneWidget,
         );
@@ -762,7 +756,7 @@ void main() {
           findsOneWidget,
         );
         expect(find.text('Telemetría de Conexión BLE'), findsOneWidget);
-        expect(find.text('Monitor Waze → REStelar → Tripper'), findsOneWidget);
+        expect(find.text('Monitor Waze → REstellar → Tripper'), findsOneWidget);
         expect(
           find.text('Pruebas de Intercambio Real con el Tablero'),
           findsOneWidget,

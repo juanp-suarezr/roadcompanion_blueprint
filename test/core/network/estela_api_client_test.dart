@@ -326,7 +326,7 @@ void main() {
     });
 
     testWidgets(
-      'SettingsScreen muestra bloque Nube y respaldo y actualiza estado al pulsar Probar conexión',
+      'SettingsScreen muestra bloque Nube y respaldo, oculta controles técnicos al usuario normal y los activa tras 7 toques en versión',
       (tester) async {
         SharedPreferences.setMockInitialValues({});
         final prefs = await SharedPreferences.getInstance();
@@ -371,24 +371,73 @@ void main() {
         );
         await tester.pumpAndSettle();
 
+        // Para usuario normal: muestra Nube y respaldo sin "(Estela API)" ni controles de desarrollador
+        final listScrollable = find
+            .descendant(
+              of: find.byType(ListView),
+              matching: find.byType(Scrollable),
+            )
+            .first;
+
+        final cloudTitle = find.text('Respaldo en la nube');
+        await tester.scrollUntilVisible(
+          cloudTitle,
+          300,
+          scrollable: listScrollable,
+        );
+        await tester.pumpAndSettle();
+
+        expect(cloudTitle, findsOneWidget);
+        expect(find.textContaining('Estela API'), findsNothing);
+        expect(
+          find.byKey(const Key('settings_test_server_connection_button')),
+          findsNothing,
+        );
+        expect(
+          find.text('ID dispositivo: ${syncService.shortDeviceId}'),
+          findsNothing,
+        );
+        expect(find.text('MODO DESARROLLADOR'), findsNothing);
+
+        // Activar Modo desarrollador con 7 toques sobre el bloque de versión en Información
+        final versionTarget = find.byKey(
+          const Key('settings_version_tap_target'),
+        );
+        await tester.scrollUntilVisible(
+          versionTarget,
+          300,
+          scrollable: listScrollable,
+        );
+        await tester.ensureVisible(versionTarget);
+        await tester.pumpAndSettle();
+
+        for (int i = 0; i < 7; i++) {
+          await tester.tap(versionTarget);
+          await tester.pump(const Duration(milliseconds: 50));
+        }
+        await tester.pumpAndSettle();
+
+        expect(settings.developerModeEnabled, isTrue);
+        expect(find.text('MODO DESARROLLADOR'), findsOneWidget);
+
+        // Al volver arriba, ahora sí son visibles ID dispositivo y Probar conexión
         final testBtn = find.byKey(
           const Key('settings_test_server_connection_button'),
         );
         await tester.scrollUntilVisible(
           testBtn,
-          300,
-          scrollable: find.byType(Scrollable).first,
+          -300,
+          scrollable: listScrollable,
         );
         await tester.ensureVisible(testBtn);
         await tester.pumpAndSettle();
 
-        expect(find.text('Nube y respaldo (Estela API)'), findsOneWidget);
         expect(
           find.text('ID dispositivo: ${syncService.shortDeviceId}'),
           findsOneWidget,
         );
         expect(
-          find.text('Sin conexión (modo local activo)'),
+          find.text('Modo local activo (sin conexión)'),
           findsOneWidget,
         );
 
@@ -396,7 +445,7 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(
-          find.text('Conectado a restelar.glbmultienvios.com'),
+          find.text('Conectado a la nube de REstellar'),
           findsOneWidget,
         );
         expect(find.text('CONECTADO'), findsOneWidget);

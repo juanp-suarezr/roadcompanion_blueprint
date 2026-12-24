@@ -12,7 +12,7 @@ import '../../domain/entities/bridge_source_type.dart';
 import '../../infrastructure/services/bridge_native_channel.dart';
 import '../state/bridge_diagnostic_controller.dart';
 
-/// Pantalla de Modo Compañero y diagnóstico técnico para ESTELA Bridge.
+/// Pantalla de Modo Compañero y diagnóstico técnico para REstellar Bridge.
 ///
 /// Permite al motociclista verificar en tiempo real:
 /// 1. Selección de fuente del viaje (Waze, Google Maps o Interno).
@@ -107,10 +107,12 @@ class _BridgeDiagnosticScreenState extends State<BridgeDiagnosticScreen>
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'Diagnóstico ESTELA Bridge',
+                  'Diagnóstico REstellar Bridge',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: TextStyle(
                     color: AppColors.coldWhite,
-                    fontSize: 18,
+                    fontSize: 16,
                     fontWeight: FontWeight.bold,
                   ),
                 ),
@@ -118,7 +120,7 @@ class _BridgeDiagnosticScreenState extends State<BridgeDiagnosticScreen>
                   'Google Maps & Waze -> Tripper',
                   style: TextStyle(
                     color: AppColors.secondaryText,
-                    fontSize: 12,
+                    fontSize: 11.5,
                   ),
                 ),
               ],
@@ -192,7 +194,8 @@ class _BridgeDiagnosticScreenState extends State<BridgeDiagnosticScreen>
       activeSourceColor = const Color(0xFF33CCFF);
     } else if (activeSourceText == 'Google Maps') {
       activeSourceColor = const Color(0xFF4285F4);
-    } else if (activeSourceText == 'RoadCompanion Interno') {
+    } else if (activeSourceText == 'REstellar Interno' ||
+        activeSourceText == 'RoadCompanion Interno') {
       activeSourceColor = AppColors.cyanLuminous;
     }
 
@@ -447,7 +450,7 @@ class _BridgeDiagnosticScreenState extends State<BridgeDiagnosticScreen>
           ),
           const SizedBox(height: 8),
           const Text(
-            'ESTELA captura de forma local las indicaciones de navegación de Google Maps y Waze. '
+            'REstellar captura de forma local las indicaciones de navegación de Google Maps y Waze. '
             'Los datos nunca salen de tu dispositivo y no se guardan de forma permanente.',
             style: TextStyle(
               color: AppColors.secondaryText,
@@ -492,34 +495,46 @@ class _BridgeDiagnosticScreenState extends State<BridgeDiagnosticScreen>
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            alignment: WrapAlignment.spaceBetween,
             children: [
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 10,
+                    height: 10,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: _controller.isListening
+                          ? AppColors.cyanLuminous
+                          : AppColors.inactive,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    _controller.isListening
+                        ? 'Escucha nativa activa'
+                        : 'Escucha inactiva',
+                    style: const TextStyle(
+                      color: AppColors.coldWhite,
+                      fontWeight: FontWeight.w600,
+                      fontSize: 13,
+                    ),
+                  ),
+                ],
+              ),
               Container(
-                width: 10,
-                height: 10,
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                 decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: _controller.isListening
-                      ? AppColors.cyanLuminous
-                      : AppColors.inactive,
+                  color: AppColors.cardNavy,
+                  borderRadius: BorderRadius.circular(6),
                 ),
-              ),
-              const SizedBox(width: 8),
-              Text(
-                _controller.isListening
-                    ? 'Escucha nativa activa'
-                    : 'Escucha inactiva',
-                style: const TextStyle(
-                  color: AppColors.coldWhite,
-                  fontWeight: FontWeight.w600,
-                  fontSize: 13,
-                ),
-              ),
-              const Spacer(),
-              Flexible(
                 child: Text(
                   'Filtro: ${_controller.activeFilterLabel}',
-                  overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
                     color: AppColors.secondaryText,
                     fontSize: 11,

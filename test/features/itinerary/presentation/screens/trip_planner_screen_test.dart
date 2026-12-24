@@ -53,7 +53,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('Planificador de Viaje REstelar'), findsOneWidget);
+      expect(find.text('Planificador de Viaje REstellar'), findsOneWidget);
       expect(find.text('Bogotá'), findsOneWidget);
       expect(find.text('Villa de Leyva'), findsOneWidget);
       expect(find.text('Parada Briceño'), findsOneWidget);

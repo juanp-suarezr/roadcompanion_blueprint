@@ -542,5 +542,138 @@ void main() {
         );
       },
     );
+
+    testWidgets(
+      'Pagina de 10 en 10, reinicia al filtrar y usa contraste oscuro en chips seleccionados',
+      (tester) async {
+        tester.view.physicalSize = const Size(1080, 2400);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        SharedPreferences.setMockInitialValues({});
+        final prefs = await SharedPreferences.getInstance();
+
+        final manyPlaces = List.generate(
+          15,
+          (i) => {
+            'id': i + 1,
+            'slug': 'taller-aliado-${i + 1}',
+            'name': 'Taller Aliado #${i + 1}',
+            'category': i < 12 ? 'taller' : 'hotel',
+            'description': 'Servicio verificado #${i + 1}',
+            'address': null,
+            'city': 'Medellín',
+            'department': 'Antioquia',
+            'department_code': '05',
+            'municipality_code': '05001',
+            'country_code': 'CO',
+            'latitude': null,
+            'longitude': null,
+            'distance_km': null,
+            'phone': null,
+            'whatsapp': null,
+            'website_url': null,
+            'is_royal_enfield_specialist': false,
+            'is_verified_ally': true,
+            'ally_tier': 'community',
+            'benefit_summary': null,
+          },
+        );
+
+        final fakeClient = _FakeHttpClient((req) async {
+          if (req.url.path == '/api/divipola/departments') {
+            return http.Response(
+              jsonEncode({
+                'ok': true,
+                'count': 3,
+                'departments': _sampleDepartmentsJson(),
+              }),
+              200,
+            );
+          }
+          if (req.url.path == '/api/divipola/municipalities') {
+            return http.Response(
+              jsonEncode({
+                'ok': true,
+                'count': 5,
+                'municipalities': _sampleMunicipalitiesJson(),
+              }),
+              200,
+            );
+          }
+          return http.Response(
+            jsonEncode({
+              'ok': true,
+              'count': 15,
+              'cities': ['Medellín'],
+              'places': manyPlaces,
+            }),
+            200,
+          );
+        });
+
+        final apiClient = EstelaApiClient(httpClient: fakeClient);
+        final service = PlacesDirectoryService(
+          apiClient: apiClient,
+          prefs: prefs,
+        );
+        final divipola = DivipolaService(apiClient: apiClient, prefs: prefs);
+        await Future.wait([service.initialize(), divipola.initialize()]);
+        addTearDown(() {
+          service.dispose();
+          divipola.dispose();
+        });
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: PlacesDirectoryScreen(
+              directoryService: service,
+              divipolaService: divipola,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Muestra inicialmente 10 de 15 y el botón "Cargar más (5 restantes)"
+        expect(
+          find.text('RECOMENDACIONES ENTREMOTEROS · 10 de 15'),
+          findsOneWidget,
+        );
+        expect(find.text('Taller Aliado #1'), findsOneWidget);
+        expect(find.text('Taller Aliado #15'), findsNothing);
+
+        // Verificar contraste oscuro (#0B1220) en el checkmark del chip activo "Todos"
+        final allChip = tester.widget<ChoiceChip>(
+          find.byKey(const ValueKey('places_cat_all')),
+        );
+        expect(allChip.selected, isTrue);
+        expect(allChip.checkmarkColor, equals(const Color(0xFF0B1220)));
+
+        // Cargar la siguiente página
+        final loadMoreBtn = find.byKey(const Key('places_load_more_button'));
+        await tester.scrollUntilVisible(
+          loadMoreBtn,
+          400,
+          scrollable: find.byType(Scrollable).last,
+        );
+        await tester.tap(loadMoreBtn);
+        await tester.pumpAndSettle();
+
+        expect(find.text('RECOMENDACIONES ENTREMOTEROS · 15'), findsOneWidget);
+        expect(find.byKey(const Key('places_load_more_button')), findsNothing);
+
+        // Al cambiar el filtro de categoría a "Talleres" (12 resultados), reinicia a página 1 (10 de 12)
+        await tester.tap(find.byKey(const ValueKey('places_cat_taller')));
+        await tester.pumpAndSettle();
+
+        expect(
+          find.text('RECOMENDACIONES ENTREMOTEROS · 10 de 12'),
+          findsOneWidget,
+        );
+      },
+    );
   });
 }

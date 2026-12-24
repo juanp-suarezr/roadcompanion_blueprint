@@ -23,7 +23,7 @@ void main() {
       await tester.pump();
 
       expect(
-        find.text('Última actualización: 01 nov 2026 · 20:33 · RELEASE'),
+        find.text('Versión beta · 01 nov 2026 · 20:33'),
         findsOneWidget,
       );
     },
@@ -46,6 +46,6 @@ void main() {
 
     final textWidget = tester.widget<Text>(find.byType(Text));
     expect(textWidget.textAlign, equals(TextAlign.start));
-    expect(textWidget.data, equals('Modo DEBUG'));
+    expect(textWidget.data, equals('Versión beta · DEBUG'));
   });
 }

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 
+import '../../../../app/state/app_settings_state.dart';
 import '../../../../app/theme/app_colors.dart';
 import '../../../../app/theme/app_typography.dart';
 import '../../../entitlements/domain/entities/feature_key.dart';
@@ -209,7 +210,7 @@ class _SoloCockpitScreenState extends State<SoloCockpitScreen> {
         foregroundColor: AppColors.whiteSurface,
         elevation: 0,
         title: const Text(
-          'Cockpit · Solo Tripper',
+          'Cockpit',
           style: TextStyle(fontWeight: FontWeight.w800, fontSize: 17),
         ),
       ),
@@ -336,6 +337,8 @@ class _SoloCockpitScreenState extends State<SoloCockpitScreen> {
 
   Widget _buildOdometerHeaderBar() {
     final odoKm = _analytics.estimatedOdometerKm;
+    final activeMotoName =
+        AppSettingsScope.maybeOf(context)?.activeMotorcycle.displayName;
 
     return InkWell(
       onTap: _openMotorcycleScreen,
@@ -380,24 +383,32 @@ class _SoloCockpitScreenState extends State<SoloCockpitScreen> {
                 ],
               ),
             ),
-            const Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  'Motocicleta',
-                  style: TextStyle(
-                    color: AppColors.silver,
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w700,
+            Flexible(
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Flexible(
+                    child: Text(
+                      activeMotoName != null && activeMotoName.isNotEmpty
+                          ? '$activeMotoName · Motocicleta'
+                          : 'Motocicleta',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: AppColors.silver,
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
                   ),
-                ),
-                SizedBox(width: 2),
-                Icon(
-                  Icons.chevron_right_rounded,
-                  color: AppColors.silver,
-                  size: 16,
-                ),
-              ],
+                  const SizedBox(width: 2),
+                  const Icon(
+                    Icons.chevron_right_rounded,
+                    color: AppColors.silver,
+                    size: 16,
+                  ),
+                ],
+              ),
             ),
           ],
         ),
@@ -458,26 +469,26 @@ class _SoloCockpitScreenState extends State<SoloCockpitScreen> {
               ),
             ],
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 12),
+          // Badge de estado discreto (no interactivo / sin apariencia de botón)
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
             decoration: BoxDecoration(
-              color: motionColor.withValues(alpha: 0.14),
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: motionColor.withValues(alpha: 0.5)),
+              color: motionColor.withValues(alpha: 0.10),
+              borderRadius: BorderRadius.circular(20),
             ),
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(motionIcon, color: motionColor, size: 26),
-                const SizedBox(width: 8),
+                Icon(motionIcon, color: motionColor, size: 15),
+                const SizedBox(width: 6),
                 Text(
                   motionState.displayLabel,
                   style: TextStyle(
                     color: motionColor,
-                    fontSize: 16,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: 0.3,
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 0.2,
                   ),
                 ),
               ],
@@ -596,7 +607,7 @@ class _SoloCockpitScreenState extends State<SoloCockpitScreen> {
               ),
               icon: const Icon(Icons.lock_outline_rounded, size: 18),
               label: const Text(
-                'Desbloquear tramos · Estela Pro',
+                'Desbloquear tramos · REstellar Pro',
                 style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
               ),
               onPressed: _openPaywall,
@@ -722,7 +733,7 @@ class _SoloCockpitScreenState extends State<SoloCockpitScreen> {
                               ),
                               SizedBox(height: 2),
                               Text(
-                                'Ver Estela Pro',
+                                'Ver REstellar Pro',
                                 style: TextStyle(
                                   color: AppColors.whiteSurface,
                                   fontSize: 13.5,

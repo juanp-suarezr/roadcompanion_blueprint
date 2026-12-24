@@ -17,6 +17,16 @@ class ApiConfig {
     defaultValue: '0.1.0',
   );
 
+  /// Client ID OAuth 2.0 Web configurado en Google Cloud Console (proyecto Estela).
+  /// Puede sobrescribirse mediante `--dart-define=GOOGLE_WEB_CLIENT_ID=...`.
+  static const String defaultGoogleWebClientId =
+      '700629416164-3i6pdgl03mmt84q4n7os3saeauk2unon.apps.googleusercontent.com';
+
+  static const String googleWebClientId = String.fromEnvironment(
+    'GOOGLE_WEB_CLIENT_ID',
+    defaultValue: defaultGoogleWebClientId,
+  );
+
   static const Duration defaultTimeout = Duration(seconds: 9);
 
   /// Nombre de host legible para etiquetas de estado (ej. `restelar.glbmultienvios.com`).
