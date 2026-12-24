@@ -57,13 +57,21 @@ class TripLocationSample {
   });
 }
 
+/// Snapshot inmutable de la motocicleta activa asociada a un viaje GPS.
+class ActiveMotorcycleSnapshot {
+  final String id;
+  final String name;
+
+  const ActiveMotorcycleSnapshot({required this.id, required this.name});
+}
+
 /// Proveedor desacoplado de ubicación para [TripDistanceTracker].
 abstract class TripLocationProvider {
   /// Comprueba si el GPS está activo y existe permiso concedido sin abrir diálogos.
   Future<bool> hasLocationAccess();
 
-  /// Stream de ubicación (`LocationAccuracy.high`, `distanceFilter: 25` m).
-  Stream<TripLocationSample> getPositionStream({int distanceFilterMeters = 25});
+  /// Stream de ubicación (`LocationAccuracy.high`, `distanceFilter: 15` m).
+  Stream<TripLocationSample> getPositionStream({int distanceFilterMeters = 15});
 }
 
 /// Servicio de registro automático de tramos (`trip_sessions`) ligado al enlace BLE
@@ -76,20 +84,28 @@ abstract class TripLocationProvider {
 ///   sin reiniciar los kilómetros acumulados.
 /// - **Periodo de gracia de 2 minutos** tras desconexión BLE con persistencia defensiva inmediata
 ///   (checkpoint) para no perder tramos si Android detiene el proceso antes de vencer la gracia.
-/// - **Filtros anti-ruido**: descarta `accuracy > 65 m`, saltos `> 160 km/h`, desplazamientos `< 15 m`
-///   y tramos finales menores a `50 m` (`0.05 km`).
+/// - **Recuperación automática de stream GPS**: re-suscripción tras errores/cierre (`onError`/`onDone`)
+///   y watchdog anti-congelamiento si pasan `>= 45 s` sin muestras en segundo plano.
+/// - **Filtros anti-ruido**: descarta `accuracy > 65 m`, saltos `> 160 km/h`, desplazamientos `< 10 m`
+///   y tramos finales menores a `50 m` (`0.05 km`), con re-anclaje seguro si un punto inicial
+///   erróneo provoca 3 rechazos consecutivos por velocidad con señal de alta precisión.
 /// - **Cero consumo en plan Gratis**: nunca abre el stream GPS si `FeatureKey.gpsTripTracking` es `false`.
 class TripDistanceTracker extends ChangeNotifier {
   static const Duration defaultGraceDuration = Duration(minutes: 2);
-  static const int defaultDistanceFilterMeters = 25;
+  static const Duration defaultWatchdogInterval = Duration(seconds: 25);
+  static const Duration defaultStreamStallThreshold = Duration(seconds: 45);
+  static const Duration defaultStreamRecoveryRetryDelay = Duration(seconds: 5);
+  static const int defaultDistanceFilterMeters = 15;
   static const double maxAccuracyMeters = 65.0;
   static const double maxPlausibleSpeedKmh = 160.0;
-  static const double minMovementMeters = 15.0;
+  static const double minMovementMeters = 10.0;
   static const double minPersistableDistanceMeters = 50.0;
   static const double checkpointDistanceStepMeters = 250.0;
   static const Duration checkpointInterval = Duration(seconds: 15);
   static const double minHeadingMotionSpeedKmh = 12.0;
   static const double turningHeadingThresholdDegrees = 18.0;
+  static const int consecutiveSpeedRejectsToReanchor = 3;
+  static const double reanchorMaxAccuracyMeters = 35.0;
 
   static TripDistanceTracker? _instance;
 
@@ -145,13 +161,19 @@ class TripDistanceTracker extends ChangeNotifier {
   final Stream<bool>? _externalNavigationActiveStream;
   final bool Function()? _isExternalNavigationActiveProvider;
   final bool Function()? _isInternalNavigationActiveProvider;
+  ActiveMotorcycleSnapshot? Function()? _activeMotorcycleProvider;
   final Duration _graceDuration;
+  final Duration _watchdogInterval;
+  final Duration _streamStallThreshold;
+  final Duration _streamRecoveryRetryDelay;
   final DateTime Function() _clock;
 
   StreamSubscription<TripperConnectionState>? _bleSubscription;
   StreamSubscription<bool>? _externalNavSubscription;
   StreamSubscription<TripLocationSample>? _positionSubscription;
   Timer? _graceTimer;
+  Timer? _watchdogTimer;
+  Timer? _recoveryRetryTimer;
 
   List<TripSession> _sessions = const [];
   bool _initialized = false;
@@ -171,6 +193,8 @@ class TripDistanceTracker extends ChangeNotifier {
   TripLocationSample? _lastValidSample;
   TripRecordingMode _activeMode = TripRecordingMode.freeRide;
   bool _hadExternalNavigation = false;
+  String? _activeMotorcycleId;
+  String? _activeMotorcycleName;
 
   // Checkpoint defensivo en curso
   double _lastCheckpointMeters = 0.0;
@@ -186,6 +210,9 @@ class TripDistanceTracker extends ChangeNotifier {
   int _discardedByAccuracyCount = 0;
   int _discardedBySpeedCount = 0;
   int _discardedByMinMoveCount = 0;
+  int _streamRecoveryCount = 0;
+  int _consecutiveSpeedRejects = 0;
+  DateTime? _lastSampleReceivedAt;
   double? _lastAccuracyMeters;
   double _currentSpeedKmh = 0.0;
   double? _lastBearingDegrees;
@@ -200,7 +227,11 @@ class TripDistanceTracker extends ChangeNotifier {
     Stream<bool>? externalNavigationActiveStream,
     bool Function()? isExternalNavigationActiveProvider,
     bool Function()? isInternalNavigationActiveProvider,
+    ActiveMotorcycleSnapshot? Function()? activeMotorcycleProvider,
     Duration graceDuration = defaultGraceDuration,
+    Duration watchdogInterval = defaultWatchdogInterval,
+    Duration streamStallThreshold = defaultStreamStallThreshold,
+    Duration streamRecoveryRetryDelay = defaultStreamRecoveryRetryDelay,
     DateTime Function()? clock,
   }) : _repository = repository,
        _entitlementService = entitlementService,
@@ -210,7 +241,11 @@ class TripDistanceTracker extends ChangeNotifier {
        _externalNavigationActiveStream = externalNavigationActiveStream,
        _isExternalNavigationActiveProvider = isExternalNavigationActiveProvider,
        _isInternalNavigationActiveProvider = isInternalNavigationActiveProvider,
+       _activeMotorcycleProvider = activeMotorcycleProvider,
        _graceDuration = graceDuration,
+       _watchdogInterval = watchdogInterval,
+       _streamStallThreshold = streamStallThreshold,
+       _streamRecoveryRetryDelay = streamRecoveryRetryDelay,
        _clock = clock ?? DateTime.now;
 
   EntitlementService get entitlementService => _entitlementService;
@@ -234,6 +269,8 @@ class TripDistanceTracker extends ChangeNotifier {
   bool get isAutoRecordingWithTripper =>
       _isRecording && !_inGracePeriod && isTripperConnected && !_isManualTrip;
   String? get activeTripId => _activeTripId;
+  String? get activeMotorcycleId => _activeMotorcycleId;
+  String? get activeMotorcycleName => _activeMotorcycleName;
   double get activeDistanceKm => _accumulatedMeters / 1000.0;
   double get activeDistanceMeters => _accumulatedMeters;
   TripRecordingMode get activeMode => _activeMode;
@@ -249,6 +286,7 @@ class TripDistanceTracker extends ChangeNotifier {
   int get discardedByAccuracyCount => _discardedByAccuracyCount;
   int get discardedBySpeedCount => _discardedBySpeedCount;
   int get discardedByMinMoveCount => _discardedByMinMoveCount;
+  int get streamRecoveryCount => _streamRecoveryCount;
   double? get lastAccuracyMeters => _lastAccuracyMeters;
   double get currentSpeedKmh =>
       (_isRecording && !_inGracePeriod) ? _currentSpeedKmh : 0.0;
@@ -291,6 +329,28 @@ class TripDistanceTracker extends ChangeNotifier {
       _onBleStateChanged(currentState);
     }
 
+    notifyListeners();
+  }
+
+  /// Configura el proveedor que resuelve la motocicleta activa del garaje al iniciar un viaje.
+  void setActiveMotorcycleProvider(
+    ActiveMotorcycleSnapshot? Function()? provider,
+  ) {
+    _activeMotorcycleProvider = provider;
+  }
+
+  /// Actualiza la motocicleta asociada al viaje en curso (ej. tras auto-identificar
+  /// un Tripper Pod por MAC al conectarse BLE).
+  void updateActiveTripMotorcycle(String id, String name) {
+    if (_isDisposed || !_isRecording) return;
+    final cleanId = id.trim();
+    final cleanName = name.trim();
+    if (cleanId.isEmpty) return;
+    if (_activeMotorcycleId == cleanId && _activeMotorcycleName == cleanName) {
+      return;
+    }
+    _activeMotorcycleId = cleanId;
+    _activeMotorcycleName = cleanName.isNotEmpty ? cleanName : null;
     notifyListeners();
   }
 
@@ -499,6 +559,9 @@ class TripDistanceTracker extends ChangeNotifier {
       _pointCount = 0;
       _lastValidSample = null;
       _hadExternalNavigation = extActive;
+      final activeMoto = _activeMotorcycleProvider?.call();
+      _activeMotorcycleId = activeMoto?.id;
+      _activeMotorcycleName = activeMoto?.name;
       _activeMode = extActive
           ? TripRecordingMode.guidedBridge
           : (intActive
@@ -512,12 +575,18 @@ class TripDistanceTracker extends ChangeNotifier {
       _discardedByAccuracyCount = 0;
       _discardedBySpeedCount = 0;
       _discardedByMinMoveCount = 0;
+      _streamRecoveryCount = 0;
+      _consecutiveSpeedRejects = 0;
+      _lastSampleReceivedAt = now;
       _lastAccuracyMeters = null;
       _currentSpeedKmh = 0.0;
       _lastBearingDegrees = null;
       _motionState = TripMotionState.paused;
       _statusMessage = 'Escuchando GPS (filtro $defaultDistanceFilterMeters m)';
 
+      _logDiagnostic(
+        'Inicio tramo $_activeTripId (modo=${_activeMode.wireValue}, manual=$isManual, filter=${defaultDistanceFilterMeters}m)',
+      );
       _subscribeLocationStream();
       notifyListeners();
       return true;
@@ -552,6 +621,7 @@ class TripDistanceTracker extends ChangeNotifier {
     _currentSpeedKmh = 0.0;
     _motionState = TripMotionState.paused;
     _statusMessage = 'En pausa (esperando reconexión BLE)';
+    _stopStreamWatchdog();
     _positionSubscription?.cancel();
     _positionSubscription = null;
 
@@ -569,23 +639,84 @@ class TripDistanceTracker extends ChangeNotifier {
   }
 
   void _subscribeLocationStream() {
+    _recoveryRetryTimer?.cancel();
+    _recoveryRetryTimer = null;
     _positionSubscription?.cancel();
+    _lastSampleReceivedAt = _clock();
+    _startStreamWatchdog();
     _positionSubscription = _locationProvider
         .getPositionStream(distanceFilterMeters: defaultDistanceFilterMeters)
         .listen(
           _onLocationSample,
           onError: (Object error) {
-            if (_isDisposed) return;
-            _statusMessage = 'Error en stream GPS: $error';
+            if (_isDisposed || !_isRecording || _inGracePeriod) return;
+            _statusMessage = 'Error en stream GPS · reintentando...';
+            _logDiagnostic('Error en stream GPS: $error -> programando re-suscripción');
+            _scheduleStreamRecovery(reason: 'error');
             notifyListeners();
           },
+          onDone: () {
+            if (_isDisposed || !_isRecording || _inGracePeriod) return;
+            _statusMessage = 'Stream GPS cerrado · re-suscribiendo...';
+            _logDiagnostic('Stream GPS cerrado inesperadamente -> programando re-suscripción');
+            _scheduleStreamRecovery(reason: 'done');
+            notifyListeners();
+          },
+          cancelOnError: false,
         );
+  }
+
+  void _startStreamWatchdog() {
+    _watchdogTimer?.cancel();
+    if (_watchdogInterval <= Duration.zero) return;
+    _watchdogTimer = Timer.periodic(_watchdogInterval, (_) {
+      if (_isDisposed || !_isRecording || _inGracePeriod) return;
+      final lastAt = _lastSampleReceivedAt;
+      if (lastAt == null) return;
+      final silence = _clock().difference(lastAt);
+      if (silence >= _streamStallThreshold) {
+        _streamRecoveryCount += 1;
+        _statusMessage =
+            'Sin señal GPS (${silence.inSeconds}s) · re-suscribiendo...';
+        _logDiagnostic(
+          'Watchdog detectó silencio GPS de ${silence.inSeconds}s (recup #$_streamRecoveryCount) -> re-suscribiendo',
+        );
+        _subscribeLocationStream();
+        notifyListeners();
+      }
+    });
+  }
+
+  void _stopStreamWatchdog() {
+    _watchdogTimer?.cancel();
+    _watchdogTimer = null;
+    _recoveryRetryTimer?.cancel();
+    _recoveryRetryTimer = null;
+  }
+
+  void _scheduleStreamRecovery({required String reason}) {
+    if (_isDisposed || !_isRecording || _inGracePeriod) return;
+    if (_recoveryRetryTimer?.isActive ?? false) return;
+    _recoveryRetryTimer = Timer(_streamRecoveryRetryDelay, () {
+      if (_isDisposed || !_isRecording || _inGracePeriod) return;
+      _streamRecoveryCount += 1;
+      _logDiagnostic(
+        'Ejecutando recuperación de stream GPS (motivo=$reason, recup #$_streamRecoveryCount)',
+      );
+      _subscribeLocationStream();
+      notifyListeners();
+    });
+  }
+
+  void _logDiagnostic(String message) {
+    debugPrint('[TripTracker] $message');
   }
 
   void _onLocationSample(TripLocationSample sample) {
     if (_isDisposed || !_isRecording || _inGracePeriod) return;
 
     _receivedPointCount += 1;
+    _lastSampleReceivedAt = _clock();
     if (sample.accuracyMeters.isFinite && sample.accuracyMeters >= 0.0) {
       _lastAccuracyMeters = sample.accuracyMeters;
     }
@@ -614,6 +745,7 @@ class TripDistanceTracker extends ChangeNotifier {
       _lastValidSample = sample;
       _pointCount = 1;
       _acceptedPointCount += 1;
+      _consecutiveSpeedRejects = 0;
       _statusMessage = null;
       notifyListeners();
       return;
@@ -624,9 +756,10 @@ class TripDistanceTracker extends ChangeNotifier {
       prev.longitude,
     ).distanceTo(Coordinates(sample.latitude, sample.longitude));
 
-    // Filtro 2: descartar micro-ruido estacionario (< 15 m)
+    // Filtro 2: descartar micro-ruido estacionario (< 10 m)
     if (deltaMeters < minMovementMeters) {
       _discardedByMinMoveCount += 1;
+      _consecutiveSpeedRejects = 0;
       _currentSpeedKmh = 0.0;
       _motionState = TripMotionState.paused;
       notifyListeners();
@@ -644,10 +777,24 @@ class TripDistanceTracker extends ChangeNotifier {
     final speedKmh = (deltaMeters / dtSeconds) * 3.6;
     if (speedKmh > maxPlausibleSpeedKmh) {
       _discardedBySpeedCount += 1;
+      // Si el punto ancla previo fue un salto en frío y llegan 3 muestras
+      // consecutivas de alta precisión rechazadas por velocidad, re-anclar
+      // sin sumar la distancia del salto para no congelar el resto del viaje.
+      if (sample.accuracyMeters <= reanchorMaxAccuracyMeters) {
+        _consecutiveSpeedRejects += 1;
+        if (_consecutiveSpeedRejects >= consecutiveSpeedRejectsToReanchor) {
+          _lastValidSample = sample;
+          _consecutiveSpeedRejects = 0;
+          _logDiagnostic(
+            'Re-anclaje GPS tras $consecutiveSpeedRejectsToReanchor rechazos consecutivos por velocidad (acc=${sample.accuracyMeters.toStringAsFixed(0)}m)',
+          );
+        }
+      }
       notifyListeners();
       return;
     }
 
+    _consecutiveSpeedRejects = 0;
     _accumulatedMeters += deltaMeters;
     _currentSpeedKmh = speedKmh;
 
@@ -702,6 +849,8 @@ class TripDistanceTracker extends ChangeNotifier {
     required int pointCount,
     required TripRecordingMode mode,
     required bool hadExternalNav,
+    String? motorcycleId,
+    String? motorcycleName,
   }) {
     if (id == null ||
         startedAt == null ||
@@ -724,6 +873,13 @@ class TripDistanceTracker extends ChangeNotifier {
       hadExternalNavigation: hadExternalNav,
       pointCount: pointCount,
       estimatedAvgSpeedKmh: avgSpeedKmh.isFinite ? avgSpeedKmh : 0.0,
+      motorcycleId: motorcycleId,
+      motorcycleName: motorcycleName,
+      receivedPointCount: _receivedPointCount,
+      discardedByAccuracyCount: _discardedByAccuracyCount,
+      discardedBySpeedCount: _discardedBySpeedCount,
+      discardedByMinMoveCount: _discardedByMinMoveCount,
+      streamRecoveryCount: _streamRecoveryCount,
     );
   }
 
@@ -744,6 +900,8 @@ class TripDistanceTracker extends ChangeNotifier {
       pointCount: _pointCount,
       mode: _activeMode,
       hadExternalNav: _hadExternalNavigation,
+      motorcycleId: _activeMotorcycleId,
+      motorcycleName: _activeMotorcycleName,
     );
     if (session == null) return;
 
@@ -773,6 +931,7 @@ class TripDistanceTracker extends ChangeNotifier {
   Future<TripSession?> _finalizeActiveTrip() async {
     _graceTimer?.cancel();
     _graceTimer = null;
+    _stopStreamWatchdog();
     final sub = _positionSubscription;
     _positionSubscription = null;
 
@@ -783,6 +942,13 @@ class TripDistanceTracker extends ChangeNotifier {
     final pointCount = _pointCount;
     final mode = _activeMode;
     final hadExternalNav = _hadExternalNavigation;
+    final motoId = _activeMotorcycleId;
+    final motoName = _activeMotorcycleName;
+    final received = _receivedPointCount;
+    final discAcc = _discardedByAccuracyCount;
+    final discSpeed = _discardedBySpeedCount;
+    final discMove = _discardedByMinMoveCount;
+    final recup = _streamRecoveryCount;
 
     _isRecording = false;
     _inGracePeriod = false;
@@ -795,13 +961,22 @@ class TripDistanceTracker extends ChangeNotifier {
     _lastValidSample = null;
     _activeMode = TripRecordingMode.freeRide;
     _hadExternalNavigation = false;
+    _activeMotorcycleId = null;
+    _activeMotorcycleName = null;
     _lastCheckpointMeters = 0.0;
     _lastCheckpointAt = null;
     _checkpointPending = false;
     _pendingCheckpointEndedAt = null;
+    _consecutiveSpeedRejects = 0;
+    _lastSampleReceivedAt = null;
     _currentSpeedKmh = 0.0;
     _lastBearingDegrees = null;
     _motionState = TripMotionState.paused;
+
+    _logDiagnostic(
+      'Fin tramo $id: ${(totalMeters / 1000.0).toStringAsFixed(2)} km | '
+      'rec=$received ok=$pointCount desc(prec=$discAcc, vel=$discSpeed, mov=$discMove) recup=$recup',
+    );
 
     if (!_isDisposed) {
       notifyListeners();
@@ -821,6 +996,8 @@ class TripDistanceTracker extends ChangeNotifier {
       pointCount: pointCount,
       mode: mode,
       hadExternalNav: hadExternalNav,
+      motorcycleId: motoId,
+      motorcycleName: motoName,
     );
 
     // Descartar tramos vacíos o ruido menores a 50 m (0.05 km)
@@ -845,6 +1022,7 @@ class TripDistanceTracker extends ChangeNotifier {
     _isDisposed = true;
     _graceTimer?.cancel();
     _graceTimer = null;
+    _stopStreamWatchdog();
     _positionSubscription?.cancel();
     _positionSubscription = null;
     _bleSubscription?.cancel();

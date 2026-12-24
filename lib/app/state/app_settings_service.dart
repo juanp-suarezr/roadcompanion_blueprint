@@ -1,12 +1,16 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../features/maintenance/domain/entities/moto_profile.dart';
 import '../../features/navigation/domain/services/navigation_source.dart';
 
 /// Servicio de persistencia local para las preferencias de Road Companion.
 ///
 /// Encapsula la interacción con [SharedPreferences] para guardar y restaurar
-/// el modo de tema, el perfil de la motocicleta y la fuente de navegación seleccionada.
+/// el modo de tema, el garaje multi-moto (`rc_moto_garage_v1`), la moto activa
+/// (`rc_active_moto_id_v1`), las claves legadas de moto única y la fuente de
+/// navegación seleccionada.
 class AppSettingsService {
   static const String _keyThemeMode = 'rc_theme_mode';
   static const String _keyMotorcycleBrand = 'rc_moto_brand';
@@ -15,6 +19,8 @@ class AppSettingsService {
   static const String _keyMotorcycleColor = 'rc_moto_color';
   static const String _keyMotorcycleYear = 'rc_moto_year';
   static const String _keySelectedNavigationSource = 'rc_selected_nav_source';
+  static const String _keyMotorcycleGarage = 'rc_moto_garage_v1';
+  static const String _keyActiveMotorcycleId = 'rc_active_moto_id_v1';
 
   final SharedPreferences? _prefs;
 
@@ -62,17 +68,17 @@ class AppSettingsService {
     await _prefs?.setString(_keyThemeMode, modeString);
   }
 
-  /// Carga la marca de la motocicleta configurada.
+  /// Carga la marca de la motocicleta configurada (claves legadas).
   String loadMotorcycleBrand({String fallback = 'Royal Enfield'}) {
     return _prefs?.getString(_keyMotorcycleBrand) ?? fallback;
   }
 
-  /// Carga el modelo de la motocicleta configurada.
+  /// Carga el modelo de la motocicleta configurada (claves legadas).
   String loadMotorcycleModel({String fallback = 'Meteor 350'}) {
     return _prefs?.getString(_keyMotorcycleModel) ?? fallback;
   }
 
-  /// Carga el nombre personalizado de la motocicleta.
+  /// Carga el nombre personalizado de la motocicleta (claves legadas).
   String loadMotorcycleCustomName({String fallback = 'StormBlue'}) {
     return _prefs?.getString(_keyMotorcycleCustomName) ?? fallback;
   }
@@ -90,7 +96,7 @@ class AppSettingsService {
     return null;
   }
 
-  /// Persiste los datos del perfil de la motocicleta.
+  /// Persiste los datos del perfil de la motocicleta en las claves legadas.
   Future<void> saveMotorcycleProfile({
     required String brand,
     required String model,
@@ -108,7 +114,51 @@ class AppSettingsService {
     }
     if (modelYear != null && modelYear >= 1950 && modelYear <= 2100) {
       await _prefs?.setInt(_keyMotorcycleYear, modelYear);
+    } else if (modelYear == null) {
+      await _prefs?.remove(_keyMotorcycleYear);
     }
+  }
+
+  /// Carga la lista completa de motocicletas del garaje (`rc_moto_garage_v1`).
+  /// Retorna lista vacía si aún no se ha migrado desde el formato de moto única.
+  List<MotoProfile> loadGarage() {
+    final raw = _prefs?.getString(_keyMotorcycleGarage);
+    if (raw == null || raw.trim().isEmpty) return const [];
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! List) return const [];
+      final motos = <MotoProfile>[];
+      final seenIds = <String>{};
+      for (final item in decoded) {
+        if (item is Map) {
+          final parsed = MotoProfile.fromJson(Map<String, dynamic>.from(item));
+          if (seenIds.add(parsed.id)) {
+            motos.add(parsed);
+          }
+        }
+      }
+      return List<MotoProfile>.unmodifiable(motos);
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  /// Persiste la lista completa del garaje multi-moto.
+  Future<void> saveGarage(List<MotoProfile> garage) async {
+    if (_prefs == null) return;
+    final serialized = jsonEncode(garage.map((m) => m.toJson()).toList());
+    await _prefs.setString(_keyMotorcycleGarage, serialized);
+  }
+
+  /// Carga el ID de la motocicleta activa actual.
+  String? loadActiveMotorcycleId() {
+    final raw = _prefs?.getString(_keyActiveMotorcycleId)?.trim();
+    return (raw != null && raw.isNotEmpty) ? raw : null;
+  }
+
+  /// Persiste el ID de la motocicleta activa actual.
+  Future<void> saveActiveMotorcycleId(String id) async {
+    await _prefs?.setString(_keyActiveMotorcycleId, id);
   }
 
   /// Carga la fuente de navegación seleccionada para el viaje (por defecto: AUTO).

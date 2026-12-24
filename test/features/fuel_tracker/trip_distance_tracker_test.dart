@@ -71,7 +71,7 @@ class _InMemoryFuelRepo implements FuelLogRepository {
 }
 
 class _FakeTripLocationProvider implements TripLocationProvider {
-  final StreamController<TripLocationSample> _controller =
+  StreamController<TripLocationSample> _controller =
       StreamController<TripLocationSample>.broadcast();
 
   bool hasAccess = true;
@@ -87,16 +87,29 @@ class _FakeTripLocationProvider implements TripLocationProvider {
 
   @override
   Stream<TripLocationSample> getPositionStream({
-    int distanceFilterMeters = 35,
+    int distanceFilterMeters = 15,
   }) {
     streamStartCalls++;
     lastDistanceFilterMeters = distanceFilterMeters;
+    if (_controller.isClosed) {
+      _controller = StreamController<TripLocationSample>.broadcast();
+    }
     return _controller.stream;
   }
 
   void emit(TripLocationSample sample) => _controller.add(sample);
 
-  Future<void> dispose() async => _controller.close();
+  void emitError(Object error) => _controller.addError(error);
+
+  Future<void> closeCurrentStream() async {
+    await _controller.close();
+  }
+
+  Future<void> dispose() async {
+    if (!_controller.isClosed) {
+      await _controller.close();
+    }
+  }
 }
 
 void main() {
@@ -209,7 +222,7 @@ void main() {
 
         expect(tracker.isRecording, isTrue);
         expect(tracker.activeMode, equals(TripRecordingMode.freeRide));
-        expect(locationProvider.lastDistanceFilterMeters, equals(25));
+        expect(locationProvider.lastDistanceFilterMeters, equals(15));
 
         // 3 puntos separados por 500 m cada 30 s (~60 km/h) -> total 1000 m = 1.0 km
         final p0 = origin;
@@ -266,6 +279,11 @@ void main() {
         expect(saved.distanceKm, closeTo(1.0, 0.02));
         expect(saved.durationSeconds, equals(60));
         expect(saved.pointCount, equals(3));
+        expect(saved.receivedPointCount, equals(3));
+        expect(saved.discardedByAccuracyCount, equals(0));
+        expect(saved.discardedBySpeedCount, equals(0));
+        expect(saved.discardedByMinMoveCount, equals(0));
+        expect(saved.streamRecoveryCount, equals(0));
         expect(saved.estimatedAvgSpeedKmh, closeTo(60.0, 2.0));
       },
     );
@@ -659,6 +677,177 @@ void main() {
         expect(manualTracker.isRecording, isFalse);
         expect(manualTracker.isInGracePeriod, isFalse);
         expect(manualTracker.sessions.length, equals(1));
+      },
+    );
+
+    test(
+      '9. Watchdog anti-congelamiento y recuperación ante cierre/error del stream GPS re-suscriben sin perder km previos',
+      () async {
+        final recoveryRepo = _InMemoryTripSessionRepo();
+        final recoveryLoc = _FakeTripLocationProvider();
+        final recoveryTracker = TripDistanceTracker(
+          repository: recoveryRepo,
+          entitlementService: entitlementService,
+          locationProvider: recoveryLoc,
+          bleStateStream: bleController.stream,
+          graceDuration: const Duration(milliseconds: 120),
+          watchdogInterval: const Duration(milliseconds: 40),
+          streamStallThreshold: const Duration(seconds: 45),
+          streamRecoveryRetryDelay: const Duration(milliseconds: 30),
+          clock: () => fakeNow,
+        );
+        await recoveryTracker.initialize();
+        addTearDown(() async {
+          recoveryTracker.dispose();
+          await recoveryLoc.dispose();
+        });
+
+        await entitlementService.grantPro();
+        await recoveryTracker.startManualTrip();
+        expect(recoveryLoc.streamStartCalls, equals(1));
+
+        final p0 = origin;
+        final p1 = p0.project(0.0, 400.0);
+        final p2 = p1.project(0.0, 500.0);
+        final p3 = p2.project(0.0, 600.0);
+
+        recoveryLoc.emit(
+          TripLocationSample(
+            latitude: p0.latitude,
+            longitude: p0.longitude,
+            accuracyMeters: 10.0,
+            timestamp: fakeNow,
+          ),
+        );
+        fakeNow = fakeNow.add(const Duration(seconds: 30));
+        recoveryLoc.emit(
+          TripLocationSample(
+            latitude: p1.latitude,
+            longitude: p1.longitude,
+            accuracyMeters: 10.0,
+            timestamp: fakeNow,
+          ),
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        expect(recoveryTracker.activeDistanceKm, closeTo(0.4, 0.02));
+
+        // 1) Simular silencio GPS >= 45 s (pantalla apagada / Doze) -> watchdog re-suscribe
+        fakeNow = fakeNow.add(const Duration(seconds: 50));
+        await Future<void>.delayed(const Duration(milliseconds: 70));
+        expect(recoveryLoc.streamStartCalls, greaterThanOrEqualTo(2));
+        expect(recoveryTracker.streamRecoveryCount, greaterThanOrEqualTo(1));
+
+        // Sigue acumulando tras recuperación del watchdog (+500 m -> 0.9 km)
+        recoveryLoc.emit(
+          TripLocationSample(
+            latitude: p2.latitude,
+            longitude: p2.longitude,
+            accuracyMeters: 12.0,
+            timestamp: fakeNow,
+          ),
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        expect(recoveryTracker.activeDistanceKm, closeTo(0.9, 0.03));
+
+        // 2) Simular cierre inesperado del stream (onDone) -> se re-suscribe automáticamente
+        final callsBeforeClose = recoveryLoc.streamStartCalls;
+        await recoveryLoc.closeCurrentStream();
+        await Future<void>.delayed(const Duration(milliseconds: 70));
+        expect(recoveryLoc.streamStartCalls, greaterThan(callsBeforeClose));
+
+        // Continúa acumulando tras recuperación de onDone (+600 m -> 1.5 km)
+        fakeNow = fakeNow.add(const Duration(seconds: 40));
+        recoveryLoc.emit(
+          TripLocationSample(
+            latitude: p3.latitude,
+            longitude: p3.longitude,
+            accuracyMeters: 11.0,
+            timestamp: fakeNow,
+          ),
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+
+        final saved = await recoveryTracker.stopManualTrip();
+        expect(saved, isNotNull);
+        expect(saved!.distanceKm, closeTo(1.5, 0.04));
+        expect(saved.pointCount, equals(4));
+        expect(saved.receivedPointCount, equals(4));
+        expect(saved.streamRecoveryCount, greaterThanOrEqualTo(2));
+      },
+    );
+
+    test(
+      '10. Re-anclaje seguro desbloquea el tracker si el punto inicial fue un salto en frío y llegan 3 muestras válidas consecutivas',
+      () async {
+        await entitlementService.grantPro();
+        await tracker.startManualTrip();
+
+        // Punto inicial erróneo 2 km lejos del rider real
+        final bogusOrigin = origin.project(0.0, 2000.0);
+        final realStart = origin;
+        final realStep1 = realStart.project(90.0, 30.0);
+        final realStep2 = realStep1.project(90.0, 30.0);
+        final realStep3 = realStep2.project(90.0, 300.0);
+
+        locationProvider.emit(
+          TripLocationSample(
+            latitude: bogusOrigin.latitude,
+            longitude: bogusOrigin.longitude,
+            accuracyMeters: 55.0,
+            timestamp: fakeNow,
+          ),
+        );
+
+        // 3 muestras reales de alta precisión (< 35 m) rechazadas por > 160 km/h frente al ancla errónea
+        fakeNow = fakeNow.add(const Duration(seconds: 3));
+        locationProvider.emit(
+          TripLocationSample(
+            latitude: realStart.latitude,
+            longitude: realStart.longitude,
+            accuracyMeters: 10.0,
+            timestamp: fakeNow,
+          ),
+        );
+        fakeNow = fakeNow.add(const Duration(seconds: 3));
+        locationProvider.emit(
+          TripLocationSample(
+            latitude: realStep1.latitude,
+            longitude: realStep1.longitude,
+            accuracyMeters: 10.0,
+            timestamp: fakeNow,
+          ),
+        );
+        fakeNow = fakeNow.add(const Duration(seconds: 3));
+        locationProvider.emit(
+          TripLocationSample(
+            latitude: realStep2.latitude,
+            longitude: realStep2.longitude,
+            accuracyMeters: 10.0,
+            timestamp: fakeNow,
+          ),
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+
+        // No debe haber sumado el salto falso de 2 km, pero ya quedó re-anclado en realStep2
+        expect(tracker.activeDistanceMeters, equals(0.0));
+        expect(tracker.discardedBySpeedCount, equals(3));
+
+        // Ahora un desplazamiento real de 300 m en 20 s (~54 km/h) SÍ se acumula correctamente
+        fakeNow = fakeNow.add(const Duration(seconds: 20));
+        locationProvider.emit(
+          TripLocationSample(
+            latitude: realStep3.latitude,
+            longitude: realStep3.longitude,
+            accuracyMeters: 9.0,
+            timestamp: fakeNow,
+          ),
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+
+        expect(tracker.activeDistanceMeters, closeTo(300.0, 10.0));
+        final saved = await tracker.stopManualTrip();
+        expect(saved, isNotNull);
+        expect(saved!.distanceKm, closeTo(0.3, 0.02));
       },
     );
   });

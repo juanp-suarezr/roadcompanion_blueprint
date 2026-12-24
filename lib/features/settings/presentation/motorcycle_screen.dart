@@ -8,22 +8,25 @@ import '../../fuel_tracker/domain/services/fuel_analytics_service.dart';
 import '../../fuel_tracker/presentation/widgets/adjust_odometer_sheet.dart';
 import '../../maintenance/domain/entities/moto_profile.dart';
 import '../../maintenance/domain/services/maintenance_service.dart';
+import '../../navigation/infrastructure/services/tripper_reconnection_coordinator.dart';
 import '../domain/services/motorcycle_brands_service.dart';
 
-/// Pantalla centralizada de **Motocicleta**: gestiona el odómetro actual
-/// (`OdometerAnchor`), la ficha completa de la moto (Apodo, Marca parametrizable
-/// con opción "Otra marca...", Modelo, Color y Año) y el perfil de intervalos
-/// de mantenimiento (`MotoProfile`).
+/// Pantalla centralizada de **Motocicleta**: gestiona el garaje multi-moto,
+/// el odómetro actual (`OdometerAnchor`), la ficha completa de la moto activa
+/// (Apodo, Marca parametrizable con opción "Otra marca...", Modelo, Color, Año
+/// y MAC opcional del Tripper Pod) y los intervalos de mantenimiento (`MotoProfile`).
 class MotorcycleScreen extends StatefulWidget {
   final FuelAnalyticsService? analyticsService;
   final MaintenanceService? maintenanceService;
   final MotorcycleBrandsService? brandsService;
+  final String? Function()? connectedTripperMacProvider;
 
   const MotorcycleScreen({
     super.key,
     this.analyticsService,
     this.maintenanceService,
     this.brandsService,
+    this.connectedTripperMacProvider,
   });
 
   @override
@@ -56,7 +59,9 @@ class _MotorcycleScreenState extends State<MotorcycleScreen> {
   late final TextEditingController _identityModelCtrl;
   late final TextEditingController _colorCtrl;
   late final TextEditingController _yearCtrl;
+  late final TextEditingController _tripperMacCtrl;
   String _selectedBrandDropdown = 'Royal Enfield';
+  String? _loadedActiveMotoId;
   bool _identityInitialized = false;
   bool _savingIdentity = false;
   String? _identityError;
@@ -78,6 +83,7 @@ class _MotorcycleScreenState extends State<MotorcycleScreen> {
     _identityModelCtrl = TextEditingController();
     _colorCtrl = TextEditingController();
     _yearCtrl = TextEditingController();
+    _tripperMacCtrl = TextEditingController();
 
     _syncFieldsFromProfile(_maintenance.motoProfile);
 
@@ -90,20 +96,48 @@ class _MotorcycleScreenState extends State<MotorcycleScreen> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (!_identityInitialized) {
-      final settings = AppSettingsScope.maybeOf(context);
-      final profile = _maintenance.motoProfile;
-
-      _customNameCtrl.text = settings?.motorcycleCustomName ?? 'StormBlue';
-      _identityModelCtrl.text = settings?.motorcycleModel ?? profile.modelName;
-      _colorCtrl.text = settings?.motorcycleColor ?? profile.color ?? '';
-      final year = settings?.motorcycleYear ?? profile.modelYear;
-      _yearCtrl.text = year != null ? year.toString() : '';
-
-      final initialBrand = settings?.motorcycleBrand ?? profile.brand;
-      _applyBrandSelection(initialBrand);
-
+    final settings = AppSettingsScope.maybeOf(context);
+    final activeId = settings?.activeMotorcycleId;
+    if (!_identityInitialized ||
+        (activeId != null && activeId != _loadedActiveMotoId)) {
+      _loadIdentityFromState(settings);
       _identityInitialized = true;
+      _loadedActiveMotoId = activeId;
+    }
+  }
+
+  void _loadIdentityFromState(AppSettingsState? settings) {
+    final profile = settings?.activeMotorcycle ?? _maintenance.motoProfile;
+
+    _customNameCtrl.text = settings?.motorcycleCustomName ?? profile.displayName;
+    _identityModelCtrl.text = settings?.motorcycleModel ?? profile.modelName;
+    _colorCtrl.text = settings?.motorcycleColor ?? profile.color ?? '';
+    final year = settings?.motorcycleYear ?? profile.modelYear;
+    _yearCtrl.text = year != null ? year.toString() : '';
+    _tripperMacCtrl.text =
+        settings?.motorcycleTripperMac ?? profile.tripperMacAddress ?? '';
+
+    final initialBrand = settings?.motorcycleBrand ?? profile.brand;
+    _applyBrandSelection(initialBrand);
+    _brandFieldKey.currentState?.didChange(_selectedBrandDropdown);
+
+    if (settings != null && !_hasEditedProfile) {
+      _syncFieldsFromProfile(profile);
+    }
+  }
+
+  String? _resolveConnectedTripperMac() {
+    if (widget.connectedTripperMacProvider != null) {
+      return MotoProfile.normalizeMac(widget.connectedTripperMacProvider!());
+    }
+    try {
+      final coordinator = TripperReconnectionCoordinator.instance;
+      final mac =
+          coordinator.bleService.connectedDevice?.id ??
+          coordinator.primaryDevice?.deviceId;
+      return MotoProfile.normalizeMac(mac);
+    } catch (_) {
+      return null;
     }
   }
 
@@ -200,6 +234,7 @@ class _MotorcycleScreenState extends State<MotorcycleScreen> {
     _identityModelCtrl.dispose();
     _colorCtrl.dispose();
     _yearCtrl.dispose();
+    _tripperMacCtrl.dispose();
     super.dispose();
   }
 
@@ -291,6 +326,15 @@ class _MotorcycleScreenState extends State<MotorcycleScreen> {
 
     await _maintenance.updateMotoProfile(updated);
     if (!mounted) return;
+    final settings = AppSettingsScope.maybeOf(context);
+    settings?.updateMotorcycleProfile(
+      model: model,
+      brandPreset: _preset,
+      hasFirstService: _hasFirstService,
+      firstServiceKm: firstKm ?? 500.0,
+      recurringServiceIntervalKm: recurringKm,
+      chainIntervalKm: chainKm,
+    );
     setState(() {
       _profileError = null;
       _hasEditedProfile = false;
@@ -314,6 +358,7 @@ class _MotorcycleScreenState extends State<MotorcycleScreen> {
     final model = _identityModelCtrl.text.trim();
     final colorText = _colorCtrl.text.trim();
     final yearRaw = _yearCtrl.text.trim();
+    final macNormalized = MotoProfile.normalizeMac(_tripperMacCtrl.text);
 
     if (rawBrand.length < 2) {
       setState(
@@ -359,15 +404,20 @@ class _MotorcycleScreenState extends State<MotorcycleScreen> {
         customName: _customNameCtrl.text,
         color: colorText,
         modelYear: parsedYear,
+        clearModelYear: yearRaw.isEmpty,
+        tripperMacAddress: macNormalized,
+        clearTripperMac: macNormalized == null,
       );
 
       // Sincronizar también en MotoProfile persistido (conservando intervalos)
       final currentProfile = _maintenance.motoProfile;
       final updatedProfile = currentProfile.copyWith(
+        nickname: _customNameCtrl.text.trim(),
         brand: finalBrand,
         modelName: model,
         color: colorText.isEmpty ? null : colorText,
         modelYear: parsedYear,
+        tripperMacAddress: macNormalized,
       );
       await _maintenance.updateMotoProfile(updatedProfile);
 
@@ -398,8 +448,118 @@ class _MotorcycleScreenState extends State<MotorcycleScreen> {
     }
   }
 
+  Future<void> _activateMoto(
+    AppSettingsState settings,
+    MotoProfile moto,
+  ) async {
+    await settings.setActiveMotorcycle(moto.id);
+    await _maintenance.updateMotoProfile(moto);
+    if (!mounted) return;
+    setState(() {
+      _hasEditedProfile = false;
+      _loadedActiveMotoId = moto.id;
+      _loadIdentityFromState(settings);
+      _syncFieldsFromProfile(moto);
+    });
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('Moto activa: ${moto.shortLabel}.'),
+        backgroundColor: AppColors.deepBlue,
+      ),
+    );
+  }
+
+  Future<void> _confirmDeleteMoto(
+    AppSettingsState settings,
+    MotoProfile moto,
+  ) async {
+    if (settings.garage.length <= 1) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppColors.stormNavy,
+        title: const Text(
+          'Eliminar motocicleta',
+          style: TextStyle(
+            color: AppColors.whiteSurface,
+            fontSize: 16,
+            fontWeight: FontWeight.w800,
+          ),
+        ),
+        content: Text(
+          '¿Deseas quitar "${moto.shortLabel}" de tu garaje? Los viajes ya guardados no se borrarán.',
+          style: const TextStyle(color: AppColors.silver, fontSize: 13),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancelar'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFFE05A6D),
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Eliminar'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    final removed = await settings.removeMotorcycle(moto.id);
+    if (!removed || !mounted) return;
+    final nextActive = settings.activeMotorcycle;
+    await _maintenance.updateMotoProfile(nextActive);
+    if (!mounted) return;
+    setState(() {
+      _hasEditedProfile = false;
+      _loadedActiveMotoId = nextActive.id;
+      _loadIdentityFromState(settings);
+      _syncFieldsFromProfile(nextActive);
+    });
+  }
+
+  Future<void> _openAddMotorcycleSheet(AppSettingsState settings) async {
+    final result = await showModalBottomSheet<({MotoProfile moto, bool activate})>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => _AddMotorcycleSheet(
+        brandsService: _brandsService,
+        connectedMacResolver: _resolveConnectedTripperMac,
+      ),
+    );
+    if (result == null || !mounted) return;
+
+    final added = await settings.addMotorcycle(
+      result.moto,
+      setActive: result.activate,
+    );
+    if (result.activate) {
+      await _maintenance.updateMotoProfile(added);
+    }
+    if (!mounted) return;
+    setState(() {
+      if (result.activate) {
+        _hasEditedProfile = false;
+        _loadedActiveMotoId = added.id;
+        _loadIdentityFromState(settings);
+        _syncFieldsFromProfile(added);
+      }
+    });
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('Motocicleta agregada: ${added.shortLabel}.'),
+        backgroundColor: AppColors.deepBlue,
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    final settings = AppSettingsScope.maybeOf(context);
     final odoKm = _analytics.estimatedOdometerKm;
     final extraTripsKm = _analytics.tripsDistanceSinceLastFuelKm;
     final showIntervalFields =
@@ -420,6 +580,10 @@ class _MotorcycleScreenState extends State<MotorcycleScreen> {
         child: ListView(
           padding: const EdgeInsets.fromLTRB(20, 16, 20, 32),
           children: [
+            if (settings != null) ...[
+              _buildGarageSection(settings),
+              const SizedBox(height: 16),
+            ],
             _buildOdometerCard(odoKm: odoKm, extraTripsKm: extraTripsKm),
             const SizedBox(height: 16),
             _buildIdentityCard(),
@@ -427,6 +591,241 @@ class _MotorcycleScreenState extends State<MotorcycleScreen> {
             _buildMotoProfileCard(showIntervalFields: showIntervalFields),
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _buildGarageSection(AppSettingsState settings) {
+    final garage = settings.garage;
+    final activeId = settings.activeMotorcycleId;
+
+    return Container(
+      key: const Key('motorcycle_garage_section'),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: AppColors.stormNavy,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: const Color(0xFF223C54)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'TU GARAJE (${garage.length})',
+                  style: AppTypography.badgeLabel.copyWith(
+                    color: AppColors.cyanLuminous,
+                    letterSpacing: 1.1,
+                  ),
+                ),
+              ),
+              OutlinedButton.icon(
+                key: const Key('garage_add_moto_button'),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: AppColors.cyanLuminous,
+                  side: BorderSide(
+                    color: AppColors.cyanLuminous.withValues(alpha: 0.55),
+                  ),
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 4,
+                  ),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                ),
+                icon: const Icon(Icons.add_rounded, size: 16),
+                label: const Text(
+                  'Agregar moto',
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
+                ),
+                onPressed: () => unawaited(_openAddMotorcycleSheet(settings)),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          SizedBox(
+            height: 138,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              itemCount: garage.length,
+              separatorBuilder: (_, _) => const SizedBox(width: 10),
+              itemBuilder: (_, idx) {
+                final moto = garage[idx];
+                final isActive = moto.id == activeId;
+                final yearPart = moto.modelYear != null
+                    ? ' · ${moto.modelYear}'
+                    : '';
+                return InkWell(
+                  key: ValueKey('garage_moto_card_${moto.id}'),
+                  onTap: isActive
+                      ? null
+                      : () => unawaited(_activateMoto(settings, moto)),
+                  borderRadius: BorderRadius.circular(14),
+                  child: Container(
+                    width: 230,
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: isActive
+                          ? AppColors.cardNavy
+                          : AppColors.surfaceNavy,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(
+                        color: isActive
+                            ? AppColors.cyanLuminous
+                            : const Color(0xFF223C54),
+                        width: isActive ? 1.5 : 1.0,
+                      ),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                moto.displayName,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  color: AppColors.whiteSurface,
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ),
+                            if (isActive)
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 7,
+                                  vertical: 2,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: AppColors.cyanLuminous,
+                                  borderRadius: BorderRadius.circular(6),
+                                ),
+                                child: const Text(
+                                  'Activa',
+                                  style: TextStyle(
+                                    color: Color(0xFF0B1220),
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                        const SizedBox(height: 3),
+                        Text(
+                          '${moto.brand} ${moto.modelName}$yearPart',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: AppColors.silver,
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        if (moto.hasTripperMac) ...[
+                          const SizedBox(height: 4),
+                          Row(
+                            children: [
+                              const Icon(
+                                Icons.bluetooth_connected_rounded,
+                                size: 12,
+                                color: AppColors.primaryGold,
+                              ),
+                              const SizedBox(width: 4),
+                              Expanded(
+                                child: Text(
+                                  moto.tripperMacAddress!,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    color: AppColors.primaryGold,
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                        const Spacer(),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Align(
+                                alignment: Alignment.centerLeft,
+                                child: !isActive
+                                    ? TextButton(
+                                        key: ValueKey(
+                                          'garage_activate_${moto.id}',
+                                        ),
+                                        style: TextButton.styleFrom(
+                                          foregroundColor:
+                                              AppColors.cyanLuminous,
+                                          visualDensity: VisualDensity.compact,
+                                          tapTargetSize:
+                                              MaterialTapTargetSize.shrinkWrap,
+                                          padding: EdgeInsets.zero,
+                                          minimumSize: const Size(0, 28),
+                                        ),
+                                        onPressed: () => unawaited(
+                                          _activateMoto(settings, moto),
+                                        ),
+                                        child: const Text(
+                                          'Usar esta moto',
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontSize: 11.5,
+                                            fontWeight: FontWeight.w800,
+                                          ),
+                                        ),
+                                      )
+                                    : const Text(
+                                        'Seleccionada',
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          color: Color(0xFF4CD97B),
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                              ),
+                            ),
+                            if (garage.length > 1)
+                              IconButton(
+                                key: ValueKey('garage_delete_${moto.id}'),
+                                tooltip: 'Eliminar moto',
+                                visualDensity: VisualDensity.compact,
+                                padding: EdgeInsets.zero,
+                                constraints: const BoxConstraints(
+                                  minWidth: 28,
+                                  minHeight: 28,
+                                ),
+                                icon: const Icon(
+                                  Icons.delete_outline_rounded,
+                                  size: 17,
+                                  color: AppColors.secondaryTextDark,
+                                ),
+                                onPressed: () => unawaited(
+                                  _confirmDeleteMoto(settings, moto),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -637,6 +1036,66 @@ class _MotorcycleScreenState extends State<MotorcycleScreen> {
                   style: const TextStyle(color: AppColors.whiteSurface),
                   decoration: _inputDecoration('Año', hint: 'Ej. 2027'),
                 ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  key: const Key('motorcycle_tripper_mac_field'),
+                  controller: _tripperMacCtrl,
+                  textCapitalization: TextCapitalization.characters,
+                  style: const TextStyle(color: AppColors.whiteSurface),
+                  decoration: _inputDecoration(
+                    'MAC Tripper Pod (opcional)',
+                    hint: 'Ej. 00:60:37:C8:F3:AD',
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              OutlinedButton.icon(
+                key: const Key('motorcycle_capture_mac_button'),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: AppColors.primaryGold,
+                  side: BorderSide(
+                    color: AppColors.primaryGold.withValues(alpha: 0.55),
+                  ),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 14,
+                  ),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                ),
+                icon: const Icon(Icons.bluetooth_searching_rounded, size: 16),
+                label: const Text(
+                  'Capturar',
+                  style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800),
+                ),
+                onPressed: () {
+                  final mac = _resolveConnectedTripperMac();
+                  if (mac != null) {
+                    setState(() => _tripperMacCtrl.text = mac);
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text('MAC capturada: $mac'),
+                        backgroundColor: AppColors.deepBlue,
+                      ),
+                    );
+                  } else {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text(
+                          'No hay un Tripper Pod conectado o emparejado para capturar.',
+                        ),
+                        backgroundColor: AppColors.deepBlue,
+                      ),
+                    );
+                  }
+                },
               ),
             ],
           ),
@@ -908,6 +1367,368 @@ class _MotorcycleScreenState extends State<MotorcycleScreen> {
       focusedBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(10),
         borderSide: const BorderSide(color: AppColors.cyanLuminous),
+      ),
+    );
+  }
+}
+
+/// Hoja modal para agregar una nueva motocicleta al garaje multi-moto.
+class _AddMotorcycleSheet extends StatefulWidget {
+  final MotorcycleBrandsService brandsService;
+  final String? Function() connectedMacResolver;
+
+  const _AddMotorcycleSheet({
+    required this.brandsService,
+    required this.connectedMacResolver,
+  });
+
+  @override
+  State<_AddMotorcycleSheet> createState() => _AddMotorcycleSheetState();
+}
+
+class _AddMotorcycleSheetState extends State<_AddMotorcycleSheet> {
+  static const String _otherBrandOption = '__other_brand__';
+
+  late final TextEditingController _nickCtrl;
+  late final TextEditingController _customBrandCtrl;
+  late final TextEditingController _modelCtrl;
+  late final TextEditingController _colorCtrl;
+  late final TextEditingController _yearCtrl;
+  late final TextEditingController _macCtrl;
+
+  String _selectedBrand = 'Royal Enfield';
+  bool _activateOnSave = true;
+  bool _saving = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _nickCtrl = TextEditingController();
+    _customBrandCtrl = TextEditingController();
+    _modelCtrl = TextEditingController();
+    _colorCtrl = TextEditingController();
+    _yearCtrl = TextEditingController();
+    _macCtrl = TextEditingController();
+  }
+
+  @override
+  void dispose() {
+    _nickCtrl.dispose();
+    _customBrandCtrl.dispose();
+    _modelCtrl.dispose();
+    _colorCtrl.dispose();
+    _yearCtrl.dispose();
+    _macCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    final isCustom = _selectedBrand == _otherBrandOption;
+    final rawBrand = isCustom
+        ? _customBrandCtrl.text.trim()
+        : _selectedBrand.trim();
+    final model = _modelCtrl.text.trim();
+    final nick = _nickCtrl.text.trim();
+    final color = _colorCtrl.text.trim();
+    final yearRaw = _yearCtrl.text.trim();
+    final mac = MotoProfile.normalizeMac(_macCtrl.text);
+
+    if (rawBrand.length < 2) {
+      setState(
+        () => _error = 'Selecciona una marca o escribe una nueva (mín. 2 caracteres).',
+      );
+      return;
+    }
+    if (model.isEmpty) {
+      setState(() => _error = 'Ingresa el modelo de la motocicleta.');
+      return;
+    }
+    int? parsedYear;
+    if (yearRaw.isNotEmpty) {
+      parsedYear = int.tryParse(yearRaw);
+      if (parsedYear == null || parsedYear < 1950 || parsedYear > 2100) {
+        setState(() => _error = 'Ingresa un año válido (ej. 2027).');
+        return;
+      }
+    }
+
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+
+    try {
+      final finalBrand = isCustom
+          ? await widget.brandsService.registerCustomBrand(rawBrand)
+          : rawBrand;
+      if (!mounted) return;
+
+      final isRe = finalBrand.toLowerCase().contains('royal enfield');
+      final moto = isRe
+          ? MotoProfile.royalEnfieldDefault(
+              id: '',
+              nickname: nick.isNotEmpty ? nick : null,
+              modelName: model,
+              color: color.isNotEmpty ? color : null,
+              modelYear: parsedYear,
+              tripperMacAddress: mac,
+            ).copyWith(brand: finalBrand)
+          : MotoProfile.generalDefault(
+              id: '',
+              nickname: nick.isNotEmpty ? nick : null,
+              brand: finalBrand,
+              modelName: model,
+              color: color.isNotEmpty ? color : null,
+              modelYear: parsedYear,
+              tripperMacAddress: mac,
+            );
+
+      Navigator.of(context).pop((moto: moto, activate: _activateOnSave));
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _saving = false;
+        _error = 'No se pudo registrar la moto: $e';
+      });
+    }
+  }
+
+  InputDecoration _dec(String label, {String? hint}) => InputDecoration(
+    labelText: label,
+    hintText: hint,
+    labelStyle: const TextStyle(color: AppColors.silver),
+    hintStyle: const TextStyle(color: AppColors.secondaryTextDark),
+    filled: true,
+    fillColor: AppColors.nightBlue,
+    border: OutlineInputBorder(
+      borderRadius: BorderRadius.circular(10),
+      borderSide: const BorderSide(color: Color(0xFF2B4B68)),
+    ),
+    enabledBorder: OutlineInputBorder(
+      borderRadius: BorderRadius.circular(10),
+      borderSide: const BorderSide(color: Color(0xFF2B4B68)),
+    ),
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final brandOptions = widget.brandsService.brandNames;
+    final dropdownValue =
+        (_selectedBrand == _otherBrandOption ||
+            brandOptions.contains(_selectedBrand))
+        ? _selectedBrand
+        : (brandOptions.isNotEmpty ? brandOptions.first : _otherBrandOption);
+    final bottomInset = MediaQuery.of(context).viewInsets.bottom;
+
+    return Container(
+      padding: EdgeInsets.fromLTRB(20, 18, 20, 20 + bottomInset),
+      decoration: const BoxDecoration(
+        color: AppColors.stormNavy,
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+        border: Border(top: BorderSide(color: Color(0xFF2B4B68))),
+      ),
+      child: SafeArea(
+        top: false,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text(
+                'Agregar motocicleta al garaje',
+                style: TextStyle(
+                  color: AppColors.whiteSurface,
+                  fontSize: 16.5,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                key: const Key('add_moto_nickname_field'),
+                controller: _nickCtrl,
+                style: const TextStyle(color: AppColors.whiteSurface),
+                decoration: _dec('Apodo (opcional)', hint: 'Ej. La Negra'),
+              ),
+              const SizedBox(height: 10),
+              DropdownButtonFormField<String>(
+                key: const Key('add_moto_brand_dropdown'),
+                initialValue: dropdownValue,
+                dropdownColor: AppColors.stormNavy,
+                style: const TextStyle(
+                  color: AppColors.whiteSurface,
+                  fontSize: 15,
+                ),
+                decoration: _dec('Marca'),
+                items: [
+                  for (final brand in brandOptions)
+                    DropdownMenuItem<String>(value: brand, child: Text(brand)),
+                  const DropdownMenuItem<String>(
+                    value: _otherBrandOption,
+                    child: Text(
+                      'Otra marca...',
+                      style: TextStyle(
+                        color: AppColors.cyanLuminous,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ],
+                onChanged: (v) {
+                  if (v == null) return;
+                  setState(() => _selectedBrand = v);
+                },
+              ),
+              if (dropdownValue == _otherBrandOption) ...[
+                const SizedBox(height: 10),
+                TextField(
+                  key: const Key('add_moto_custom_brand_field'),
+                  controller: _customBrandCtrl,
+                  style: const TextStyle(color: AppColors.whiteSurface),
+                  decoration: _dec(
+                    'Escribe la nueva marca',
+                    hint: 'Ej. Voge, Zontes',
+                  ),
+                ),
+              ],
+              const SizedBox(height: 10),
+              TextField(
+                key: const Key('add_moto_model_field'),
+                controller: _modelCtrl,
+                style: const TextStyle(color: AppColors.whiteSurface),
+                decoration: _dec('Modelo', hint: 'Ej. Himalayan 450, MT-03'),
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    flex: 3,
+                    child: TextField(
+                      key: const Key('add_moto_color_field'),
+                      controller: _colorCtrl,
+                      style: const TextStyle(color: AppColors.whiteSurface),
+                      decoration: _dec('Color', hint: 'Ej. Negro mate'),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    flex: 2,
+                    child: TextField(
+                      key: const Key('add_moto_year_field'),
+                      controller: _yearCtrl,
+                      keyboardType: TextInputType.number,
+                      style: const TextStyle(color: AppColors.whiteSurface),
+                      decoration: _dec('Año', hint: '2026'),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      key: const Key('add_moto_mac_field'),
+                      controller: _macCtrl,
+                      textCapitalization: TextCapitalization.characters,
+                      style: const TextStyle(color: AppColors.whiteSurface),
+                      decoration: _dec(
+                        'MAC Tripper Pod (opcional)',
+                        hint: '00:60:37:C8:F3:AD',
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  OutlinedButton(
+                    key: const Key('add_moto_capture_mac_btn'),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: AppColors.primaryGold,
+                      side: BorderSide(
+                        color: AppColors.primaryGold.withValues(alpha: 0.55),
+                      ),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 14,
+                      ),
+                    ),
+                    onPressed: () {
+                      final mac = widget.connectedMacResolver();
+                      if (mac != null) {
+                        setState(() => _macCtrl.text = mac);
+                      }
+                    },
+                    child: const Text(
+                      'Capturar',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 4),
+              Material(
+                type: MaterialType.transparency,
+                child: SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  activeThumbColor: AppColors.cyanLuminous,
+                  title: const Text(
+                    'Seleccionar como moto activa',
+                    style: TextStyle(
+                      color: AppColors.whiteSurface,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  value: _activateOnSave,
+                  onChanged: (v) => setState(() => _activateOnSave = v),
+                ),
+              ),
+              if (_error != null) ...[
+                Text(
+                  _error!,
+                  style: const TextStyle(
+                    color: Color(0xFFFF6B6B),
+                    fontSize: 12,
+                  ),
+                ),
+                const SizedBox(height: 8),
+              ],
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: AppColors.silver,
+                        side: const BorderSide(color: Color(0xFF2B4B68)),
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                      ),
+                      onPressed: () => Navigator.of(context).pop(),
+                      child: const Text('Cancelar'),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: ElevatedButton(
+                      key: const Key('add_moto_submit_button'),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: AppColors.cyanLuminous,
+                        foregroundColor: const Color(0xFF0B1220),
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                      ),
+                      onPressed: _saving ? null : _submit,
+                      child: Text(
+                        _saving ? 'Guardando...' : 'Agregar al garaje',
+                        style: const TextStyle(fontWeight: FontWeight.w800),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

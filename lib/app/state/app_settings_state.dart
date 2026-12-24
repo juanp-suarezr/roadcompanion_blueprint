@@ -1,51 +1,113 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../features/bridge/infrastructure/services/bridge_native_channel.dart';
+import '../../features/maintenance/domain/entities/moto_profile.dart';
 import '../../features/navigation/domain/services/navigation_source.dart';
 import 'app_settings_service.dart';
 
 /// Notificador de estado global para los ajustes reactivos de Road Companion.
 ///
-/// Notifica cambios inmediatamente a [MaterialApp] para que la selección de tema,
-/// fuente de navegación y datos de la motocicleta se reflejen en tiempo real.
+/// Gestiona tema, fuente de navegación y el garaje multi-moto (`garage` +
+/// `activeMotorcycleId`) con migración automática y 100 % retrocompatible desde
+/// las preferencias de moto única.
 class AppSettingsState extends ChangeNotifier {
   final AppSettingsService _service;
 
   late ThemeMode _themeMode;
-  late String _motorcycleBrand;
-  late String _motorcycleModel;
-  late String _motorcycleCustomName;
-  String? _motorcycleColor;
-  int? _motorcycleYear;
+  late List<MotoProfile> _garage;
+  late String _activeMotorcycleId;
   late SelectedNavigationSourceType _selectedNavigationSource;
+  int _idCounter = 0;
 
   AppSettingsState(this._service) {
     _themeMode = _service.loadThemeMode();
-    _motorcycleBrand = _service.loadMotorcycleBrand();
-    _motorcycleModel = _service.loadMotorcycleModel();
-    _motorcycleCustomName = _service.loadMotorcycleCustomName();
-    _motorcycleColor = _service.loadMotorcycleColor();
-    _motorcycleYear = _service.loadMotorcycleYear();
     _selectedNavigationSource = _service.loadSelectedNavigationSource();
+
+    final loadedGarage = _service.loadGarage();
+    if (loadedGarage.isNotEmpty) {
+      _garage = List<MotoProfile>.from(loadedGarage);
+      final savedActiveId = _service.loadActiveMotorcycleId();
+      if (savedActiveId != null &&
+          _garage.any((moto) => moto.id == savedActiveId)) {
+        _activeMotorcycleId = savedActiveId;
+      } else {
+        _activeMotorcycleId = _garage.first.id;
+      }
+    } else {
+      // Migración automática 100 % retrocompatible desde moto única legada
+      final legacyBrand = _service.loadMotorcycleBrand();
+      final legacyModel = _service.loadMotorcycleModel();
+      final legacyCustomName = _service.loadMotorcycleCustomName();
+      final legacyColor = _service.loadMotorcycleColor();
+      final legacyYear = _service.loadMotorcycleYear();
+      final isRoyalEnfield = legacyBrand.toLowerCase().contains(
+        'royal enfield',
+      );
+
+      final migrated = isRoyalEnfield
+          ? MotoProfile.royalEnfieldDefault(
+              id: MotoProfile.defaultPrimaryId,
+              nickname: legacyCustomName,
+              modelName: legacyModel,
+              color: legacyColor,
+              modelYear: legacyYear,
+            ).copyWith(brand: legacyBrand)
+          : MotoProfile.generalDefault(
+              id: MotoProfile.defaultPrimaryId,
+              nickname: legacyCustomName,
+              brand: legacyBrand,
+              modelName: legacyModel,
+              color: legacyColor,
+              modelYear: legacyYear,
+            );
+
+      _garage = [migrated];
+      _activeMotorcycleId = migrated.id;
+      unawaited(_persistGarageAndActive());
+    }
   }
 
   /// Modo de tema actual de la aplicación.
   ThemeMode get themeMode => _themeMode;
 
-  /// Marca registrada de la motocicleta.
-  String get motorcycleBrand => _motorcycleBrand;
+  /// Lista inmutable de todas las motocicletas registradas en el garaje.
+  List<MotoProfile> get garage => List<MotoProfile>.unmodifiable(_garage);
 
-  /// Modelo de la motocicleta.
-  String get motorcycleModel => _motorcycleModel;
+  /// ID de la motocicleta seleccionada actualmente.
+  String get activeMotorcycleId => _activeMotorcycleId;
 
-  /// Nombre personalizado o apodo de la motocicleta (ej. "StormBlue").
-  String get motorcycleCustomName => _motorcycleCustomName;
+  /// Motocicleta activa actual (siempre válida).
+  MotoProfile get activeMotorcycle {
+    for (final moto in _garage) {
+      if (moto.id == _activeMotorcycleId) return moto;
+    }
+    return _garage.first;
+  }
 
-  /// Color opcional de la motocicleta (ej. "Stellar Blue").
-  String? get motorcycleColor => _motorcycleColor;
+  /// Alias de compatibilidad hacia la motocicleta activa.
+  MotoProfile get motoProfile => activeMotorcycle;
 
-  /// Año opcional del modelo de la motocicleta (ej. 2027).
-  int? get motorcycleYear => _motorcycleYear;
+  /// Etiqueta corta de la moto activa (ej. `StormBlue · Meteor 350`).
+  String get activeMotorcycleLabel => activeMotorcycle.shortLabel;
+
+  /// Marca registrada de la motocicleta activa.
+  String get motorcycleBrand => activeMotorcycle.brand;
+
+  /// Modelo de la motocicleta activa.
+  String get motorcycleModel => activeMotorcycle.modelName;
+
+  /// Nombre personalizado o apodo de la motocicleta activa (ej. "StormBlue").
+  String get motorcycleCustomName => activeMotorcycle.displayName;
+
+  /// Color opcional de la motocicleta activa (ej. "Stellar Blue").
+  String? get motorcycleColor => activeMotorcycle.color;
+
+  /// Año opcional del modelo de la motocicleta activa (ej. 2027).
+  int? get motorcycleYear => activeMotorcycle.modelYear;
+
+  /// Dirección MAC opcional del Tripper Pod vinculado a la moto activa.
+  String? get motorcycleTripperMac => activeMotorcycle.tripperMacAddress;
 
   /// Fuente de navegación principal seleccionada (Waze, Google Maps o Interna).
   SelectedNavigationSourceType get selectedNavigationSource =>
@@ -70,37 +132,184 @@ class AppSettingsState extends ChangeNotifier {
     _service.saveThemeMode(mode);
   }
 
-  /// Actualiza y persiste el perfil de la motocicleta.
+  /// Agrega una nueva motocicleta al garaje (genera un ID único si falta o colisiona).
+  Future<MotoProfile> addMotorcycle(
+    MotoProfile moto, {
+    bool setActive = false,
+  }) async {
+    var candidateId = moto.id.trim();
+    if (candidateId.isEmpty || _garage.any((m) => m.id == candidateId)) {
+      _idCounter += 1;
+      candidateId =
+          'moto_${DateTime.now().microsecondsSinceEpoch}_$_idCounter';
+    }
+
+    final normalizedMac = MotoProfile.normalizeMac(moto.tripperMacAddress);
+    if (normalizedMac != null) {
+      _clearDuplicateMac(normalizedMac, exceptMotoId: candidateId);
+    }
+
+    final created = moto.copyWith(
+      id: candidateId,
+      tripperMacAddress: normalizedMac,
+    );
+    _garage.add(created);
+    if (setActive) {
+      _activeMotorcycleId = created.id;
+    }
+
+    notifyListeners();
+    await _persistGarageAndActive();
+    return created;
+  }
+
+  /// Actualiza una motocicleta existente por su `id`.
+  Future<void> updateMotorcycle(MotoProfile updated) async {
+    final idx = _garage.indexWhere((m) => m.id == updated.id);
+    if (idx < 0) return;
+
+    final normalizedMac = MotoProfile.normalizeMac(updated.tripperMacAddress);
+    if (normalizedMac != null) {
+      _clearDuplicateMac(normalizedMac, exceptMotoId: updated.id);
+    }
+
+    _garage[idx] = updated.copyWith(tripperMacAddress: normalizedMac);
+    notifyListeners();
+    await _persistGarageAndActive();
+  }
+
+  /// Elimina una motocicleta por `id`. Impide borrar la última moto del garaje.
+  Future<bool> removeMotorcycle(String id) async {
+    if (_garage.length <= 1) return false;
+    final idx = _garage.indexWhere((m) => m.id == id);
+    if (idx < 0) return false;
+
+    _garage.removeAt(idx);
+    if (_activeMotorcycleId == id) {
+      _activeMotorcycleId = _garage.first.id;
+    }
+
+    notifyListeners();
+    await _persistGarageAndActive();
+    return true;
+  }
+
+  /// Selecciona la motocicleta activa del garaje por su `id`.
+  Future<bool> setActiveMotorcycle(String id) async {
+    if (!_garage.any((m) => m.id == id)) return false;
+    if (_activeMotorcycleId == id) return true;
+
+    _activeMotorcycleId = id;
+    notifyListeners();
+    await _persistGarageAndActive();
+    return true;
+  }
+
+  /// Busca una motocicleta vinculada a [mac] (`tripperMacAddress`) y, si existe,
+  /// la activa automáticamente para rodar con ella.
+  Future<MotoProfile?> selectMotorcycleByTripperMac(String mac) async {
+    final normalized = MotoProfile.normalizeMac(mac);
+    if (normalized == null) return null;
+
+    for (final moto in _garage) {
+      if (MotoProfile.normalizeMac(moto.tripperMacAddress) == normalized) {
+        await setActiveMotorcycle(moto.id);
+        return moto;
+      }
+    }
+    return null;
+  }
+
+  /// Actualiza y persiste la ficha de la motocicleta **activa** (retrocompatible).
   void updateMotorcycleProfile({
     String? brand,
     String? model,
     String? customName,
     String? color,
     int? modelYear,
+    bool clearModelYear = false,
+    String? tripperMacAddress,
+    bool clearTripperMac = false,
+    MotoBrandPreset? brandPreset,
+    bool? hasFirstService,
+    double? firstServiceKm,
+    double? recurringServiceIntervalKm,
+    double? chainIntervalKm,
   }) {
-    final newBrand = brand?.trim() ?? _motorcycleBrand;
-    final newModel = model?.trim() ?? _motorcycleModel;
-    final newCustomName = customName?.trim() ?? _motorcycleCustomName;
+    final current = activeMotorcycle;
+    final newBrand = brand?.trim() ?? current.brand;
+    final newModel = model?.trim() ?? current.modelName;
+    final newCustomName = customName?.trim() ?? current.displayName;
 
-    _motorcycleBrand = newBrand.isNotEmpty ? newBrand : 'Motocicleta';
-    _motorcycleModel = newModel.isNotEmpty ? newModel : 'Personalizada';
-    _motorcycleCustomName = newCustomName.isNotEmpty
+    final resolvedBrand = newBrand.isNotEmpty ? newBrand : 'Motocicleta';
+    final resolvedModel = newModel.isNotEmpty ? newModel : 'Personalizada';
+    final resolvedNick = newCustomName.isNotEmpty
         ? newCustomName
         : 'Road Companion';
-    if (color != null) {
-      _motorcycleColor = color.trim().isEmpty ? null : color.trim();
+
+    final resolvedColor = color != null
+        ? (color.trim().isEmpty ? null : color.trim())
+        : current.color;
+
+    int? resolvedYear = current.modelYear;
+    if (clearModelYear) {
+      resolvedYear = null;
+    } else if (modelYear != null && modelYear >= 1950 && modelYear <= 2100) {
+      resolvedYear = modelYear;
     }
-    if (modelYear != null && modelYear >= 1950 && modelYear <= 2100) {
-      _motorcycleYear = modelYear;
+
+    String? resolvedMac = current.tripperMacAddress;
+    if (clearTripperMac) {
+      resolvedMac = null;
+    } else if (tripperMacAddress != null) {
+      resolvedMac = MotoProfile.normalizeMac(tripperMacAddress);
+    }
+
+    if (resolvedMac != null) {
+      _clearDuplicateMac(resolvedMac, exceptMotoId: current.id);
+    }
+
+    final idx = _garage.indexWhere((m) => m.id == current.id);
+    if (idx >= 0) {
+      _garage[idx] = current.copyWith(
+        nickname: resolvedNick,
+        brand: resolvedBrand,
+        modelName: resolvedModel,
+        color: resolvedColor,
+        modelYear: resolvedYear,
+        tripperMacAddress: resolvedMac,
+        brandPreset: brandPreset,
+        hasFirstService: hasFirstService,
+        firstServiceKm: firstServiceKm,
+        recurringServiceIntervalKm: recurringServiceIntervalKm,
+        chainIntervalKm: chainIntervalKm,
+      );
     }
 
     notifyListeners();
-    _service.saveMotorcycleProfile(
-      brand: _motorcycleBrand,
-      model: _motorcycleModel,
-      customName: _motorcycleCustomName,
-      color: color != null ? (_motorcycleColor ?? '') : null,
-      modelYear: _motorcycleYear,
+    unawaited(_persistGarageAndActive());
+  }
+
+  void _clearDuplicateMac(String normalizedMac, {required String exceptMotoId}) {
+    for (int i = 0; i < _garage.length; i++) {
+      final moto = _garage[i];
+      if (moto.id != exceptMotoId &&
+          MotoProfile.normalizeMac(moto.tripperMacAddress) == normalizedMac) {
+        _garage[i] = moto.copyWith(tripperMacAddress: null);
+      }
+    }
+  }
+
+  Future<void> _persistGarageAndActive() async {
+    final active = activeMotorcycle;
+    await _service.saveGarage(_garage);
+    await _service.saveActiveMotorcycleId(active.id);
+    await _service.saveMotorcycleProfile(
+      brand: active.brand,
+      model: active.modelName,
+      customName: active.displayName,
+      color: active.color ?? '',
+      modelYear: active.modelYear,
     );
   }
 }
@@ -125,12 +334,12 @@ class AppSettingsScope extends InheritedNotifier<AppSettingsState> {
     return scope!.notifier!;
   }
 
-  /// Obtiene la instancia de [AppSettingsState] más cercana o `null` si no existe en el árbol.
+  /// Obtiene la instancia de [AppSettingsState] más cercana o `null` si no existe en el árbol,
+  /// suscribiendo el widget a cambios reactivos.
   static AppSettingsState? maybeOf(BuildContext context) {
-    final element = context
-        .getElementForInheritedWidgetOfExactType<AppSettingsScope>();
-    final scope = element?.widget as AppSettingsScope?;
-    return scope?.notifier;
+    return context
+        .dependOnInheritedWidgetOfExactType<AppSettingsScope>()
+        ?.notifier;
   }
 
   /// Obtiene la instancia de [AppSettingsState] sin suscribirse a reconstrucciones.

@@ -186,9 +186,14 @@ void main() {
             durationSeconds: 9000,
             mode: TripRecordingMode.guidedBridge,
             hadExternalNavigation: true,
-            pointCount: 190,
+            pointCount: 51,
             estimatedAvgSpeedKmh: 49.6,
             title: 'Ruta al Peñol',
+            receivedPointCount: 54,
+            discardedByAccuracyCount: 2,
+            discardedBySpeedCount: 0,
+            discardedByMinMoveCount: 1,
+            streamRecoveryCount: 1,
           ),
         );
 
@@ -239,7 +244,28 @@ void main() {
         expect(find.text('142.5 km'), findsOneWidget);
         expect(find.text('HISTORIAL DE VIAJES · 2'), findsOneWidget);
 
-        // Desplazar hasta la lista de viajes y verificar badge Récord
+        // Verificar contraste alto (#0B1220) en los chips seleccionados (cian y dorado)
+        final selectedPeriodChip = tester.widget<ChoiceChip>(
+          find.byKey(const ValueKey('trips_period_all')),
+        );
+        expect(selectedPeriodChip.selected, isTrue);
+        expect(selectedPeriodChip.checkmarkColor, equals(const Color(0xFF0B1220)));
+        expect(
+          selectedPeriodChip.labelStyle?.color,
+          equals(const Color(0xFF0B1220)),
+        );
+
+        final selectedSortChip = tester.widget<ChoiceChip>(
+          find.byKey(const ValueKey('trips_sort_recent')),
+        );
+        expect(selectedSortChip.selected, isTrue);
+        expect(selectedSortChip.checkmarkColor, equals(const Color(0xFF0B1220)));
+        expect(
+          selectedSortChip.labelStyle?.color,
+          equals(const Color(0xFF0B1220)),
+        );
+
+        // Desplazar hasta la lista de viajes y verificar badge Récord + diagnóstico GPS discreto
         await tester.scrollUntilVisible(
           find.text('Ruta al Peñol'),
           300,
@@ -247,6 +273,12 @@ void main() {
         );
         expect(find.text('Ruta al Peñol'), findsOneWidget);
         expect(find.text('Récord'), findsOneWidget);
+        expect(
+          find.text(
+            'GPS: 54 rec · 51 ok · desc 2 prec / 0 vel / 1 mov · 1 recup.',
+          ),
+          findsOneWidget,
+        );
         expect(find.text('Rodada de la mañana'), findsOneWidget);
 
         // Filtrar últimos 7 días -> solo trip_recent (22 dic)

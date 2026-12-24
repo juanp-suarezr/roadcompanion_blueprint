@@ -8,6 +8,7 @@ import '../features/entitlements/domain/entities/feature_key.dart';
 import '../features/entitlements/domain/services/entitlement_service.dart';
 import '../features/fuel_tracker/domain/services/trip_distance_tracker.dart';
 import '../features/home/presentation/home_screen.dart';
+import '../features/maintenance/domain/services/maintenance_service.dart';
 import '../features/navigation/infrastructure/services/navigation_instruction_bridge.dart';
 import '../features/navigation/infrastructure/services/tripper_reconnection_coordinator.dart';
 import '../features/navigation/presentation/state/imported_route_state.dart';
@@ -32,6 +33,7 @@ typedef EstelaApp = RoadCompanionApp;
 
 class _RoadCompanionAppState extends State<RoadCompanionApp> {
   late final ImportedRouteState _routeState;
+  String? _lastAutoSelectedTripperMac;
 
   @override
   void initState() {
@@ -43,6 +45,16 @@ class _RoadCompanionAppState extends State<RoadCompanionApp> {
       // Tolerar ausencia de canal nativo o fallos no fatales al iniciar el puente global
     }
     try {
+      TripDistanceTracker.instance.setActiveMotorcycleProvider(() {
+        final active = widget.settings.activeMotorcycle;
+        return ActiveMotorcycleSnapshot(
+          id: active.id,
+          name: active.shortLabel,
+        );
+      });
+      TripperReconnectionCoordinator.instance.addListener(
+        _onTripperConnectionUpdated,
+      );
       EntitlementService.instance.addListener(_syncAutoReconnectEntitlement);
       unawaited(_initializeEntitlementsAndReconnection());
     } catch (_) {
@@ -55,11 +67,47 @@ class _RoadCompanionAppState extends State<RoadCompanionApp> {
       await EntitlementService.instance.initialize();
       await TripperReconnectionCoordinator.instance.initialize();
       _syncAutoReconnectEntitlement();
+      _onTripperConnectionUpdated();
       await TripDistanceTracker.instance.initialize();
       unawaited(SyncService.instance.initialize());
     } catch (_) {
       // Tolerar entornos de prueba sin almacenamiento o plataforma nativa
     }
+  }
+
+  void _onTripperConnectionUpdated() {
+    try {
+      final coordinator = TripperReconnectionCoordinator.instance;
+      if (!coordinator.isConnected) {
+        _lastAutoSelectedTripperMac = null;
+        return;
+      }
+      final connectedMac =
+          coordinator.bleService.connectedDevice?.id ??
+          coordinator.primaryDevice?.deviceId;
+      final normalized = connectedMac?.trim().toUpperCase();
+      if (normalized == null ||
+          normalized.isEmpty ||
+          normalized == _lastAutoSelectedTripperMac) {
+        return;
+      }
+      _lastAutoSelectedTripperMac = normalized;
+      unawaited(_autoSelectMotorcycleByMac(normalized));
+    } catch (_) {}
+  }
+
+  Future<void> _autoSelectMotorcycleByMac(String mac) async {
+    try {
+      final matched = await widget.settings.selectMotorcycleByTripperMac(mac);
+      if (matched == null) return;
+      TripDistanceTracker.instance.updateActiveTripMotorcycle(
+        matched.id,
+        matched.shortLabel,
+      );
+      if (MaintenanceService.instance.isInitialized) {
+        await MaintenanceService.instance.updateMotoProfile(matched);
+      }
+    } catch (_) {}
   }
 
   void _syncAutoReconnectEntitlement() {
@@ -73,6 +121,9 @@ class _RoadCompanionAppState extends State<RoadCompanionApp> {
   void dispose() {
     try {
       EntitlementService.instance.removeListener(_syncAutoReconnectEntitlement);
+      TripperReconnectionCoordinator.instance.removeListener(
+        _onTripperConnectionUpdated,
+      );
     } catch (_) {}
     if (widget.routeState == null) {
       _routeState.dispose();

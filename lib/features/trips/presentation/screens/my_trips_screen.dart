@@ -1,11 +1,15 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 
+import '../../../../app/state/app_settings_state.dart';
 import '../../../../app/theme/app_colors.dart';
 import '../../../../app/theme/app_typography.dart';
 import '../../../entitlements/presentation/screens/estela_pro_paywall_screen.dart';
 import '../../../fuel_tracker/domain/entities/trip_session.dart';
 import '../../../fuel_tracker/domain/services/trip_distance_tracker.dart';
+import '../../../maintenance/domain/entities/moto_profile.dart';
+import '../../../maintenance/domain/services/maintenance_service.dart';
+import '../../../settings/presentation/motorcycle_screen.dart';
 import '../../domain/services/trip_stats_calculator.dart';
 
 /// Pantalla **Mis viajes**: bitácora real de recorridos GPS registrados por
@@ -146,8 +150,126 @@ class _MyTripsScreenState extends State<MyTripsScreen> {
     );
   }
 
+  Future<void> _showQuickMotoSwitcher(AppSettingsState settings) async {
+    final selected = await showModalBottomSheet<MotoProfile>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) {
+        final garage = settings.garage;
+        final activeId = settings.activeMotorcycleId;
+        return Container(
+          padding: const EdgeInsets.fromLTRB(20, 18, 20, 24),
+          decoration: const BoxDecoration(
+            color: AppColors.stormNavy,
+            borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+            border: Border(top: BorderSide(color: Color(0xFF2B4B68))),
+          ),
+          child: SafeArea(
+            top: false,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text(
+                  '¿Con qué moto vas a rodar?',
+                  style: TextStyle(
+                    color: AppColors.whiteSurface,
+                    fontSize: 16.5,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                const Text(
+                  'El próximo viaje GPS quedará asociado a la motocicleta seleccionada.',
+                  style: TextStyle(color: AppColors.silver, fontSize: 12),
+                ),
+                const SizedBox(height: 12),
+                for (final moto in garage) ...[
+                  Material(
+                    color: moto.id == activeId
+                        ? AppColors.cardNavy
+                        : AppColors.surfaceNavy,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      side: BorderSide(
+                        color: moto.id == activeId
+                            ? AppColors.cyanLuminous
+                            : const Color(0xFF223C54),
+                      ),
+                    ),
+                    clipBehavior: Clip.antiAlias,
+                    child: ListTile(
+                      key: ValueKey('quick_switch_moto_${moto.id}'),
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 2,
+                      ),
+                      leading: Icon(
+                        Icons.two_wheeler_rounded,
+                        color: moto.id == activeId
+                            ? AppColors.cyanLuminous
+                            : AppColors.silver,
+                      ),
+                      title: Text(
+                        moto.shortLabel,
+                        style: const TextStyle(
+                          color: AppColors.whiteSurface,
+                          fontSize: 14,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      subtitle: Text(
+                        moto.hasTripperMac
+                            ? 'Tripper MAC: ${moto.tripperMacAddress}'
+                            : moto.brand,
+                        style: const TextStyle(
+                          color: AppColors.silver,
+                          fontSize: 11.5,
+                        ),
+                      ),
+                      trailing: moto.id == activeId
+                          ? const Icon(
+                              Icons.check_circle_rounded,
+                              color: AppColors.cyanLuminous,
+                            )
+                          : null,
+                      onTap: () => Navigator.of(ctx).pop(moto),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                ],
+                TextButton.icon(
+                  onPressed: () {
+                    Navigator.of(ctx).pop();
+                    Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => const MotorcycleScreen(),
+                      ),
+                    );
+                  },
+                  icon: const Icon(Icons.garage_outlined, size: 18),
+                  label: const Text('Gestionar garaje'),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+
+    if (selected == null || !mounted) return;
+    await settings.setActiveMotorcycle(selected.id);
+    if (MaintenanceService.instance.isInitialized) {
+      await MaintenanceService.instance.updateMotoProfile(selected);
+    }
+    if (_tracker.isRecording) {
+      _tracker.updateActiveTripMotorcycle(selected.id, selected.shortLabel);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
+    final settings = AppSettingsScope.maybeOf(context);
     final activeId = _tracker.isRecording ? _tracker.activeTripId : null;
     final now = _now;
     final realTrips = TripStatsCalculator.completedRealTrips(
@@ -193,6 +315,10 @@ class _MyTripsScreenState extends State<MyTripsScreen> {
             key: const Key('my_trips_list'),
             padding: const EdgeInsets.fromLTRB(16, 14, 16, 28),
             children: [
+              if (settings != null) ...[
+                _buildActiveMotorcycleBar(settings),
+                const SizedBox(height: 12),
+              ],
               // 1. Tarjeta de perfil de piloto + progreso de nivel + 4 métricas clave
               _buildRiderStatsCard(stats),
               const SizedBox(height: 12),
@@ -259,6 +385,82 @@ class _MyTripsScreenState extends State<MyTripsScreen> {
             ],
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _buildActiveMotorcycleBar(AppSettingsState settings) {
+    final active = settings.activeMotorcycle;
+    final garageCount = settings.garage.length;
+
+    return Container(
+      key: const Key('my_trips_active_moto_bar'),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        color: AppColors.surfaceNavy,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: AppColors.cyanLuminous.withValues(alpha: 0.35),
+        ),
+      ),
+      child: Row(
+        children: [
+          const Icon(
+            Icons.two_wheeler_rounded,
+            color: AppColors.cyanLuminous,
+            size: 20,
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  garageCount > 1
+                      ? 'MOTO ACTIVA ($garageCount en garaje)'
+                      : 'MOTO ACTIVA',
+                  style: const TextStyle(
+                    color: AppColors.secondaryTextDark,
+                    fontSize: 10,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 0.8,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  active.shortLabel,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: AppColors.whiteSurface,
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          OutlinedButton(
+            key: const Key('my_trips_switch_moto_button'),
+            style: OutlinedButton.styleFrom(
+              foregroundColor: AppColors.cyanLuminous,
+              side: BorderSide(
+                color: AppColors.cyanLuminous.withValues(alpha: 0.55),
+              ),
+              visualDensity: VisualDensity.compact,
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(10),
+              ),
+            ),
+            onPressed: () => unawaited(_showQuickMotoSwitcher(settings)),
+            child: Text(
+              garageCount > 1 ? 'Cambiar' : 'Garaje',
+              style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -496,6 +698,14 @@ class _MyTripsScreenState extends State<MyTripsScreen> {
     }
 
     if (_tracker.isRecording) {
+      final liveDiag = _formatDiagnosticLine(
+        received: _tracker.receivedPointCount,
+        accepted: _tracker.acceptedPointCount,
+        discAcc: _tracker.discardedByAccuracyCount,
+        discSpeed: _tracker.discardedBySpeedCount,
+        discMove: _tracker.discardedByMinMoveCount,
+        recoveries: _tracker.streamRecoveryCount,
+      );
       return Container(
         key: const Key('my_trips_live_card'),
         padding: const EdgeInsets.all(14),
@@ -533,6 +743,15 @@ class _MyTripsScreenState extends State<MyTripsScreen> {
                       color: AppColors.whiteSurface,
                       fontSize: 13.5,
                       fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    liveDiag,
+                    style: const TextStyle(
+                      color: AppColors.silver,
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w600,
                     ),
                   ),
                 ],
@@ -764,6 +983,8 @@ class _MyTripsScreenState extends State<MyTripsScreen> {
   }
 
   Widget _buildFiltersBar() {
+    const selectedChipTextColor = Color(0xFF0B1220);
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -777,16 +998,25 @@ class _MyTripsScreenState extends State<MyTripsScreen> {
                   label: Text(
                     period.label,
                     style: TextStyle(
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w700,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w800,
                       color: _periodFilter == period
-                          ? AppColors.nightBlue
+                          ? selectedChipTextColor
                           : AppColors.whiteSurface,
                     ),
                   ),
+                  labelStyle: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w800,
+                    color: _periodFilter == period
+                        ? selectedChipTextColor
+                        : AppColors.whiteSurface,
+                  ),
+                  checkmarkColor: selectedChipTextColor,
+                  surfaceTintColor: Colors.transparent,
                   selected: _periodFilter == period,
                   selectedColor: AppColors.cyanLuminous,
-                  backgroundColor: AppColors.stormNavy,
+                  backgroundColor: AppColors.surfaceNavy,
                   side: BorderSide(
                     color: _periodFilter == period
                         ? AppColors.cyanLuminous
@@ -819,16 +1049,25 @@ class _MyTripsScreenState extends State<MyTripsScreen> {
                   label: Text(
                     order.label,
                     style: TextStyle(
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w700,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w800,
                       color: _sortOrder == order
-                          ? AppColors.nightBlue
-                          : AppColors.silver,
+                          ? selectedChipTextColor
+                          : AppColors.whiteSurface,
                     ),
                   ),
+                  labelStyle: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w800,
+                    color: _sortOrder == order
+                        ? selectedChipTextColor
+                        : AppColors.whiteSurface,
+                  ),
+                  checkmarkColor: selectedChipTextColor,
+                  surfaceTintColor: Colors.transparent,
                   selected: _sortOrder == order,
                   selectedColor: AppColors.primaryGold,
-                  backgroundColor: AppColors.stormNavy,
+                  backgroundColor: AppColors.surfaceNavy,
                   side: BorderSide(
                     color: _sortOrder == order
                         ? AppColors.primaryGold
@@ -982,6 +1221,38 @@ class _MyTripsScreenState extends State<MyTripsScreen> {
                     ),
                   ),
                 ),
+                if (trip.motorcycleName != null &&
+                    trip.motorcycleName!.isNotEmpty)
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 3,
+                    ),
+                    decoration: BoxDecoration(
+                      color: AppColors.surfaceNavy,
+                      borderRadius: BorderRadius.circular(6),
+                      border: Border.all(color: const Color(0xFF2B4B68)),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(
+                          Icons.two_wheeler_rounded,
+                          size: 12,
+                          color: AppColors.silver,
+                        ),
+                        const SizedBox(width: 4),
+                        Text(
+                          trip.motorcycleName!,
+                          style: const TextStyle(
+                            color: AppColors.silver,
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
                 if (isLongestRecord)
                   Container(
                     padding: const EdgeInsets.symmetric(
@@ -1042,10 +1313,41 @@ class _MyTripsScreenState extends State<MyTripsScreen> {
                 ),
               ),
             ],
+            if (trip.hasDiagnosticStats) ...[
+              const SizedBox(height: 8),
+              Text(
+                _formatDiagnosticLine(
+                  received: trip.receivedPointCount ?? trip.pointCount,
+                  accepted: trip.pointCount,
+                  discAcc: trip.discardedByAccuracyCount ?? 0,
+                  discSpeed: trip.discardedBySpeedCount ?? 0,
+                  discMove: trip.discardedByMinMoveCount ?? 0,
+                  recoveries: trip.streamRecoveryCount ?? 0,
+                ),
+                key: ValueKey('trip_diag_${trip.id}'),
+                style: const TextStyle(
+                  color: AppColors.secondaryTextDark,
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
           ],
         ),
       ),
     );
+  }
+
+  String _formatDiagnosticLine({
+    required int received,
+    required int accepted,
+    required int discAcc,
+    required int discSpeed,
+    required int discMove,
+    required int recoveries,
+  }) {
+    final recupPart = recoveries > 0 ? ' · $recoveries recup.' : '';
+    return 'GPS: $received rec · $accepted ok · desc $discAcc prec / $discSpeed vel / $discMove mov$recupPart';
   }
 
   Widget _buildInlineMetric(IconData icon, String text) {

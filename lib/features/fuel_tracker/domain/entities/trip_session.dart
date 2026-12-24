@@ -74,6 +74,13 @@ class TripSession {
   final double? odometerEndKm;
   final String? title;
   final String? notes;
+  final String? motorcycleId;
+  final String? motorcycleName;
+  final int? receivedPointCount;
+  final int? discardedByAccuracyCount;
+  final int? discardedBySpeedCount;
+  final int? discardedByMinMoveCount;
+  final int? streamRecoveryCount;
 
   const TripSession({
     required this.id,
@@ -89,7 +96,16 @@ class TripSession {
     this.odometerEndKm,
     this.title,
     this.notes,
+    this.motorcycleId,
+    this.motorcycleName,
+    this.receivedPointCount,
+    this.discardedByAccuracyCount,
+    this.discardedBySpeedCount,
+    this.discardedByMinMoveCount,
+    this.streamRecoveryCount,
   });
+
+  bool get hasDiagnosticStats => receivedPointCount != null;
 
   /// Título legible para mostrar en el historial de Mis viajes.
   String get displayTitle {
@@ -120,6 +136,13 @@ class TripSession {
     bool clearTitle = false,
     String? notes,
     bool clearNotes = false,
+    String? motorcycleId,
+    String? motorcycleName,
+    int? receivedPointCount,
+    int? discardedByAccuracyCount,
+    int? discardedBySpeedCount,
+    int? discardedByMinMoveCount,
+    int? streamRecoveryCount,
   }) {
     return TripSession(
       id: id ?? this.id,
@@ -140,6 +163,16 @@ class TripSession {
           : (odometerEndKm ?? this.odometerEndKm),
       title: clearTitle ? null : (title ?? this.title),
       notes: clearNotes ? null : (notes ?? this.notes),
+      motorcycleId: motorcycleId ?? this.motorcycleId,
+      motorcycleName: motorcycleName ?? this.motorcycleName,
+      receivedPointCount: receivedPointCount ?? this.receivedPointCount,
+      discardedByAccuracyCount:
+          discardedByAccuracyCount ?? this.discardedByAccuracyCount,
+      discardedBySpeedCount:
+          discardedBySpeedCount ?? this.discardedBySpeedCount,
+      discardedByMinMoveCount:
+          discardedByMinMoveCount ?? this.discardedByMinMoveCount,
+      streamRecoveryCount: streamRecoveryCount ?? this.streamRecoveryCount,
     );
   }
 
@@ -157,6 +190,16 @@ class TripSession {
     'odometerEndKm': odometerEndKm,
     if (title != null) 'title': title,
     if (notes != null) 'notes': notes,
+    if (motorcycleId != null) 'motorcycleId': motorcycleId,
+    if (motorcycleName != null) 'motorcycleName': motorcycleName,
+    if (receivedPointCount != null) 'receivedPointCount': receivedPointCount,
+    if (discardedByAccuracyCount != null)
+      'discardedByAccuracyCount': discardedByAccuracyCount,
+    if (discardedBySpeedCount != null)
+      'discardedBySpeedCount': discardedBySpeedCount,
+    if (discardedByMinMoveCount != null)
+      'discardedByMinMoveCount': discardedByMinMoveCount,
+    if (streamRecoveryCount != null) 'streamRecoveryCount': streamRecoveryCount,
   };
 
   factory TripSession.fromJson(Map<String, dynamic> json) {
@@ -164,6 +207,10 @@ class TripSession {
     final endedRaw = json['endedAt'] as String?;
     final titleRaw = (json['title'] as String?)?.trim();
     final notesRaw = (json['notes'] as String?)?.trim();
+    final motoIdRaw =
+        (json['motorcycleId'] ?? json['motorcycle_id']) as String?;
+    final motoNameRaw =
+        (json['motorcycleName'] ?? json['motorcycle_name']) as String?;
     return TripSession(
       id: (json['id'] as String?) ?? '',
       startedAt:
@@ -181,6 +228,19 @@ class TripSession {
       odometerEndKm: (json['odometerEndKm'] as num?)?.toDouble(),
       title: (titleRaw != null && titleRaw.isNotEmpty) ? titleRaw : null,
       notes: (notesRaw != null && notesRaw.isNotEmpty) ? notesRaw : null,
+      motorcycleId: (motoIdRaw != null && motoIdRaw.trim().isNotEmpty)
+          ? motoIdRaw.trim()
+          : null,
+      motorcycleName: (motoNameRaw != null && motoNameRaw.trim().isNotEmpty)
+          ? motoNameRaw.trim()
+          : null,
+      receivedPointCount: (json['receivedPointCount'] as num?)?.toInt(),
+      discardedByAccuracyCount:
+          (json['discardedByAccuracyCount'] as num?)?.toInt(),
+      discardedBySpeedCount: (json['discardedBySpeedCount'] as num?)?.toInt(),
+      discardedByMinMoveCount:
+          (json['discardedByMinMoveCount'] as num?)?.toInt(),
+      streamRecoveryCount: (json['streamRecoveryCount'] as num?)?.toInt(),
     );
   }
 
@@ -200,11 +260,18 @@ class TripSession {
         other.odometerStartKm == odometerStartKm &&
         other.odometerEndKm == odometerEndKm &&
         other.title == title &&
-        other.notes == notes;
+        other.notes == notes &&
+        other.motorcycleId == motorcycleId &&
+        other.motorcycleName == motorcycleName &&
+        other.receivedPointCount == receivedPointCount &&
+        other.discardedByAccuracyCount == discardedByAccuracyCount &&
+        other.discardedBySpeedCount == discardedBySpeedCount &&
+        other.discardedByMinMoveCount == discardedByMinMoveCount &&
+        other.streamRecoveryCount == streamRecoveryCount;
   }
 
   @override
-  int get hashCode => Object.hash(
+  int get hashCode => Object.hashAll([
     id,
     startedAt,
     endedAt,
@@ -218,5 +285,12 @@ class TripSession {
     odometerEndKm,
     title,
     notes,
-  );
+    motorcycleId,
+    motorcycleName,
+    receivedPointCount,
+    discardedByAccuracyCount,
+    discardedBySpeedCount,
+    discardedByMinMoveCount,
+    streamRecoveryCount,
+  ]);
 }

@@ -473,3 +473,98 @@ Provee departamentos y municipios oficiales DANE DIVIPOLA para filtros en cascad
   ]
 }
 ```
+
+---
+
+## 9. `GET /api/ranking` y `POST /api/ranking/sync` (Ranking Comunitario v2)
+
+Permite consultar el ranking comunitario por kilómetros acumulados (`total_km`), viaje récord (`longest_trip_km`) o desempeño mensual (`month_km`), con alcance `global`, por `department` o por `municipality` (DIVIPOLA).
+
+### `GET /api/ranking` — Query params opcionales
+- `scope`: `global` *(default)* | `department` | `municipality`
+- `department_code`: código DIVIPOLA de 2 dígitos (obligatorio si `scope=department`)
+- `municipality_code`: código DIVIPOLA de 5 dígitos (obligatorio si `scope=municipality`)
+- `metric`: `total_km` *(default)* | `longest_trip_km` | `month_km`
+- `period_month`: `YYYY-MM` (ej. `2026-12`; si se omite con `metric=month_km`, usa el mes actual UTC)
+- `limit`: `1..100` *(default `20`)*
+
+### `GET /api/ranking?scope=department&department_code=05&metric=total_km&limit=20` — Response `200 OK`
+```json
+{
+  "ok": true,
+  "server_time_utc": "2026-12-24T13:50:00Z",
+  "query": {
+    "scope": "department",
+    "metric": "total_km",
+    "department_code": "05",
+    "municipality_code": null,
+    "period_month": null,
+    "limit": 20
+  },
+  "count": 1,
+  "ranking": [
+    {
+      "rank": 1,
+      "display_name": "JuanC · StormBlue",
+      "brand": "Royal Enfield",
+      "model_name": "Meteor 350",
+      "municipality_code": "05001",
+      "department_code": "05",
+      "municipality_name": "Medellín",
+      "department_name": "Antioquia",
+      "total_km": 267.4,
+      "longest_trip_km": 120.0,
+      "month_km": 147.4,
+      "total_trips": 6,
+      "month_trips": 3,
+      "period_month": "2026-12",
+      "level_number": 3,
+      "updated_at": "2026-12-24T13:45:00Z"
+    }
+  ]
+}
+```
+
+### `POST /api/ranking/sync` — Request (upsert idempotente por `device_id`)
+> Opcionalmente acepta `Authorization: Bearer <token>` para asociar `user_id` cuando el usuario haya iniciado sesión con Google Sign-In.
+
+```json
+{
+  "device_id": "a7f23d90-9c44-4b2c-98a2-0f1234567890",
+  "display_name": "JuanC · StormBlue",
+  "department_code": "05",
+  "municipality_code": "05001",
+  "brand": "Royal Enfield",
+  "model_name": "Meteor 350",
+  "total_km": 267.4,
+  "longest_trip_km": 120.0,
+  "total_trips": 6,
+  "month_km": 147.4,
+  "month_trips": 3,
+  "period_month": "2026-12",
+  "level_number": 3
+}
+```
+
+### `POST /api/ranking/sync` — Response `200 OK`
+```json
+{
+  "ok": true,
+  "server_time_utc": "2026-12-24T13:50:00Z",
+  "global_rank_total_km": 1,
+  "profile": {
+    "display_name": "JuanC · StormBlue",
+    "department_code": "05",
+    "municipality_code": "05001",
+    "brand": "Royal Enfield",
+    "model_name": "Meteor 350",
+    "total_km": 267.4,
+    "longest_trip_km": 120.0,
+    "total_trips": 6,
+    "month_km": 147.4,
+    "month_trips": 3,
+    "period_month": "2026-12",
+    "level_number": 3
+  }
+}
+```

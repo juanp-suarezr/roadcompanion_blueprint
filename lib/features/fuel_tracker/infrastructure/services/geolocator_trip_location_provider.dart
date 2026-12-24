@@ -7,10 +7,11 @@ import '../../domain/services/trip_distance_tracker.dart';
 /// Implementación real de [TripLocationProvider] sobre `geolocator` para
 /// rastreo automático de tramos en primer y segundo plano.
 ///
-/// Usa `LocationAccuracy.high` (GNSS/GPS real), `distanceFilter: 25` metros y
-/// `ForegroundNotificationConfig` en Android para iniciar `GeolocatorLocationService`
-/// (`foregroundServiceType="location"`) y evitar que Android corte el GPS al usar
-/// Maps/Waze en primer plano o al apagar la pantalla.
+/// Usa `LocationAccuracy.high` (GNSS/GPS real), `distanceFilter: 15` metros y
+/// `ForegroundNotificationConfig` con `enableWakeLock: true` y `setOngoing: true`
+/// en Android para mantener activo `GeolocatorLocationService`
+/// (`foregroundServiceType="location"`) y evitar que Android congele el stream
+/// GPS al apagar la pantalla o pasar la app a segundo plano.
 class GeolocatorTripLocationProvider implements TripLocationProvider {
   const GeolocatorTripLocationProvider();
 
@@ -29,7 +30,7 @@ class GeolocatorTripLocationProvider implements TripLocationProvider {
 
   @override
   Stream<TripLocationSample> getPositionStream({
-    int distanceFilterMeters = 25,
+    int distanceFilterMeters = 15,
   }) {
     final LocationSettings settings;
     if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
@@ -44,7 +45,8 @@ class GeolocatorTripLocationProvider implements TripLocationProvider {
             name: 'ic_launcher',
             defType: 'mipmap',
           ),
-          enableWakeLock: false,
+          enableWakeLock: true,
+          setOngoing: true,
         ),
       );
     } else {

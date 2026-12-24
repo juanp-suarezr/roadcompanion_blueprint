@@ -34,26 +34,34 @@ enum MotoBrandPreset {
   }
 }
 
-/// Perfil parametrizable de la motocicleta (identidad e intervalos de mantenimiento).
+/// Perfil parametrizable de una motocicleta dentro del garaje multi-moto
+/// (identidad, MAC opcional del Tripper Pod e intervalos de mantenimiento).
 class MotoProfile {
   static const Object _unset = Object();
+  static const String defaultPrimaryId = 'moto_primary';
 
+  final String id;
+  final String? nickname;
   final MotoBrandPreset brandPreset;
   final String brand;
   final String modelName;
   final String? color;
   final int? modelYear;
+  final String? tripperMacAddress;
   final bool hasFirstService;
   final double firstServiceKm;
   final double recurringServiceIntervalKm;
   final double chainIntervalKm;
 
   const MotoProfile({
+    this.id = defaultPrimaryId,
+    this.nickname,
     required this.brandPreset,
     String? brand,
     required this.modelName,
     this.color,
     this.modelYear,
+    this.tripperMacAddress,
     required this.hasFirstService,
     required this.firstServiceKm,
     required this.recurringServiceIntervalKm,
@@ -64,18 +72,50 @@ class MotoProfile {
                ? 'Royal Enfield'
                : 'Otra moto');
 
+  /// Normaliza una dirección MAC Bluetooth a mayúsculas (`AA:BB:CC:DD:EE:FF`).
+  static String? normalizeMac(String? raw) {
+    if (raw == null) return null;
+    final clean = raw.trim().toUpperCase();
+    return clean.isEmpty ? null : clean;
+  }
+
+  /// Nombre principal visible (apodo si existe, o modelo).
+  String get displayName {
+    final nick = nickname?.trim();
+    if (nick != null && nick.isNotEmpty) return nick;
+    return modelName;
+  }
+
+  /// Etiqueta corta legible (ej. `StormBlue · Meteor 350` o `Yamaha MT-03`).
+  String get shortLabel {
+    final nick = nickname?.trim();
+    if (nick != null && nick.isNotEmpty && nick.toLowerCase() != modelName.toLowerCase()) {
+      return '$nick · $modelName';
+    }
+    return '$brand $modelName';
+  }
+
+  bool get hasTripperMac =>
+      tripperMacAddress != null && tripperMacAddress!.trim().isNotEmpty;
+
   /// Preset por defecto para Royal Enfield (1.ª revisión 500 km → 5.000 km → +5.000 km; cadena cada 500 km).
   factory MotoProfile.royalEnfieldDefault({
+    String id = defaultPrimaryId,
+    String? nickname,
     String modelName = 'Meteor 350',
     String? color,
     int? modelYear,
+    String? tripperMacAddress,
   }) {
     return MotoProfile(
+      id: id,
+      nickname: nickname,
       brandPreset: MotoBrandPreset.royalEnfield,
       brand: 'Royal Enfield',
       modelName: modelName,
       color: color,
       modelYear: modelYear,
+      tripperMacAddress: normalizeMac(tripperMacAddress),
       hasFirstService: true,
       firstServiceKm: 500.0,
       recurringServiceIntervalKm: 5000.0,
@@ -85,17 +125,23 @@ class MotoProfile {
 
   /// Preset general para otras motocicletas (revisiones cada 3.000 km; cadena cada 500 km).
   factory MotoProfile.generalDefault({
+    String id = defaultPrimaryId,
+    String? nickname,
     String brand = 'Otra moto',
     String modelName = 'Mi motocicleta',
     String? color,
     int? modelYear,
+    String? tripperMacAddress,
   }) {
     return MotoProfile(
+      id: id,
+      nickname: nickname,
       brandPreset: MotoBrandPreset.other,
       brand: brand,
       modelName: modelName,
       color: color,
       modelYear: modelYear,
+      tripperMacAddress: normalizeMac(tripperMacAddress),
       hasFirstService: false,
       firstServiceKm: 500.0,
       recurringServiceIntervalKm: 3000.0,
@@ -104,17 +150,30 @@ class MotoProfile {
   }
 
   MotoProfile copyWith({
+    String? id,
+    Object? nickname = _unset,
     MotoBrandPreset? brandPreset,
     String? brand,
     String? modelName,
     Object? color = _unset,
     Object? modelYear = _unset,
+    Object? tripperMacAddress = _unset,
     bool? hasFirstService,
     double? firstServiceKm,
     double? recurringServiceIntervalKm,
     double? chainIntervalKm,
   }) {
+    final nextNick = identical(nickname, _unset)
+        ? this.nickname
+        : nickname as String?;
+    final nextMac = identical(tripperMacAddress, _unset)
+        ? this.tripperMacAddress
+        : normalizeMac(tripperMacAddress as String?);
     return MotoProfile(
+      id: id ?? this.id,
+      nickname: (nextNick != null && nextNick.trim().isNotEmpty)
+          ? nextNick.trim()
+          : null,
       brandPreset: brandPreset ?? this.brandPreset,
       brand: brand ?? this.brand,
       modelName: modelName ?? this.modelName,
@@ -122,6 +181,7 @@ class MotoProfile {
       modelYear: identical(modelYear, _unset)
           ? this.modelYear
           : modelYear as int?,
+      tripperMacAddress: nextMac,
       hasFirstService: hasFirstService ?? this.hasFirstService,
       firstServiceKm: firstServiceKm ?? this.firstServiceKm,
       recurringServiceIntervalKm:
@@ -131,11 +191,16 @@ class MotoProfile {
   }
 
   Map<String, dynamic> toJson() => {
+    'id': id,
+    if (nickname != null && nickname!.trim().isNotEmpty)
+      'nickname': nickname!.trim(),
     'brandPreset': brandPreset.wireValue,
     'brand': brand,
     'modelName': modelName,
     if (color != null && color!.trim().isNotEmpty) 'color': color!.trim(),
     if (modelYear != null) 'modelYear': modelYear,
+    if (tripperMacAddress != null && tripperMacAddress!.trim().isNotEmpty)
+      'tripperMacAddress': normalizeMac(tripperMacAddress),
     'hasFirstService': hasFirstService,
     'firstServiceKm': firstServiceKm,
     'recurringServiceIntervalKm': recurringServiceIntervalKm,
@@ -149,15 +214,23 @@ class MotoProfile {
     final defaults = preset == MotoBrandPreset.royalEnfield
         ? MotoProfile.royalEnfieldDefault()
         : MotoProfile.generalDefault();
+    final rawId = (json['id'] as String?)?.trim();
+    final rawNickname = (json['nickname'] as String?)?.trim();
     final rawBrand = (json['brand'] as String?)?.trim();
     final rawModel = (json['modelName'] as String?)?.trim();
     final rawColor = (json['color'] as String?)?.trim();
+    final rawMac =
+        (json['tripperMacAddress'] ?? json['tripper_mac_address']) as String?;
     final rawYear = json['modelYear'] ?? json['model_year'];
     final parsedYear = rawYear is num
         ? rawYear.toInt()
         : (rawYear is String ? int.tryParse(rawYear.trim()) : null);
 
     return MotoProfile(
+      id: (rawId != null && rawId.isNotEmpty) ? rawId : defaultPrimaryId,
+      nickname: (rawNickname != null && rawNickname.isNotEmpty)
+          ? rawNickname
+          : null,
       brandPreset: preset,
       brand: (rawBrand != null && rawBrand.isNotEmpty)
           ? rawBrand
@@ -169,6 +242,7 @@ class MotoProfile {
       modelYear: (parsedYear != null && parsedYear >= 1950 && parsedYear <= 2100)
           ? parsedYear
           : null,
+      tripperMacAddress: normalizeMac(rawMac),
       hasFirstService:
           json['hasFirstService'] as bool? ?? defaults.hasFirstService,
       firstServiceKm:
@@ -187,11 +261,14 @@ class MotoProfile {
   bool operator ==(Object other) {
     if (identical(this, other)) return true;
     return other is MotoProfile &&
+        other.id == id &&
+        other.nickname == nickname &&
         other.brandPreset == brandPreset &&
         other.brand == brand &&
         other.modelName == modelName &&
         other.color == color &&
         other.modelYear == modelYear &&
+        other.tripperMacAddress == tripperMacAddress &&
         other.hasFirstService == hasFirstService &&
         other.firstServiceKm == firstServiceKm &&
         other.recurringServiceIntervalKm == recurringServiceIntervalKm &&
@@ -200,11 +277,14 @@ class MotoProfile {
 
   @override
   int get hashCode => Object.hash(
+    id,
+    nickname,
     brandPreset,
     brand,
     modelName,
     color,
     modelYear,
+    tripperMacAddress,
     hasFirstService,
     firstServiceKm,
     recurringServiceIntervalKm,
