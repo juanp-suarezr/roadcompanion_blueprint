@@ -2,7 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../../../app/state/app_settings_state.dart';
-import '../../../../app/theme/app_colors.dart';
+import '../../../../app/theme/app_adaptive_colors.dart';
 import '../../../fuel_tracker/domain/services/trip_distance_tracker.dart';
 import '../../../maintenance/domain/entities/moto_profile.dart';
 import '../../../maintenance/domain/services/maintenance_service.dart';
@@ -31,14 +31,15 @@ class ActiveMotorcycleBar extends StatelessWidget {
       context: context,
       backgroundColor: Colors.transparent,
       builder: (ctx) {
+        final c = ctx.adaptiveColors;
         final garage = settings.garage;
         final activeId = settings.activeMotorcycleId;
         return Container(
           padding: const EdgeInsets.fromLTRB(20, 18, 20, 24),
-          decoration: const BoxDecoration(
-            color: AppColors.stormNavy,
-            borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
-            border: Border(top: BorderSide(color: Color(0xFF2B4B68))),
+          decoration: BoxDecoration(
+            color: c.sheetBg,
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(22)),
+            border: Border(top: BorderSide(color: c.borderStrong)),
           ),
           child: SafeArea(
             top: false,
@@ -46,31 +47,29 @@ class ActiveMotorcycleBar extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                const Text(
+                Text(
                   '¿Con qué moto vas a rodar?',
                   style: TextStyle(
-                    color: AppColors.whiteSurface,
+                    color: c.textPrimary,
                     fontSize: 16.5,
                     fontWeight: FontWeight.w800,
                   ),
                 ),
                 const SizedBox(height: 4),
-                const Text(
+                Text(
                   'Selecciona tu motocicleta activa para viajes, combustible y mantenimiento.',
-                  style: TextStyle(color: AppColors.silver, fontSize: 12),
+                  style: TextStyle(color: c.textSecondary, fontSize: 12),
                 ),
                 const SizedBox(height: 12),
                 for (final moto in garage) ...[
                   Material(
                     color: moto.id == activeId
-                        ? AppColors.cardNavy
-                        : AppColors.surfaceNavy,
+                        ? c.cardElevatedBg
+                        : c.surfaceInset,
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(12),
                       side: BorderSide(
-                        color: moto.id == activeId
-                            ? AppColors.cyanLuminous
-                            : const Color(0xFF223C54),
+                        color: moto.id == activeId ? c.accent : c.border,
                       ),
                     ),
                     clipBehavior: Clip.antiAlias,
@@ -82,14 +81,12 @@ class ActiveMotorcycleBar extends StatelessWidget {
                       ),
                       leading: Icon(
                         Icons.two_wheeler_rounded,
-                        color: moto.id == activeId
-                            ? AppColors.cyanLuminous
-                            : AppColors.silver,
+                        color: moto.id == activeId ? c.accent : c.textSecondary,
                       ),
                       title: Text(
                         moto.shortLabel,
-                        style: const TextStyle(
-                          color: AppColors.whiteSurface,
+                        style: TextStyle(
+                          color: c.textPrimary,
                           fontSize: 14,
                           fontWeight: FontWeight.w800,
                         ),
@@ -98,16 +95,13 @@ class ActiveMotorcycleBar extends StatelessWidget {
                         moto.hasTripperMac
                             ? 'Tripper MAC: ${moto.tripperMacAddress}'
                             : moto.brand,
-                        style: const TextStyle(
-                          color: AppColors.silver,
+                        style: TextStyle(
+                          color: c.textSecondary,
                           fontSize: 11.5,
                         ),
                       ),
                       trailing: moto.id == activeId
-                          ? const Icon(
-                              Icons.check_circle_rounded,
-                              color: AppColors.cyanLuminous,
-                            )
+                          ? Icon(Icons.check_circle_rounded, color: c.accent)
                           : null,
                       onTap: () => Navigator.of(ctx).pop(moto),
                     ),
@@ -147,6 +141,7 @@ class ActiveMotorcycleBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final c = context.adaptiveColors;
     final active = settings.activeMotorcycle;
     final garageCount = settings.garage.length;
 
@@ -154,17 +149,17 @@ class ActiveMotorcycleBar extends StatelessWidget {
       key: barKey,
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
       decoration: BoxDecoration(
-        color: AppColors.surfaceNavy,
+        color: c.cardBg,
         borderRadius: BorderRadius.circular(14),
         border: Border.all(
-          color: AppColors.cyanLuminous.withValues(alpha: 0.35),
+          color: c.accent.withValues(alpha: c.isDark ? 0.35 : 0.45),
         ),
       ),
       child: Row(
         children: [
-          const Icon(
+          Icon(
             Icons.two_wheeler_rounded,
-            color: AppColors.cyanLuminous,
+            color: c.accent,
             size: 20,
           ),
           const SizedBox(width: 10),
@@ -176,8 +171,8 @@ class ActiveMotorcycleBar extends StatelessWidget {
                   garageCount > 1
                       ? 'MOTO ACTIVA ($garageCount en garaje)'
                       : 'MOTO ACTIVA',
-                  style: const TextStyle(
-                    color: AppColors.secondaryTextDark,
+                  style: TextStyle(
+                    color: c.textMuted,
                     fontSize: 10,
                     fontWeight: FontWeight.w800,
                     letterSpacing: 0.8,
@@ -188,8 +183,8 @@ class ActiveMotorcycleBar extends StatelessWidget {
                   active.shortLabel,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    color: AppColors.whiteSurface,
+                  style: TextStyle(
+                    color: c.textPrimary,
                     fontSize: 13.5,
                     fontWeight: FontWeight.w800,
                   ),
@@ -201,10 +196,8 @@ class ActiveMotorcycleBar extends StatelessWidget {
           OutlinedButton(
             key: switchButtonKey,
             style: OutlinedButton.styleFrom(
-              foregroundColor: AppColors.cyanLuminous,
-              side: BorderSide(
-                color: AppColors.cyanLuminous.withValues(alpha: 0.55),
-              ),
+              foregroundColor: c.accent,
+              side: BorderSide(color: c.accent.withValues(alpha: 0.55)),
               visualDensity: VisualDensity.compact,
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
               shape: RoundedRectangleBorder(

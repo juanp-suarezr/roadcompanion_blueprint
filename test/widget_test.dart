@@ -132,10 +132,20 @@ void main() {
 
       expect(find.byType(SettingsScreen), findsOneWidget);
       expect(find.text('Ajustes'), findsOneWidget);
+      expect(find.text('NUBE Y RESPALDO'), findsOneWidget);
       expect(find.text('APARIENCIA'), findsOneWidget);
       expect(find.text('MOTOCICLETA'), findsOneWidget);
-      expect(find.text('DISPOSITIVOS'), findsOneWidget);
+      expect(find.text('VOZ Y NAVEGACIÓN'), findsOneWidget);
       expect(find.text('INFORMACIÓN'), findsOneWidget);
+
+      // En vista pública: Nube primero, sin DISPOSITIVOS, sin FUENTE DE NAVEGACIÓN y sin "Probar voz"
+      expect(
+        tester.getTopLeft(find.text('NUBE Y RESPALDO')).dy,
+        lessThan(tester.getTopLeft(find.text('APARIENCIA')).dy),
+      );
+      expect(find.text('DISPOSITIVOS'), findsNothing);
+      expect(find.text('FUENTE DE NAVEGACIÓN'), findsNothing);
+      expect(find.text('Probar voz'), findsNothing);
 
       // Cambiar a modo Oscuro
       await tester.tap(find.text('Oscuro'));

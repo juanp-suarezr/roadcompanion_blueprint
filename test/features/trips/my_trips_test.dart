@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:road_companion/app/theme/app_colors.dart';
 import 'package:road_companion/features/entitlements/domain/entities/entitlement_snapshot.dart';
 import 'package:road_companion/features/entitlements/domain/entities/user_tier.dart';
 import 'package:road_companion/features/entitlements/domain/repositories/entitlement_repository.dart';
@@ -248,22 +249,18 @@ void main() {
         final selectedPeriodChip = tester.widget<ChoiceChip>(
           find.byKey(const ValueKey('trips_period_all')),
         );
+        final scaffold = tester.widget<Scaffold>(find.byType(Scaffold));
+        expect(scaffold.backgroundColor, equals(AppColors.lightBackground));
         expect(selectedPeriodChip.selected, isTrue);
-        expect(selectedPeriodChip.checkmarkColor, equals(const Color(0xFF0B1220)));
-        expect(
-          selectedPeriodChip.labelStyle?.color,
-          equals(const Color(0xFF0B1220)),
-        );
+        expect(selectedPeriodChip.checkmarkColor, equals(Colors.white));
+        expect(selectedPeriodChip.labelStyle?.color, equals(Colors.white));
 
         final selectedSortChip = tester.widget<ChoiceChip>(
           find.byKey(const ValueKey('trips_sort_recent')),
         );
         expect(selectedSortChip.selected, isTrue);
-        expect(selectedSortChip.checkmarkColor, equals(const Color(0xFF0B1220)));
-        expect(
-          selectedSortChip.labelStyle?.color,
-          equals(const Color(0xFF0B1220)),
-        );
+        expect(selectedSortChip.checkmarkColor, equals(Colors.white));
+        expect(selectedSortChip.labelStyle?.color, equals(Colors.white));
 
         // Desplazar hasta la lista de viajes y verificar badge Récord + diagnóstico GPS discreto
         await tester.scrollUntilVisible(

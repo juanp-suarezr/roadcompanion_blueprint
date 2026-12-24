@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 
+import '../../../../app/theme/app_adaptive_colors.dart';
 import '../../../../app/theme/app_colors.dart';
 import '../../../../app/theme/app_typography.dart';
 import '../../domain/entities/user_tier.dart';
@@ -88,9 +89,11 @@ class _EstelaProPaywallScreenState extends State<EstelaProPaywallScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final c = context.adaptiveColors;
     final tier = _entitlementService.currentTier;
     final bool isPro = tier == UserTier.pro || tier == UserTier.plus;
-    final bool isTrial = tier == UserTier.trial && _entitlementService.isTrialActive;
+    final bool isTrial =
+        tier == UserTier.trial && _entitlementService.isTrialActive;
     final bool canStartTrial =
         tier == UserTier.free && !_entitlementService.hasUsedTrial;
     final ProProductDetails? product = _billingController.proProduct;
@@ -99,10 +102,10 @@ class _EstelaProPaywallScreenState extends State<EstelaProPaywallScreen> {
     final bool isRestoring = _billingController.isRestoring;
 
     return Scaffold(
-      backgroundColor: AppColors.nightBlue,
+      backgroundColor: c.pageBg,
       appBar: AppBar(
-        backgroundColor: AppColors.stormNavy,
-        foregroundColor: AppColors.whiteSurface,
+        backgroundColor: c.appBarBg,
+        foregroundColor: c.appBarFg,
         elevation: 0,
         title: const Text(
           'REstellar Pro',
@@ -125,7 +128,7 @@ class _EstelaProPaywallScreenState extends State<EstelaProPaywallScreen> {
             if (isPending) ...[
               _buildNoticeBanner(
                 icon: Icons.hourglass_top_rounded,
-                accentColor: AppColors.primaryGold,
+                accentColor: c.gold,
                 title: 'Compra pendiente de confirmación',
                 message:
                     _billingController.statusMessage ??
@@ -152,7 +155,7 @@ class _EstelaProPaywallScreenState extends State<EstelaProPaywallScreen> {
                             BillingPurchaseStatus.purchased ||
                         _billingController.lastPurchaseStatus ==
                             BillingPurchaseStatus.restored
-                    ? AppColors.cyanLuminous
+                    ? c.accent
                     : AppColors.electricBlue,
                 title: 'Estado de tienda',
                 message: _billingController.statusMessage!,
@@ -166,11 +169,8 @@ class _EstelaProPaywallScreenState extends State<EstelaProPaywallScreen> {
             if (canStartTrial) ...[
               OutlinedButton.icon(
                 style: OutlinedButton.styleFrom(
-                  foregroundColor: AppColors.cyanLuminous,
-                  side: const BorderSide(
-                    color: AppColors.cyanLuminous,
-                    width: 1.4,
-                  ),
+                  foregroundColor: c.accent,
+                  side: BorderSide(color: c.accent, width: 1.4),
                   minimumSize: const Size.fromHeight(48),
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(12),
@@ -191,25 +191,25 @@ class _EstelaProPaywallScreenState extends State<EstelaProPaywallScreen> {
                 ElevatedButton.icon(
                   style: ElevatedButton.styleFrom(
                     backgroundColor: product != null
-                        ? AppColors.cyanLuminous
-                        : AppColors.cardNavy,
+                        ? c.accent
+                        : c.surfaceInset,
                     foregroundColor: product != null
-                        ? const Color(0xFF0B1220)
-                        : AppColors.secondaryTextDark,
-                    disabledBackgroundColor: AppColors.cardNavy,
-                    disabledForegroundColor: AppColors.secondaryTextDark,
+                        ? c.onAccent
+                        : c.textMuted,
+                    disabledBackgroundColor: c.surfaceInset,
+                    disabledForegroundColor: c.textMuted,
                     minimumSize: const Size.fromHeight(52),
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(12),
                     ),
                   ),
                   icon: isLoadingProduct || isPending
-                      ? const SizedBox(
+                      ? SizedBox(
                           width: 18,
                           height: 18,
                           child: CircularProgressIndicator(
                             strokeWidth: 2,
-                            color: AppColors.cyanLuminous,
+                            color: c.accent,
                           ),
                         )
                       : const Icon(Icons.workspace_premium_rounded, size: 20),
@@ -236,15 +236,15 @@ class _EstelaProPaywallScreenState extends State<EstelaProPaywallScreen> {
                     vertical: 12,
                   ),
                   decoration: BoxDecoration(
-                    color: AppColors.surfaceNavy,
+                    color: c.cardBg,
                     borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: const Color(0xFF223C54)),
+                    border: Border.all(color: c.border),
                   ),
-                  child: const Text(
+                  child: Text(
                     'La compra única de REstellar Pro estará disponible muy pronto en Google Play. Mientras tanto, disfruta la prueba gratis y todas las funciones base.',
                     textAlign: TextAlign.center,
                     style: TextStyle(
-                      color: AppColors.silver,
+                      color: c.textSecondary,
                       fontSize: 12.5,
                       height: 1.35,
                     ),
@@ -256,16 +256,16 @@ class _EstelaProPaywallScreenState extends State<EstelaProPaywallScreen> {
 
             TextButton.icon(
               style: TextButton.styleFrom(
-                foregroundColor: AppColors.silver,
+                foregroundColor: c.textSecondary,
                 minimumSize: const Size.fromHeight(44),
               ),
               icon: isRestoring
-                  ? const SizedBox(
+                  ? SizedBox(
                       width: 15,
                       height: 15,
                       child: CircularProgressIndicator(
                         strokeWidth: 2,
-                        color: AppColors.cyanLuminous,
+                        color: c.accent,
                       ),
                     )
                   : const Icon(Icons.restore_rounded, size: 18),
@@ -306,6 +306,7 @@ class _EstelaProPaywallScreenState extends State<EstelaProPaywallScreen> {
     required int daysRemaining,
     required int tripsRemaining,
   }) {
+    final c = context.adaptiveColors;
     final String badgeText;
     final String titleText;
     final String subtitleText;
@@ -316,30 +317,27 @@ class _EstelaProPaywallScreenState extends State<EstelaProPaywallScreen> {
       titleText = 'Ya disfrutas de REstellar Pro';
       subtitleText =
           'Todas las funciones avanzadas de reconexión automática, analítica y exportación están desbloqueadas en este dispositivo.';
-      accent = AppColors.cyanLuminous;
+      accent = c.accent;
     } else if (isTrial) {
       badgeText = 'PRUEBA PRO ACTIVA';
       titleText =
           '$daysRemaining ${daysRemaining == 1 ? "día" : "días"} · $tripsRemaining ${tripsRemaining == 1 ? "viaje" : "viajes"} restantes';
       subtitleText =
           'Estás probando todas las ventajas de REstellar Pro. Desbloquéalo en un pago único para conservarlas sin límite.';
-      accent = AppColors.cyanLuminous;
+      accent = c.accent;
     } else {
       badgeText = 'PLAN ACTUAL · GRATIS';
       titleText = 'Lleva tu experiencia en ruta al siguiente nivel';
       subtitleText =
           'Pago único vitalicio sin suscripciones mensuales. Tu conexión BLE y reconexión en 1 toque siempre serán gratuitas.';
-      accent = AppColors.electricBlue;
+      accent = c.isDark ? AppColors.electricBlue : c.accent;
     }
 
     return Container(
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
         gradient: LinearGradient(
-          colors: [
-            AppColors.stormNavy,
-            AppColors.cardNavy.withValues(alpha: 0.95),
-          ],
+          colors: c.headerGradient,
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
         ),
@@ -352,7 +350,7 @@ class _EstelaProPaywallScreenState extends State<EstelaProPaywallScreen> {
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
             decoration: BoxDecoration(
-              color: accent.withValues(alpha: 0.16),
+              color: accent.withValues(alpha: 0.14),
               borderRadius: BorderRadius.circular(8),
               border: Border.all(color: accent.withValues(alpha: 0.45)),
             ),
@@ -367,8 +365,8 @@ class _EstelaProPaywallScreenState extends State<EstelaProPaywallScreen> {
           const SizedBox(height: 12),
           Text(
             titleText,
-            style: const TextStyle(
-              color: AppColors.whiteSurface,
+            style: TextStyle(
+              color: c.textPrimary,
               fontSize: 20,
               fontWeight: FontWeight.w800,
               height: 1.2,
@@ -377,8 +375,8 @@ class _EstelaProPaywallScreenState extends State<EstelaProPaywallScreen> {
           const SizedBox(height: 6),
           Text(
             subtitleText,
-            style: const TextStyle(
-              color: AppColors.silver,
+            style: TextStyle(
+              color: c.textSecondary,
               fontSize: 13,
               height: 1.4,
             ),
@@ -394,6 +392,7 @@ class _EstelaProPaywallScreenState extends State<EstelaProPaywallScreen> {
     required String title,
     required String message,
   }) {
+    final c = context.adaptiveColors;
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
@@ -421,8 +420,8 @@ class _EstelaProPaywallScreenState extends State<EstelaProPaywallScreen> {
                 const SizedBox(height: 2),
                 Text(
                   message,
-                  style: const TextStyle(
-                    color: AppColors.whiteSurface,
+                  style: TextStyle(
+                    color: c.textPrimary,
                     fontSize: 12,
                     height: 1.35,
                   ),
@@ -436,6 +435,7 @@ class _EstelaProPaywallScreenState extends State<EstelaProPaywallScreen> {
   }
 
   Widget _buildComparisonCard() {
+    final c = context.adaptiveColors;
     const rows = <_ComparisonRowData>[
       _ComparisonRowData(
         feature: 'Conexión BLE Tripper + Google Maps / Waze',
@@ -487,21 +487,21 @@ class _EstelaProPaywallScreenState extends State<EstelaProPaywallScreen> {
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: AppColors.stormNavy,
+        color: c.cardBg,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: const Color(0xFF223C54)),
+        border: Border.all(color: c.border),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const Row(
+          Row(
             children: [
               Expanded(
                 flex: 5,
                 child: Text(
                   'GRATIS VS. RESTELLAR PRO',
                   style: TextStyle(
-                    color: AppColors.silver,
+                    color: c.textSecondary,
                     fontSize: 11.5,
                     fontWeight: FontWeight.w800,
                     letterSpacing: 1.0,
@@ -514,7 +514,7 @@ class _EstelaProPaywallScreenState extends State<EstelaProPaywallScreen> {
                   'GRATIS',
                   textAlign: TextAlign.center,
                   style: TextStyle(
-                    color: AppColors.secondaryTextDark,
+                    color: c.textMuted,
                     fontSize: 11,
                     fontWeight: FontWeight.w700,
                   ),
@@ -526,7 +526,7 @@ class _EstelaProPaywallScreenState extends State<EstelaProPaywallScreen> {
                   'PRO',
                   textAlign: TextAlign.center,
                   style: TextStyle(
-                    color: AppColors.cyanLuminous,
+                    color: c.accent,
                     fontSize: 11,
                     fontWeight: FontWeight.w800,
                   ),
@@ -534,7 +534,7 @@ class _EstelaProPaywallScreenState extends State<EstelaProPaywallScreen> {
               ),
             ],
           ),
-          const Divider(color: Color(0xFF223C54), height: 20),
+          Divider(color: c.border, height: 20),
           for (int i = 0; i < rows.length; i++) ...[
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 6),
@@ -544,8 +544,8 @@ class _EstelaProPaywallScreenState extends State<EstelaProPaywallScreen> {
                     flex: 5,
                     child: Text(
                       rows[i].feature,
-                      style: const TextStyle(
-                        color: AppColors.whiteSurface,
+                      style: TextStyle(
+                        color: c.textPrimary,
                         fontSize: 12.5,
                         height: 1.25,
                       ),
@@ -556,8 +556,8 @@ class _EstelaProPaywallScreenState extends State<EstelaProPaywallScreen> {
                     child: Text(
                       rows[i].freeLabel,
                       textAlign: TextAlign.center,
-                      style: const TextStyle(
-                        color: AppColors.secondaryTextDark,
+                      style: TextStyle(
+                        color: c.textMuted,
                         fontSize: 11.5,
                         fontWeight: FontWeight.w600,
                       ),
@@ -568,8 +568,8 @@ class _EstelaProPaywallScreenState extends State<EstelaProPaywallScreen> {
                     child: Text(
                       rows[i].proLabel,
                       textAlign: TextAlign.center,
-                      style: const TextStyle(
-                        color: AppColors.cyanLuminous,
+                      style: TextStyle(
+                        color: c.accent,
                         fontSize: 11.5,
                         fontWeight: FontWeight.w700,
                       ),
@@ -579,7 +579,10 @@ class _EstelaProPaywallScreenState extends State<EstelaProPaywallScreen> {
               ),
             ),
             if (i < rows.length - 1)
-              const Divider(color: Color(0xFF1A2F42), height: 1),
+              Divider(
+                color: c.border.withValues(alpha: 0.6),
+                height: 1,
+              ),
           ],
         ],
       ),

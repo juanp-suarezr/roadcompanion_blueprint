@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import '../../../../app/state/app_settings_state.dart';
 import '../../../../app/theme/app_colors.dart';
+import '../../../../app/theme/app_adaptive_colors.dart';
 import '../../../../app/theme/app_typography.dart';
 import '../../../entitlements/presentation/screens/estela_pro_paywall_screen.dart';
 import '../../../fuel_tracker/domain/entities/trip_session.dart';
@@ -29,6 +30,7 @@ class MyTripsScreen extends StatefulWidget {
 }
 
 class _MyTripsScreenState extends State<MyTripsScreen> {
+  AppAdaptiveColors get _c => AppAdaptiveColors.of(context);
   late final TripDistanceTracker _tracker;
   TripHistoryPeriodFilter _periodFilter = TripHistoryPeriodFilter.all;
   TripHistorySortOrder _sortOrder = TripHistorySortOrder.recent;
@@ -107,18 +109,18 @@ class _MyTripsScreenState extends State<MyTripsScreen> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: AppColors.stormNavy,
-        title: const Text(
+        backgroundColor: _c.cardBg,
+        title: Text(
           'Eliminar viaje',
           style: TextStyle(
-            color: AppColors.whiteSurface,
+            color: _c.textPrimary,
             fontSize: 16,
             fontWeight: FontWeight.w800,
           ),
         ),
         content: Text(
           '¿Deseas eliminar "${trip.displayTitle}" (${trip.distanceKm.toStringAsFixed(2)} km) de tu historial?',
-          style: const TextStyle(color: AppColors.silver, fontSize: 13),
+          style: TextStyle(color: _c.textSecondary, fontSize: 13),
         ),
         actions: [
           TextButton(
@@ -127,7 +129,7 @@ class _MyTripsScreenState extends State<MyTripsScreen> {
           ),
           ElevatedButton(
             style: ElevatedButton.styleFrom(
-              backgroundColor: const Color(0xFFE05A6D),
+              backgroundColor: _c.dangerMuted,
               foregroundColor: Colors.white,
             ),
             onPressed: () => Navigator.of(ctx).pop(true),
@@ -171,10 +173,10 @@ class _MyTripsScreenState extends State<MyTripsScreen> {
     final longestId = stats.longestTrip?.id;
 
     return Scaffold(
-      backgroundColor: AppColors.nightBlue,
+      backgroundColor: _c.pageBg,
       appBar: AppBar(
-        backgroundColor: AppColors.stormNavy,
-        foregroundColor: AppColors.whiteSurface,
+        backgroundColor: _c.appBarBg,
+        foregroundColor: _c.appBarFg,
         elevation: 0,
         title: const Text(
           'Mis viajes',
@@ -190,7 +192,7 @@ class _MyTripsScreenState extends State<MyTripsScreen> {
       ),
       body: SafeArea(
         child: RefreshIndicator(
-          color: AppColors.cyanLuminous,
+          color: _c.accent,
           onRefresh: _tracker.refresh,
           child: ListView(
             key: const Key('my_trips_list'),
@@ -226,7 +228,7 @@ class _MyTripsScreenState extends State<MyTripsScreen> {
                   Text(
                     'HISTORIAL DE VIAJES · ${visibleTrips.length}',
                     style: AppTypography.badgeLabel.copyWith(
-                      color: AppColors.silver,
+                      color: _c.textSecondary,
                       letterSpacing: 1.0,
                     ),
                   ),
@@ -237,10 +239,10 @@ class _MyTripsScreenState extends State<MyTripsScreen> {
                         _periodFilter = TripHistoryPeriodFilter.all;
                         _sortOrder = TripHistorySortOrder.recent;
                       }),
-                      child: const Text(
+                      child: Text(
                         'Restablecer',
                         style: TextStyle(
-                          color: AppColors.cyanLuminous,
+                          color: _c.accent,
                           fontSize: 11.5,
                           fontWeight: FontWeight.w700,
                         ),
@@ -282,10 +284,10 @@ class _MyTripsScreenState extends State<MyTripsScreen> {
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: AppColors.stormNavy,
+        color: _c.cardBg,
         borderRadius: BorderRadius.circular(16),
         border: Border.all(
-          color: AppColors.cyanLuminous.withValues(alpha: 0.38),
+          color: _c.accent.withValues(alpha: 0.38),
         ),
       ),
       child: Column(
@@ -296,16 +298,16 @@ class _MyTripsScreenState extends State<MyTripsScreen> {
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                 decoration: BoxDecoration(
-                  color: AppColors.primaryGold.withValues(alpha: 0.16),
+                  color: _c.gold.withValues(alpha: 0.16),
                   borderRadius: BorderRadius.circular(6),
                   border: Border.all(
-                    color: AppColors.primaryGold.withValues(alpha: 0.45),
+                    color: _c.gold.withValues(alpha: 0.45),
                   ),
                 ),
                 child: Text(
                   'NIVEL ${level.tierIndex}',
-                  style: const TextStyle(
-                    color: AppColors.primaryGold,
+                  style: TextStyle(
+                    color: _c.gold,
                     fontSize: 10.5,
                     fontWeight: FontWeight.w800,
                     letterSpacing: 0.7,
@@ -316,8 +318,8 @@ class _MyTripsScreenState extends State<MyTripsScreen> {
               Expanded(
                 child: Text(
                   level.name,
-                  style: const TextStyle(
-                    color: AppColors.whiteSurface,
+                  style: TextStyle(
+                    color: _c.textPrimary,
                     fontSize: 16,
                     fontWeight: FontWeight.w800,
                   ),
@@ -326,8 +328,8 @@ class _MyTripsScreenState extends State<MyTripsScreen> {
               ),
               Text(
                 '${stats.unlockedAchievementsCount}/${stats.achievements.length} logros',
-                style: const TextStyle(
-                  color: AppColors.cyanLuminous,
+                style: TextStyle(
+                  color: _c.accent,
                   fontSize: 11.5,
                   fontWeight: FontWeight.w700,
                 ),
@@ -340,9 +342,9 @@ class _MyTripsScreenState extends State<MyTripsScreen> {
             child: LinearProgressIndicator(
               value: stats.progressToNextLevel,
               minHeight: 7,
-              backgroundColor: AppColors.nightBlue,
-              valueColor: const AlwaysStoppedAnimation<Color>(
-                AppColors.cyanLuminous,
+              backgroundColor: _c.pageBg,
+              valueColor: AlwaysStoppedAnimation<Color>(
+                _c.accent,
               ),
             ),
           ),
@@ -351,8 +353,8 @@ class _MyTripsScreenState extends State<MyTripsScreen> {
             nextLevel != null
                 ? 'Te faltan ${stats.kmToNextLevel.toStringAsFixed(1)} km para alcanzar "${nextLevel.name}" (${nextLevel.minKm.toStringAsFixed(0)} km).'
                 : 'Has alcanzado el rango máximo local de piloto REstellar.',
-            style: const TextStyle(
-              color: AppColors.silver,
+            style: TextStyle(
+              color: _c.textSecondary,
               fontSize: 11.5,
             ),
           ),
@@ -363,7 +365,7 @@ class _MyTripsScreenState extends State<MyTripsScreen> {
                 child: _buildSummaryTile(
                   label: 'Km totales',
                   value: '${stats.totalDistanceKm.toStringAsFixed(1)} km',
-                  accent: AppColors.cyanLuminous,
+                  accent: _c.accent,
                 ),
               ),
               const SizedBox(width: 10),
@@ -371,7 +373,7 @@ class _MyTripsScreenState extends State<MyTripsScreen> {
                 child: _buildSummaryTile(
                   label: 'Viajes',
                   value: '${stats.totalTrips}',
-                  accent: AppColors.whiteSurface,
+                  accent: _c.textPrimary,
                 ),
               ),
             ],
@@ -385,7 +387,7 @@ class _MyTripsScreenState extends State<MyTripsScreen> {
                   value: stats.longestTripKm > 0
                       ? '${stats.longestTripKm.toStringAsFixed(1)} km'
                       : '—',
-                  accent: AppColors.primaryGold,
+                  accent: _c.gold,
                 ),
               ),
               const SizedBox(width: 10),
@@ -394,7 +396,7 @@ class _MyTripsScreenState extends State<MyTripsScreen> {
                   label: 'Este mes',
                   value:
                       '${stats.thisMonthDistanceKm.toStringAsFixed(1)} km (${stats.thisMonthTrips})',
-                  accent: const Color(0xFF4CD97B),
+                  accent: _c.success,
                 ),
               ),
             ],
@@ -412,17 +414,17 @@ class _MyTripsScreenState extends State<MyTripsScreen> {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       decoration: BoxDecoration(
-        color: AppColors.nightBlue.withValues(alpha: 0.65),
+        color: _c.surfaceInset,
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: const Color(0xFF223C54)),
+        border: Border.all(color: _c.border),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
             label,
-            style: const TextStyle(
-              color: AppColors.secondaryTextDark,
+            style: TextStyle(
+              color: _c.textMuted,
               fontSize: 11,
               fontWeight: FontWeight.w600,
             ),
@@ -449,21 +451,21 @@ class _MyTripsScreenState extends State<MyTripsScreen> {
       return Container(
         padding: const EdgeInsets.all(14),
         decoration: BoxDecoration(
-          color: AppColors.stormNavy,
+          color: _c.cardBg,
           borderRadius: BorderRadius.circular(14),
           border: Border.all(
-            color: AppColors.primaryGold.withValues(alpha: 0.4),
+            color: _c.gold.withValues(alpha: 0.4),
           ),
         ),
         child: Row(
           children: [
-            const Icon(
+            Icon(
               Icons.route_outlined,
-              color: AppColors.primaryGold,
+              color: _c.gold,
               size: 22,
             ),
             const SizedBox(width: 10),
-            const Expanded(
+            Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -472,7 +474,7 @@ class _MyTripsScreenState extends State<MyTripsScreen> {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
-                      color: AppColors.whiteSurface,
+                      color: _c.textPrimary,
                       fontSize: 13,
                       fontWeight: FontWeight.w800,
                     ),
@@ -481,7 +483,7 @@ class _MyTripsScreenState extends State<MyTripsScreen> {
                   Text(
                     'Graba tus recorridos en segundo plano (con Tripper o manual) para sumar kilómetros y logros.',
                     style: TextStyle(
-                      color: AppColors.silver,
+                      color: _c.textSecondary,
                       fontSize: 11.5,
                       height: 1.3,
                     ),
@@ -492,7 +494,7 @@ class _MyTripsScreenState extends State<MyTripsScreen> {
             const SizedBox(width: 8),
             TextButton(
               style: TextButton.styleFrom(
-                foregroundColor: AppColors.primaryGold,
+                foregroundColor: _c.gold,
                 padding: const EdgeInsets.symmetric(
                   horizontal: 10,
                   vertical: 6,
@@ -522,17 +524,17 @@ class _MyTripsScreenState extends State<MyTripsScreen> {
         key: const Key('my_trips_live_card'),
         padding: const EdgeInsets.all(14),
         decoration: BoxDecoration(
-          color: const Color(0xFF0E2A22),
+          color: _c.liveBannerBg,
           borderRadius: BorderRadius.circular(14),
           border: Border.all(
-            color: const Color(0xFF4CD97B).withValues(alpha: 0.65),
+            color: _c.success.withValues(alpha: 0.65),
           ),
         ),
         child: Row(
           children: [
-            const Icon(
+            Icon(
               Icons.fiber_manual_record_rounded,
-              color: Color(0xFF4CD97B),
+              color: _c.success,
               size: 16,
             ),
             const SizedBox(width: 10),
@@ -542,8 +544,8 @@ class _MyTripsScreenState extends State<MyTripsScreen> {
                 children: [
                   Text(
                     'Viaje en curso · ${_tracker.activeMode.displayLabel}',
-                    style: const TextStyle(
-                      color: Color(0xFF4CD97B),
+                    style: TextStyle(
+                      color: _c.success,
                       fontSize: 12.5,
                       fontWeight: FontWeight.w800,
                     ),
@@ -551,8 +553,8 @@ class _MyTripsScreenState extends State<MyTripsScreen> {
                   const SizedBox(height: 2),
                   Text(
                     '${_tracker.activeDistanceKm.toStringAsFixed(2)} km · ${_formatDuration(_tracker.activeDurationSeconds)} · ${_tracker.activePointCount} pts',
-                    style: const TextStyle(
-                      color: AppColors.whiteSurface,
+                    style: TextStyle(
+                      color: _c.textPrimary,
                       fontSize: 13.5,
                       fontWeight: FontWeight.w700,
                     ),
@@ -560,8 +562,8 @@ class _MyTripsScreenState extends State<MyTripsScreen> {
                   const SizedBox(height: 3),
                   Text(
                     liveDiag,
-                    style: const TextStyle(
-                      color: AppColors.silver,
+                    style: TextStyle(
+                      color: _c.textSecondary,
                       fontSize: 10.5,
                       fontWeight: FontWeight.w600,
                     ),
@@ -573,7 +575,7 @@ class _MyTripsScreenState extends State<MyTripsScreen> {
             ElevatedButton(
               key: const Key('my_trips_stop_btn'),
               style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFFE05A6D),
+                backgroundColor: _c.dangerMuted,
                 foregroundColor: Colors.white,
                 padding: const EdgeInsets.symmetric(
                   horizontal: 12,
@@ -595,15 +597,15 @@ class _MyTripsScreenState extends State<MyTripsScreen> {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
       decoration: BoxDecoration(
-        color: AppColors.stormNavy,
+        color: _c.cardBg,
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: const Color(0xFF223C54)),
+        border: Border.all(color: _c.border),
       ),
       child: Row(
         children: [
-          const Icon(
+          Icon(
             Icons.play_circle_outline_rounded,
-            color: AppColors.cyanLuminous,
+            color: _c.accent,
             size: 22,
           ),
           const SizedBox(width: 10),
@@ -612,8 +614,8 @@ class _MyTripsScreenState extends State<MyTripsScreen> {
               _tracker.isTripperConnected
                   ? 'Tripper Pod conectado: el viaje arrancará automáticamente.'
                   : '¿Sales sin Tripper? Inicia un viaje GPS manual.',
-              style: const TextStyle(
-                color: AppColors.silver,
+              style: TextStyle(
+                color: _c.textSecondary,
                 fontSize: 12,
                 height: 1.25,
               ),
@@ -624,9 +626,9 @@ class _MyTripsScreenState extends State<MyTripsScreen> {
             OutlinedButton(
               key: const Key('my_trips_start_btn'),
               style: OutlinedButton.styleFrom(
-                foregroundColor: AppColors.cyanLuminous,
+                foregroundColor: _c.accent,
                 side: BorderSide(
-                  color: AppColors.cyanLuminous.withValues(alpha: 0.6),
+                  color: _c.accent.withValues(alpha: 0.6),
                 ),
                 visualDensity: VisualDensity.compact,
                 padding: const EdgeInsets.symmetric(
@@ -653,7 +655,7 @@ class _MyTripsScreenState extends State<MyTripsScreen> {
         Text(
           'LOGROS DE RUTA',
           style: AppTypography.badgeLabel.copyWith(
-            color: AppColors.silver,
+            color: _c.textSecondary,
             letterSpacing: 1.0,
           ),
         ),
@@ -670,12 +672,12 @@ class _MyTripsScreenState extends State<MyTripsScreen> {
                 width: 158,
                 padding: const EdgeInsets.all(10),
                 decoration: BoxDecoration(
-                  color: AppColors.stormNavy,
+                  color: _c.cardBg,
                   borderRadius: BorderRadius.circular(12),
                   border: Border.all(
                     color: item.unlocked
-                        ? AppColors.primaryGold.withValues(alpha: 0.6)
-                        : const Color(0xFF223C54),
+                        ? _c.gold.withValues(alpha: 0.6)
+                        : _c.border,
                   ),
                 ),
                 child: Column(
@@ -690,8 +692,8 @@ class _MyTripsScreenState extends State<MyTripsScreen> {
                               : Icons.lock_outline_rounded,
                           size: 16,
                           color: item.unlocked
-                              ? AppColors.primaryGold
-                              : AppColors.secondaryTextDark,
+                              ? _c.gold
+                              : _c.textMuted,
                         ),
                         const SizedBox(width: 5),
                         Expanded(
@@ -699,8 +701,8 @@ class _MyTripsScreenState extends State<MyTripsScreen> {
                             item.title,
                             style: TextStyle(
                               color: item.unlocked
-                                  ? AppColors.whiteSurface
-                                  : AppColors.silver,
+                                  ? _c.textPrimary
+                                  : _c.textSecondary,
                               fontSize: 12,
                               fontWeight: FontWeight.w800,
                             ),
@@ -713,8 +715,8 @@ class _MyTripsScreenState extends State<MyTripsScreen> {
                       item.subtitle,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: AppColors.secondaryTextDark,
+                      style: TextStyle(
+                        color: _c.textMuted,
                         fontSize: 10.5,
                         height: 1.2,
                       ),
@@ -723,8 +725,8 @@ class _MyTripsScreenState extends State<MyTripsScreen> {
                       item.progressLabel,
                       style: TextStyle(
                         color: item.unlocked
-                            ? const Color(0xFF4CD97B)
-                            : AppColors.cyanLuminous,
+                            ? _c.success
+                            : _c.accent,
                         fontSize: 10.5,
                         fontWeight: FontWeight.w700,
                       ),
@@ -743,10 +745,10 @@ class _MyTripsScreenState extends State<MyTripsScreen> {
     return Container(
       padding: const EdgeInsets.all(13),
       decoration: BoxDecoration(
-        color: AppColors.stormNavy.withValues(alpha: 0.85),
+        color: _c.cardBg,
         borderRadius: BorderRadius.circular(14),
         border: Border.all(
-          color: AppColors.primaryGold.withValues(alpha: 0.35),
+          color: _c.gold.withValues(alpha: 0.35),
         ),
       ),
       child: Row(
@@ -755,12 +757,12 @@ class _MyTripsScreenState extends State<MyTripsScreen> {
           Container(
             padding: const EdgeInsets.all(8),
             decoration: BoxDecoration(
-              color: AppColors.primaryGold.withValues(alpha: 0.14),
+              color: _c.gold.withValues(alpha: 0.14),
               borderRadius: BorderRadius.circular(10),
             ),
-            child: const Icon(
+            child: Icon(
               Icons.leaderboard_rounded,
-              color: AppColors.primaryGold,
+              color: _c.gold,
               size: 20,
             ),
           ),
@@ -769,10 +771,10 @@ class _MyTripsScreenState extends State<MyTripsScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text(
+                Text(
                   'Ranking comunitario y beneficios',
                   style: TextStyle(
-                    color: AppColors.whiteSurface,
+                    color: _c.textPrimary,
                     fontSize: 12.5,
                     fontWeight: FontWeight.w800,
                   ),
@@ -780,8 +782,8 @@ class _MyTripsScreenState extends State<MyTripsScreen> {
                 const SizedBox(height: 3),
                 Text(
                   'Tus ${stats.totalDistanceKm.toStringAsFixed(1)} km y ${stats.totalTrips} ${stats.totalTrips == 1 ? 'viaje' : 'viajes'} GPS quedan en tu bitácora base para futuros rankings por kilómetro, por viaje más largo y beneficios con Aliados REstellar.',
-                  style: const TextStyle(
-                    color: AppColors.silver,
+                  style: TextStyle(
+                    color: _c.textSecondary,
                     fontSize: 11.5,
                     height: 1.3,
                   ),
@@ -795,7 +797,7 @@ class _MyTripsScreenState extends State<MyTripsScreen> {
   }
 
   Widget _buildFiltersBar() {
-    const selectedChipTextColor = Color(0xFF0B1220);
+    final selectedChipTextColor = _c.chipSelectedFg;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -814,7 +816,7 @@ class _MyTripsScreenState extends State<MyTripsScreen> {
                       fontWeight: FontWeight.w800,
                       color: _periodFilter == period
                           ? selectedChipTextColor
-                          : AppColors.whiteSurface,
+                          : _c.textPrimary,
                     ),
                   ),
                   labelStyle: TextStyle(
@@ -822,17 +824,17 @@ class _MyTripsScreenState extends State<MyTripsScreen> {
                     fontWeight: FontWeight.w800,
                     color: _periodFilter == period
                         ? selectedChipTextColor
-                        : AppColors.whiteSurface,
+                        : _c.textPrimary,
                   ),
                   checkmarkColor: selectedChipTextColor,
                   surfaceTintColor: Colors.transparent,
                   selected: _periodFilter == period,
-                  selectedColor: AppColors.cyanLuminous,
-                  backgroundColor: AppColors.surfaceNavy,
+                  selectedColor: _c.accent,
+                  backgroundColor: _c.surfaceInset,
                   side: BorderSide(
                     color: _periodFilter == period
-                        ? AppColors.cyanLuminous
-                        : const Color(0xFF2B4B68),
+                        ? _c.accent
+                        : _c.borderStrong,
                   ),
                   visualDensity: VisualDensity.compact,
                   onSelected: (_) => setState(() => _periodFilter = period),
@@ -847,10 +849,10 @@ class _MyTripsScreenState extends State<MyTripsScreen> {
           scrollDirection: Axis.horizontal,
           child: Row(
             children: [
-              const Text(
+              Text(
                 'Ordenar: ',
                 style: TextStyle(
-                  color: AppColors.secondaryTextDark,
+                  color: _c.textMuted,
                   fontSize: 11.5,
                   fontWeight: FontWeight.w700,
                 ),
@@ -865,7 +867,7 @@ class _MyTripsScreenState extends State<MyTripsScreen> {
                       fontWeight: FontWeight.w800,
                       color: _sortOrder == order
                           ? selectedChipTextColor
-                          : AppColors.whiteSurface,
+                          : _c.textPrimary,
                     ),
                   ),
                   labelStyle: TextStyle(
@@ -873,17 +875,17 @@ class _MyTripsScreenState extends State<MyTripsScreen> {
                     fontWeight: FontWeight.w800,
                     color: _sortOrder == order
                         ? selectedChipTextColor
-                        : AppColors.whiteSurface,
+                        : _c.textPrimary,
                   ),
                   checkmarkColor: selectedChipTextColor,
                   surfaceTintColor: Colors.transparent,
                   selected: _sortOrder == order,
-                  selectedColor: AppColors.primaryGold,
-                  backgroundColor: AppColors.surfaceNavy,
+                  selectedColor: _c.gold,
+                  backgroundColor: _c.surfaceInset,
                   side: BorderSide(
                     color: _sortOrder == order
-                        ? AppColors.primaryGold
-                        : const Color(0xFF223C54),
+                        ? _c.gold
+                        : _c.border,
                   ),
                   visualDensity: VisualDensity.compact,
                   onSelected: (_) => setState(() => _sortOrder = order),
@@ -901,15 +903,15 @@ class _MyTripsScreenState extends State<MyTripsScreen> {
     return Container(
       padding: const EdgeInsets.all(24),
       decoration: BoxDecoration(
-        color: AppColors.stormNavy,
+        color: _c.cardBg,
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: const Color(0xFF223C54)),
+        border: Border.all(color: _c.border),
       ),
       child: Column(
         children: [
-          const Icon(
+          Icon(
             Icons.map_outlined,
-            color: AppColors.cyanLuminous,
+            color: _c.accent,
             size: 38,
           ),
           const SizedBox(height: 10),
@@ -918,8 +920,8 @@ class _MyTripsScreenState extends State<MyTripsScreen> {
                 ? 'Sin viajes en este periodo'
                 : 'Aún no tienes viajes registrados',
             textAlign: TextAlign.center,
-            style: const TextStyle(
-              color: AppColors.whiteSurface,
+            style: TextStyle(
+              color: _c.textPrimary,
               fontSize: 15,
               fontWeight: FontWeight.w800,
             ),
@@ -930,8 +932,8 @@ class _MyTripsScreenState extends State<MyTripsScreen> {
                 ? 'Cambia el filtro de periodo a "Todos" para consultar tu bitácora completa.'
                 : 'Cuando inicies un viaje manual o ruedes con tu Tripper Pod conectado, cada recorrido aparecerá aquí con sus kilómetros, duración y velocidad media.',
             textAlign: TextAlign.center,
-            style: const TextStyle(
-              color: AppColors.silver,
+            style: TextStyle(
+              color: _c.textSecondary,
               fontSize: 12.5,
               height: 1.35,
             ),
@@ -949,12 +951,12 @@ class _MyTripsScreenState extends State<MyTripsScreen> {
         key: ValueKey('trip_card_${trip.id}'),
         padding: const EdgeInsets.all(14),
         decoration: BoxDecoration(
-          color: AppColors.stormNavy,
+          color: _c.cardBg,
           borderRadius: BorderRadius.circular(14),
           border: Border.all(
             color: isLongestRecord
-                ? AppColors.primaryGold.withValues(alpha: 0.55)
-                : const Color(0xFF223C54),
+                ? _c.gold.withValues(alpha: 0.55)
+                : _c.border,
           ),
         ),
         child: Column(
@@ -969,8 +971,8 @@ class _MyTripsScreenState extends State<MyTripsScreen> {
                     children: [
                       Text(
                         trip.displayTitle,
-                        style: const TextStyle(
-                          color: AppColors.whiteSurface,
+                        style: TextStyle(
+                          color: _c.textPrimary,
                           fontSize: 14.5,
                           fontWeight: FontWeight.w800,
                         ),
@@ -978,8 +980,8 @@ class _MyTripsScreenState extends State<MyTripsScreen> {
                       const SizedBox(height: 2),
                       Text(
                         _formatDate(trip.startedAt),
-                        style: const TextStyle(
-                          color: AppColors.secondaryTextDark,
+                        style: TextStyle(
+                          color: _c.textMuted,
                           fontSize: 11.5,
                         ),
                       ),
@@ -990,9 +992,9 @@ class _MyTripsScreenState extends State<MyTripsScreen> {
                   key: ValueKey('edit_trip_${trip.id}'),
                   tooltip: 'Editar nombre y notas',
                   visualDensity: VisualDensity.compact,
-                  icon: const Icon(
+                  icon: Icon(
                     Icons.edit_outlined,
-                    color: AppColors.cyanLuminous,
+                    color: _c.accent,
                     size: 18,
                   ),
                   onPressed: () => unawaited(_editTripDetails(trip)),
@@ -1001,9 +1003,9 @@ class _MyTripsScreenState extends State<MyTripsScreen> {
                   key: ValueKey('delete_trip_${trip.id}'),
                   tooltip: 'Eliminar viaje',
                   visualDensity: VisualDensity.compact,
-                  icon: const Icon(
+                  icon: Icon(
                     Icons.delete_outline_rounded,
-                    color: AppColors.secondaryTextDark,
+                    color: _c.textMuted,
                     size: 18,
                   ),
                   onPressed: () => unawaited(_confirmDeleteTrip(trip)),
@@ -1021,13 +1023,13 @@ class _MyTripsScreenState extends State<MyTripsScreen> {
                     vertical: 3,
                   ),
                   decoration: BoxDecoration(
-                    color: AppColors.cyanLuminous.withValues(alpha: 0.14),
+                    color: _c.accent.withValues(alpha: 0.14),
                     borderRadius: BorderRadius.circular(6),
                   ),
                   child: Text(
                     trip.mode.displayLabel,
-                    style: const TextStyle(
-                      color: AppColors.cyanLuminous,
+                    style: TextStyle(
+                      color: _c.accent,
                       fontSize: 10.5,
                       fontWeight: FontWeight.w800,
                     ),
@@ -1041,23 +1043,23 @@ class _MyTripsScreenState extends State<MyTripsScreen> {
                       vertical: 3,
                     ),
                     decoration: BoxDecoration(
-                      color: AppColors.surfaceNavy,
+                      color: _c.cardBg,
                       borderRadius: BorderRadius.circular(6),
-                      border: Border.all(color: const Color(0xFF2B4B68)),
+                      border: Border.all(color: _c.borderStrong),
                     ),
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        const Icon(
+                        Icon(
                           Icons.two_wheeler_rounded,
                           size: 12,
-                          color: AppColors.silver,
+                          color: _c.textSecondary,
                         ),
                         const SizedBox(width: 4),
                         Text(
                           trip.motorcycleName!,
-                          style: const TextStyle(
-                            color: AppColors.silver,
+                          style: TextStyle(
+                            color: _c.textSecondary,
                             fontSize: 10.5,
                             fontWeight: FontWeight.w700,
                           ),
@@ -1072,16 +1074,16 @@ class _MyTripsScreenState extends State<MyTripsScreen> {
                       vertical: 3,
                     ),
                     decoration: BoxDecoration(
-                      color: AppColors.primaryGold.withValues(alpha: 0.18),
+                      color: _c.gold.withValues(alpha: 0.18),
                       borderRadius: BorderRadius.circular(6),
                       border: Border.all(
-                        color: AppColors.primaryGold.withValues(alpha: 0.5),
+                        color: _c.gold.withValues(alpha: 0.5),
                       ),
                     ),
-                    child: const Text(
+                    child: Text(
                       'Récord',
                       style: TextStyle(
-                        color: AppColors.primaryGold,
+                        color: _c.gold,
                         fontSize: 10.5,
                         fontWeight: FontWeight.w800,
                       ),
@@ -1117,8 +1119,8 @@ class _MyTripsScreenState extends State<MyTripsScreen> {
               const SizedBox(height: 8),
               Text(
                 trip.notes!,
-                style: const TextStyle(
-                  color: AppColors.silver,
+                style: TextStyle(
+                  color: _c.textSecondary,
                   fontSize: 12,
                   fontStyle: FontStyle.italic,
                   height: 1.3,
@@ -1137,8 +1139,8 @@ class _MyTripsScreenState extends State<MyTripsScreen> {
                   recoveries: trip.streamRecoveryCount ?? 0,
                 ),
                 key: ValueKey('trip_diag_${trip.id}'),
-                style: const TextStyle(
-                  color: AppColors.secondaryTextDark,
+                style: TextStyle(
+                  color: _c.textMuted,
                   fontSize: 10.5,
                   fontWeight: FontWeight.w600,
                 ),
@@ -1166,12 +1168,12 @@ class _MyTripsScreenState extends State<MyTripsScreen> {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Icon(icon, size: 14, color: AppColors.cyanLuminous),
+        Icon(icon, size: 14, color: _c.accent),
         const SizedBox(width: 4),
         Text(
           text,
-          style: const TextStyle(
-            color: AppColors.whiteSurface,
+          style: TextStyle(
+            color: _c.textPrimary,
             fontSize: 12.5,
             fontWeight: FontWeight.w700,
           ),
@@ -1217,6 +1219,7 @@ class _EditTripDetailsSheet extends StatefulWidget {
 }
 
 class _EditTripDetailsSheetState extends State<_EditTripDetailsSheet> {
+  AppAdaptiveColors get _c => AppAdaptiveColors.of(context);
   late final TextEditingController _titleCtrl;
   late final TextEditingController _notesCtrl;
 
@@ -1239,10 +1242,10 @@ class _EditTripDetailsSheetState extends State<_EditTripDetailsSheet> {
     final bottomInset = MediaQuery.of(context).viewInsets.bottom;
     return Container(
       padding: EdgeInsets.fromLTRB(20, 18, 20, 20 + bottomInset),
-      decoration: const BoxDecoration(
-        color: AppColors.stormNavy,
+      decoration: BoxDecoration(
+        color: _c.cardBg,
         borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
-        border: Border(top: BorderSide(color: Color(0xFF2B4B68))),
+        border: Border(top: BorderSide(color: _c.borderStrong)),
       ),
       child: SafeArea(
         top: false,
@@ -1250,10 +1253,10 @@ class _EditTripDetailsSheetState extends State<_EditTripDetailsSheet> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const Text(
+            Text(
               'Editar detalles del viaje',
               style: TextStyle(
-                color: AppColors.whiteSurface,
+                color: _c.textPrimary,
                 fontSize: 16.5,
                 fontWeight: FontWeight.w800,
               ),
@@ -1261,24 +1264,24 @@ class _EditTripDetailsSheetState extends State<_EditTripDetailsSheet> {
             const SizedBox(height: 4),
             Text(
               '${widget.formattedDate} · ${widget.trip.distanceKm.toStringAsFixed(2)} km',
-              style: const TextStyle(color: AppColors.silver, fontSize: 12),
+              style: TextStyle(color: _c.textSecondary, fontSize: 12),
             ),
             const SizedBox(height: 14),
             TextField(
               key: const Key('edit_trip_title_field'),
               controller: _titleCtrl,
               textCapitalization: TextCapitalization.sentences,
-              style: const TextStyle(color: AppColors.whiteSurface),
+              style: TextStyle(color: _c.textPrimary),
               decoration: InputDecoration(
                 labelText: 'Nombre del viaje (opcional)',
                 hintText: 'Ej. Medellín → Santa Elena',
-                labelStyle: const TextStyle(color: AppColors.silver),
-                hintStyle: const TextStyle(color: AppColors.secondaryTextDark),
+                labelStyle: TextStyle(color: _c.textSecondary),
+                hintStyle: TextStyle(color: _c.textMuted),
                 filled: true,
-                fillColor: AppColors.nightBlue,
+                fillColor: _c.fieldBg,
                 border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(12),
-                  borderSide: const BorderSide(color: Color(0xFF2B4B68)),
+                  borderSide: BorderSide(color: _c.borderStrong),
                 ),
               ),
             ),
@@ -1288,17 +1291,17 @@ class _EditTripDetailsSheetState extends State<_EditTripDetailsSheet> {
               controller: _notesCtrl,
               maxLines: 3,
               textCapitalization: TextCapitalization.sentences,
-              style: const TextStyle(color: AppColors.whiteSurface),
+              style: TextStyle(color: _c.textPrimary),
               decoration: InputDecoration(
                 labelText: 'Notas de la ruta (opcional)',
                 hintText: 'Clima, paradas, estado de la vía...',
-                labelStyle: const TextStyle(color: AppColors.silver),
-                hintStyle: const TextStyle(color: AppColors.secondaryTextDark),
+                labelStyle: TextStyle(color: _c.textSecondary),
+                hintStyle: TextStyle(color: _c.textMuted),
                 filled: true,
-                fillColor: AppColors.nightBlue,
+                fillColor: _c.fieldBg,
                 border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(12),
-                  borderSide: const BorderSide(color: Color(0xFF2B4B68)),
+                  borderSide: BorderSide(color: _c.borderStrong),
                 ),
               ),
             ),
@@ -1308,8 +1311,8 @@ class _EditTripDetailsSheetState extends State<_EditTripDetailsSheet> {
                 Expanded(
                   child: OutlinedButton(
                     style: OutlinedButton.styleFrom(
-                      foregroundColor: AppColors.silver,
-                      side: const BorderSide(color: Color(0xFF2B4B68)),
+                      foregroundColor: _c.textSecondary,
+                      side: BorderSide(color: _c.borderStrong),
                       padding: const EdgeInsets.symmetric(vertical: 12),
                     ),
                     onPressed: () => Navigator.of(context).pop(),
@@ -1321,8 +1324,8 @@ class _EditTripDetailsSheetState extends State<_EditTripDetailsSheet> {
                   child: ElevatedButton(
                     key: const Key('save_trip_details_btn'),
                     style: ElevatedButton.styleFrom(
-                      backgroundColor: AppColors.cyanLuminous,
-                      foregroundColor: AppColors.nightBlue,
+                      backgroundColor: _c.accent,
+                      foregroundColor: _c.onAccent,
                       padding: const EdgeInsets.symmetric(vertical: 12),
                     ),
                     onPressed: () => Navigator.of(context).pop((

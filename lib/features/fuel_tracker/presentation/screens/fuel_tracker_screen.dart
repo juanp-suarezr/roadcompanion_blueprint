@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import '../../../../app/state/app_settings_state.dart';
 import '../../../../app/theme/app_colors.dart';
+import '../../../../app/theme/app_adaptive_colors.dart';
 import '../../../../app/theme/app_typography.dart';
 import '../../../entitlements/domain/entities/feature_key.dart';
 import '../../../entitlements/domain/services/billing_sync_controller.dart';
@@ -36,6 +37,7 @@ class FuelTrackerScreen extends StatefulWidget {
 }
 
 class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
+  AppAdaptiveColors get _c => AppAdaptiveColors.of(context);
   late final FuelTrackerService _service;
   late final TripDistanceTracker _tripTracker;
   late final FuelAnalyticsService _analytics;
@@ -142,10 +144,10 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
     final visibleLogs = _service.visibleLogs;
 
     return Scaffold(
-      backgroundColor: AppColors.nightBlue,
+      backgroundColor: _c.pageBg,
       appBar: AppBar(
-        backgroundColor: AppColors.stormNavy,
-        foregroundColor: AppColors.whiteSurface,
+        backgroundColor: _c.appBarBg,
+        foregroundColor: _c.appBarFg,
         elevation: 0,
         title: const Text(
           'Combustible',
@@ -153,8 +155,8 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
         ),
       ),
       floatingActionButton: FloatingActionButton.extended(
-        backgroundColor: AppColors.cyanLuminous,
-        foregroundColor: AppColors.nightBlue,
+        backgroundColor: _c.accent,
+        foregroundColor: _c.onAccent,
         icon: const Icon(Icons.local_gas_station_rounded),
         label: const Text(
           'Registrar tanqueada',
@@ -189,14 +191,14 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
                 Text(
                   'HISTORIAL DE TANQUEADAS',
                   style: AppTypography.badgeLabel.copyWith(
-                    color: AppColors.silver,
+                    color: _c.textSecondary,
                     letterSpacing: 1.1,
                   ),
                 ),
-                const Text(
+                Text(
                   'Tanqueos ilimitados',
                   style: TextStyle(
-                    color: AppColors.cyanLuminous,
+                    color: _c.accent,
                     fontSize: 11.5,
                     fontWeight: FontWeight.w700,
                   ),
@@ -227,16 +229,13 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         gradient: LinearGradient(
-          colors: [
-            AppColors.stormNavy,
-            AppColors.cardNavy.withValues(alpha: 0.95),
-          ],
+          colors: _c.headerGradient,
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
         ),
         borderRadius: BorderRadius.circular(16),
         border: Border.all(
-          color: AppColors.cyanLuminous.withValues(alpha: 0.45),
+          color: _c.accent.withValues(alpha: 0.45),
           width: 1.2,
         ),
       ),
@@ -250,7 +249,7 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
                 child: Text(
                   'ODÓMETRO ESTIMADO ACTUAL',
                   style: AppTypography.badgeLabel.copyWith(
-                    color: AppColors.cyanLuminous,
+                    color: _c.accent,
                     letterSpacing: 1.1,
                   ),
                 ),
@@ -258,7 +257,7 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
               InkWell(
                 onTap: _openMotorcycleScreen,
                 borderRadius: BorderRadius.circular(8),
-                child: const Padding(
+                child: Padding(
                   padding: EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
@@ -266,7 +265,7 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
                       Text(
                         'Motocicleta',
                         style: TextStyle(
-                          color: AppColors.silver,
+                          color: _c.textSecondary,
                           fontSize: 11.5,
                           fontWeight: FontWeight.w700,
                         ),
@@ -274,7 +273,7 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
                       SizedBox(width: 2),
                       Icon(
                         Icons.chevron_right_rounded,
-                        color: AppColors.silver,
+                        color: _c.textSecondary,
                         size: 16,
                       ),
                     ],
@@ -286,8 +285,8 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
           const SizedBox(height: 6),
           Text(
             '${estimatedOdo.toStringAsFixed(1)} km',
-            style: const TextStyle(
-              color: AppColors.whiteSurface,
+            style: TextStyle(
+              color: _c.textPrimary,
               fontSize: 28,
               fontWeight: FontWeight.w800,
             ),
@@ -297,8 +296,8 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
             extraTripsKm > 0
                 ? 'Incluye +${extraTripsKm.toStringAsFixed(1)} km en tramos registrados. Ajusta tu odómetro desde Motocicleta.'
                 : 'Solo lectura · Ajusta el kilometraje real desde Motocicleta.',
-            style: const TextStyle(
-              color: AppColors.silver,
+            style: TextStyle(
+              color: _c.textSecondary,
               fontSize: 12,
               height: 1.3,
             ),
@@ -319,9 +318,9 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
     return Container(
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
-        color: AppColors.stormNavy,
+        color: _c.cardBg,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: const Color(0xFF223C54)),
+        border: Border.all(color: _c.border),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -332,14 +331,14 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
               Text(
                 'ÚLTIMO CONSUMO REAL',
                 style: AppTypography.badgeLabel.copyWith(
-                  color: AppColors.cyanLuminous,
+                  color: _c.accent,
                   letterSpacing: 1.1,
                 ),
               ),
               Text(
                 '$totalCount ${totalCount == 1 ? "tanqueada" : "tanqueadas"}',
-                style: const TextStyle(
-                  color: AppColors.silver,
+                style: TextStyle(
+                  color: _c.textSecondary,
                   fontSize: 11.5,
                   fontWeight: FontWeight.w700,
                 ),
@@ -349,8 +348,8 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
           const SizedBox(height: 6),
           Text(
             consumption != null ? consumption.formatted : 'Sin cálculo aún',
-            style: const TextStyle(
-              color: AppColors.whiteSurface,
+            style: TextStyle(
+              color: _c.textPrimary,
               fontSize: 26,
               fontWeight: FontWeight.w800,
             ),
@@ -360,8 +359,8 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
             consumption != null
                 ? 'Calculado sobre ${consumption.distanceKm.toStringAsFixed(0)} km (${consumption.volumeUsed.toStringAsFixed(2)} ${consumption.unitLabel == 'km/L' ? 'L' : 'gal'})'
                 : 'Registra al menos 2 tanqueos con tanque lleno para ver tu rendimiento real.',
-            style: const TextStyle(
-              color: AppColors.silver,
+            style: TextStyle(
+              color: _c.textSecondary,
               fontSize: 12,
               height: 1.3,
             ),
@@ -393,25 +392,25 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       decoration: BoxDecoration(
-        color: AppColors.nightBlue.withValues(alpha: 0.6),
+        color: _c.surfaceInset,
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: const Color(0xFF223C54)),
+        border: Border.all(color: _c.border),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
             label,
-            style: const TextStyle(
-              color: AppColors.secondaryTextDark,
+            style: TextStyle(
+              color: _c.textMuted,
               fontSize: 11,
             ),
           ),
           const SizedBox(height: 3),
           Text(
             value,
-            style: const TextStyle(
-              color: AppColors.whiteSurface,
+            style: TextStyle(
+              color: _c.textPrimary,
               fontSize: 15,
               fontWeight: FontWeight.w800,
             ),
@@ -428,28 +427,28 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
       return Container(
         padding: const EdgeInsets.all(14),
         decoration: BoxDecoration(
-          color: AppColors.stormNavy,
+          color: _c.cardBg,
           borderRadius: BorderRadius.circular(14),
           border: Border.all(
-            color: AppColors.cyanLuminous.withValues(alpha: 0.35),
+            color: _c.accent.withValues(alpha: 0.35),
           ),
         ),
         child: Row(
           children: [
-            const Icon(
+            Icon(
               Icons.lock_outline_rounded,
-              color: AppColors.cyanLuminous,
+              color: _c.accent,
               size: 22,
             ),
             const SizedBox(width: 10),
-            const Expanded(
+            Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
                     'Analítica y Autonomía · REstellar Pro',
                     style: TextStyle(
-                      color: AppColors.whiteSurface,
+                      color: _c.textPrimary,
                       fontSize: 13,
                       fontWeight: FontWeight.w800,
                     ),
@@ -458,7 +457,7 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
                   Text(
                     'Desbloquea autonomía estimada restante, alerta de caída de rendimiento (> 15 %) y costo/km.',
                     style: TextStyle(
-                      color: AppColors.silver,
+                      color: _c.textSecondary,
                       fontSize: 11.5,
                       height: 1.3,
                     ),
@@ -469,7 +468,7 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
             const SizedBox(width: 8),
             TextButton(
               style: TextButton.styleFrom(
-                foregroundColor: AppColors.cyanLuminous,
+                foregroundColor: _c.accent,
                 padding: const EdgeInsets.symmetric(
                   horizontal: 10,
                   vertical: 6,
@@ -494,10 +493,10 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: AppColors.stormNavy,
+        color: _c.cardBg,
         borderRadius: BorderRadius.circular(16),
         border: Border.all(
-          color: AppColors.cyanLuminous.withValues(alpha: 0.4),
+          color: _c.accent.withValues(alpha: 0.4),
         ),
       ),
       child: Column(
@@ -505,9 +504,9 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
         children: [
           Row(
             children: [
-              const Icon(
+              Icon(
                 Icons.analytics_outlined,
-                color: AppColors.cyanLuminous,
+                color: _c.accent,
                 size: 18,
               ),
               const SizedBox(width: 6),
@@ -515,7 +514,7 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
                 child: Text(
                   'ANALÍTICA Y AUTONOMÍA',
                   style: AppTypography.badgeLabel.copyWith(
-                    color: AppColors.cyanLuminous,
+                    color: _c.accent,
                     letterSpacing: 1.1,
                   ),
                 ),
@@ -530,8 +529,8 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
                   ),
                   child: Text(
                     'Tanque ${_analytics.tankCapacityLiters.toStringAsFixed(1)} L',
-                    style: const TextStyle(
-                      color: AppColors.silver,
+                    style: TextStyle(
+                      color: _c.textSecondary,
                       fontSize: 11.5,
                       fontWeight: FontWeight.w700,
                       decoration: TextDecoration.underline,
@@ -568,17 +567,17 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
               decoration: BoxDecoration(
-                color: AppColors.primaryGold.withValues(alpha: 0.14),
+                color: _c.gold.withValues(alpha: 0.14),
                 borderRadius: BorderRadius.circular(10),
                 border: Border.all(
-                  color: AppColors.primaryGold.withValues(alpha: 0.55),
+                  color: _c.gold.withValues(alpha: 0.55),
                 ),
               ),
-              child: const Row(
+              child: Row(
                 children: [
                   Icon(
                     Icons.warning_amber_rounded,
-                    color: AppColors.primaryGold,
+                    color: _c.gold,
                     size: 18,
                   ),
                   SizedBox(width: 8),
@@ -586,7 +585,7 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
                     child: Text(
                       'Alerta de consumo: tu último rendimiento cayó más de 15 % frente al promedio reciente.',
                       style: TextStyle(
-                        color: AppColors.whiteSurface,
+                        color: _c.textPrimary,
                         fontSize: 11.5,
                         height: 1.3,
                       ),
@@ -608,11 +607,11 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
     final updated = await showDialog<double>(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: AppColors.stormNavy,
-        title: const Text(
+        backgroundColor: _c.cardBg,
+        title: Text(
           'Capacidad del tanque (Litros)',
           style: TextStyle(
-            color: AppColors.whiteSurface,
+            color: _c.textPrimary,
             fontSize: 16,
             fontWeight: FontWeight.w800,
           ),
@@ -620,7 +619,7 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
         content: TextField(
           controller: ctrl,
           keyboardType: const TextInputType.numberWithOptions(decimal: true),
-          style: const TextStyle(color: AppColors.whiteSurface),
+          style: TextStyle(color: _c.textPrimary),
           decoration: const InputDecoration(
             hintText: 'Ej. 15.0',
             suffixText: 'L',
@@ -653,22 +652,22 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
     return Container(
       padding: const EdgeInsets.all(24),
       decoration: BoxDecoration(
-        color: AppColors.stormNavy,
+        color: _c.cardBg,
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: const Color(0xFF223C54)),
+        border: Border.all(color: _c.border),
       ),
-      child: const Column(
+      child: Column(
         children: [
           Icon(
             Icons.local_gas_station_outlined,
-            color: AppColors.cyanLuminous,
+            color: _c.accent,
             size: 36,
           ),
           SizedBox(height: 10),
           Text(
             'Aún no tienes tanqueadas registradas',
             style: TextStyle(
-              color: AppColors.whiteSurface,
+              color: _c.textPrimary,
               fontSize: 15,
               fontWeight: FontWeight.w700,
             ),
@@ -678,7 +677,7 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
             'Pulsa "Registrar tanqueada" para llevar tu control de odómetro, volumen y rendimiento real.',
             textAlign: TextAlign.center,
             style: TextStyle(
-              color: AppColors.silver,
+              color: _c.textSecondary,
               fontSize: 12.5,
               height: 1.35,
             ),
@@ -697,9 +696,9 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: AppColors.stormNavy,
+        color: _c.cardBg,
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: const Color(0xFF223C54)),
+        border: Border.all(color: _c.border),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -709,8 +708,8 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
               Expanded(
                 child: Text(
                   station,
-                  style: const TextStyle(
-                    color: AppColors.whiteSurface,
+                  style: TextStyle(
+                    color: _c.textPrimary,
                     fontSize: 14.5,
                     fontWeight: FontWeight.w700,
                   ),
@@ -720,8 +719,8 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                 decoration: BoxDecoration(
                   color: (log.isFullTank
-                          ? AppColors.cyanLuminous
-                          : AppColors.primaryGold)
+                          ? _c.accent
+                          : _c.gold)
                       .withValues(alpha: 0.16),
                   borderRadius: BorderRadius.circular(6),
                 ),
@@ -729,8 +728,8 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
                   log.isFullTank ? 'Lleno' : 'Parcial',
                   style: TextStyle(
                     color: log.isFullTank
-                        ? AppColors.cyanLuminous
-                        : AppColors.primaryGold,
+                        ? _c.accent
+                        : _c.gold,
                     fontSize: 10.5,
                     fontWeight: FontWeight.w700,
                   ),
@@ -739,9 +738,9 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
               IconButton(
                 tooltip: 'Eliminar tanqueada',
                 visualDensity: VisualDensity.compact,
-                icon: const Icon(
+                icon: Icon(
                   Icons.delete_outline_rounded,
-                  color: AppColors.secondaryTextDark,
+                  color: _c.textMuted,
                   size: 18,
                 ),
                 onPressed: () => _service.deleteLog(log.id),
@@ -750,8 +749,8 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
           ),
           Text(
             dateStr,
-            style: const TextStyle(
-              color: AppColors.secondaryTextDark,
+            style: TextStyle(
+              color: _c.textMuted,
               fontSize: 11.5,
             ),
           ),
@@ -778,8 +777,8 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
             const SizedBox(height: 8),
             Text(
               log.notes!,
-              style: const TextStyle(
-                color: AppColors.silver,
+              style: TextStyle(
+                color: _c.textSecondary,
                 fontSize: 12,
                 fontStyle: FontStyle.italic,
               ),
@@ -794,12 +793,12 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Icon(icon, size: 14, color: AppColors.cyanLuminous),
+        Icon(icon, size: 14, color: _c.accent),
         const SizedBox(width: 4),
         Text(
           text,
-          style: const TextStyle(
-            color: AppColors.whiteSurface,
+          style: TextStyle(
+            color: _c.textPrimary,
             fontSize: 12.5,
             fontWeight: FontWeight.w600,
           ),
@@ -853,7 +852,7 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
             Text(
               'TRAMOS REGISTRADOS',
               style: AppTypography.badgeLabel.copyWith(
-                color: AppColors.silver,
+                color: _c.textSecondary,
                 letterSpacing: 1.1,
               ),
             ),
@@ -865,8 +864,8 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
                   : 'REstellar Pro',
               style: TextStyle(
                 color: _tripTracker.isRecording
-                    ? const Color(0xFF4CD97B)
-                    : AppColors.cyanLuminous,
+                    ? _c.success
+                    : _c.accent,
                 fontSize: 11.5,
                 fontWeight: FontWeight.w700,
               ),
@@ -935,9 +934,9 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
       width: double.infinity,
       child: OutlinedButton.icon(
         style: OutlinedButton.styleFrom(
-          foregroundColor: AppColors.cyanLuminous,
+          foregroundColor: _c.accent,
           side: BorderSide(
-            color: AppColors.cyanLuminous.withValues(alpha: 0.55),
+            color: _c.accent.withValues(alpha: 0.55),
           ),
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
           shape: RoundedRectangleBorder(
@@ -983,25 +982,25 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       decoration: BoxDecoration(
-        color: AppColors.stormNavy,
+        color: _c.cardBg,
         borderRadius: BorderRadius.circular(10),
         border: Border.all(
-          color: AppColors.cyanLuminous.withValues(alpha: 0.3),
+          color: _c.accent.withValues(alpha: 0.3),
         ),
       ),
       child: Row(
         children: [
-          const Icon(
+          Icon(
             Icons.gps_fixed_rounded,
-            color: AppColors.cyanLuminous,
+            color: _c.accent,
             size: 16,
           ),
           const SizedBox(width: 8),
           Expanded(
             child: Text(
               message,
-              style: const TextStyle(
-                color: AppColors.silver,
+              style: TextStyle(
+                color: _c.textSecondary,
                 fontSize: 11.5,
                 height: 1.3,
               ),
@@ -1019,22 +1018,22 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
         color: AppColors.electricBlue.withValues(alpha: 0.14),
         borderRadius: BorderRadius.circular(14),
         border: Border.all(
-          color: AppColors.cyanLuminous.withValues(alpha: 0.45),
+          color: _c.accent.withValues(alpha: 0.45),
         ),
       ),
       child: Row(
         children: [
-          const Icon(
+          Icon(
             Icons.route_rounded,
-            color: AppColors.cyanLuminous,
+            color: _c.accent,
             size: 22,
           ),
           const SizedBox(width: 10),
-          const Expanded(
+          Expanded(
             child: Text(
               'El rastreo automático de tramos (GPS en segundo plano o con Tripper Pod) es una función de REstellar Pro.',
               style: TextStyle(
-                color: AppColors.whiteSurface,
+                color: _c.textPrimary,
                 fontSize: 12,
                 height: 1.35,
               ),
@@ -1043,7 +1042,7 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
           const SizedBox(width: 8),
           TextButton(
             style: TextButton.styleFrom(
-              foregroundColor: AppColors.cyanLuminous,
+              foregroundColor: _c.accent,
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
             ),
             onPressed: _openPaywall,
@@ -1066,10 +1065,10 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: AppColors.stormNavy,
+        color: _c.cardBg,
         borderRadius: BorderRadius.circular(14),
         border: Border.all(
-          color: (inGrace ? AppColors.primaryGold : const Color(0xFF4CD97B))
+          color: (inGrace ? _c.gold : _c.success)
               .withValues(alpha: 0.65),
           width: 1.2,
         ),
@@ -1086,8 +1085,8 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
                           ? Icons.bluetooth_connected_rounded
                           : Icons.sensors_rounded),
                 color: inGrace
-                    ? AppColors.primaryGold
-                    : const Color(0xFF4CD97B),
+                    ? _c.gold
+                    : _c.success,
                 size: 24,
               ),
               const SizedBox(width: 12),
@@ -1099,8 +1098,8 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
                       inGrace
                           ? 'Tramo en pausa (esperando reconexión Tripper)'
                           : 'Tramo en curso · $distanceStr',
-                      style: const TextStyle(
-                        color: AppColors.whiteSurface,
+                      style: TextStyle(
+                        color: _c.textPrimary,
                         fontSize: 13.5,
                         fontWeight: FontWeight.w800,
                       ),
@@ -1114,8 +1113,8 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
                                 : 'Tramo manual en curso · $modeLabel'),
                       style: TextStyle(
                         color: isAutoTripper
-                            ? const Color(0xFF4CD97B)
-                            : AppColors.silver,
+                            ? _c.success
+                            : _c.textSecondary,
                         fontSize: 11.5,
                         fontWeight: isAutoTripper
                             ? FontWeight.w700
@@ -1128,13 +1127,13 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                 decoration: BoxDecoration(
-                  color: AppColors.cyanLuminous.withValues(alpha: 0.16),
+                  color: _c.accent.withValues(alpha: 0.16),
                   borderRadius: BorderRadius.circular(6),
                 ),
                 child: Text(
                   modeLabel,
-                  style: const TextStyle(
-                    color: AppColors.cyanLuminous,
+                  style: TextStyle(
+                    color: _c.accent,
                     fontSize: 10.5,
                     fontWeight: FontWeight.w700,
                   ),
@@ -1146,8 +1145,8 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
             const SizedBox(height: 8),
             Text(
               diagnosticSummary,
-              style: const TextStyle(
-                color: AppColors.secondaryTextDark,
+              style: TextStyle(
+                color: _c.textMuted,
                 fontSize: 11,
                 fontWeight: FontWeight.w600,
               ),
@@ -1158,9 +1157,9 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
             width: double.infinity,
             child: OutlinedButton.icon(
               style: OutlinedButton.styleFrom(
-                foregroundColor: const Color(0xFFFF6B6B),
+                foregroundColor: _c.danger,
                 side: BorderSide(
-                  color: const Color(0xFFFF6B6B).withValues(alpha: 0.6),
+                  color: _c.danger.withValues(alpha: 0.6),
                 ),
                 padding: const EdgeInsets.symmetric(
                   horizontal: 12,
@@ -1187,19 +1186,19 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: AppColors.stormNavy,
+        color: _c.cardBg,
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: const Color(0xFF223C54)),
+        border: Border.all(color: _c.border),
       ),
-      child: const Row(
+      child: Row(
         children: [
-          Icon(Icons.route_outlined, color: AppColors.cyanLuminous, size: 22),
+          Icon(Icons.route_outlined, color: _c.accent, size: 22),
           SizedBox(width: 12),
           Expanded(
             child: Text(
               'Tus tramos se registrarán automáticamente al conectarte al Tripper Pod (con Maps/Waze o solo Tripper).',
               style: TextStyle(
-                color: AppColors.silver,
+                color: _c.textSecondary,
                 fontSize: 12,
                 height: 1.35,
               ),
@@ -1212,17 +1211,17 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
 
   Widget _buildTripSessionTile(TripSession session) {
     final modeColor = session.mode == TripRecordingMode.guidedBridge
-        ? AppColors.cyanLuminous
+        ? _c.accent
         : (session.mode == TripRecordingMode.internalNav
-              ? const Color(0xFF4CD97B)
-              : AppColors.primaryGold);
+              ? _c.success
+              : _c.gold);
 
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: AppColors.stormNavy,
+        color: _c.cardBg,
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: const Color(0xFF223C54)),
+        border: Border.all(color: _c.border),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1232,8 +1231,8 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
               Expanded(
                 child: Text(
                   _formatDate(session.startedAt),
-                  style: const TextStyle(
-                    color: AppColors.whiteSurface,
+                  style: TextStyle(
+                    color: _c.textPrimary,
                     fontSize: 13.5,
                     fontWeight: FontWeight.w700,
                   ),
@@ -1292,6 +1291,7 @@ class _AddFuelLogSheet extends StatefulWidget {
 }
 
 class _AddFuelLogSheetState extends State<_AddFuelLogSheet> {
+  AppAdaptiveColors get _c => AppAdaptiveColors.of(context);
   final _odometerCtrl = TextEditingController();
   final _volumeCtrl = TextEditingController();
   final _costCtrl = TextEditingController();
@@ -1400,10 +1400,10 @@ class _AddFuelLogSheetState extends State<_AddFuelLogSheet> {
         top: 16,
         bottom: MediaQuery.of(context).viewInsets.bottom + 20,
       ),
-      decoration: const BoxDecoration(
-        color: AppColors.stormNavy,
+      decoration: BoxDecoration(
+        color: _c.cardBg,
         borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
-        border: Border(top: BorderSide(color: Color(0xFF2B4B68))),
+        border: Border(top: BorderSide(color: _c.borderStrong)),
       ),
       child: Material(
         type: MaterialType.transparency,
@@ -1412,10 +1412,10 @@ class _AddFuelLogSheetState extends State<_AddFuelLogSheet> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const Text(
+            Text(
               'Nueva tanqueada',
               style: TextStyle(
-                color: AppColors.whiteSurface,
+                color: _c.textPrimary,
                 fontSize: 18,
                 fontWeight: FontWeight.w800,
               ),
@@ -1427,7 +1427,7 @@ class _AddFuelLogSheetState extends State<_AddFuelLogSheet> {
               keyboardType: const TextInputType.numberWithOptions(
                 decimal: true,
               ),
-              style: const TextStyle(color: AppColors.whiteSurface),
+              style: TextStyle(color: _c.textPrimary),
               decoration: _inputDecoration('Odómetro (km)', hint: 'Ej. 12450'),
             ),
             const SizedBox(height: 10),
@@ -1440,7 +1440,7 @@ class _AddFuelLogSheetState extends State<_AddFuelLogSheet> {
                     keyboardType: const TextInputType.numberWithOptions(
                       decimal: true,
                     ),
-                    style: const TextStyle(color: AppColors.whiteSurface),
+                    style: TextStyle(color: _c.textPrimary),
                     decoration: _inputDecoration(
                       'Volumen ($_volumeUnit)',
                       hint: 'Ej. 2.5',
@@ -1467,7 +1467,7 @@ class _AddFuelLogSheetState extends State<_AddFuelLogSheet> {
               keyboardType: const TextInputType.numberWithOptions(
                 decimal: true,
               ),
-              style: const TextStyle(color: AppColors.whiteSurface),
+              style: TextStyle(color: _c.textPrimary),
               decoration: _inputDecoration(
                 'Costo total (COP)',
                 hint: 'Ej. 38000',
@@ -1477,7 +1477,7 @@ class _AddFuelLogSheetState extends State<_AddFuelLogSheet> {
             TextField(
               key: const Key('fuel_station_field'),
               controller: _stationCtrl,
-              style: const TextStyle(color: AppColors.whiteSurface),
+              style: TextStyle(color: _c.textPrimary),
               decoration: _inputDecoration(
                 'Estación (opcional)',
                 hint: 'Ej. Terpel El Cable',
@@ -1487,7 +1487,7 @@ class _AddFuelLogSheetState extends State<_AddFuelLogSheet> {
             TextField(
               key: const Key('fuel_notes_field'),
               controller: _notesCtrl,
-              style: const TextStyle(color: AppColors.whiteSurface),
+              style: TextStyle(color: _c.textPrimary),
               decoration: _inputDecoration(
                 'Notas (opcional)',
                 hint: 'Ej. Corriente / Extra',
@@ -1496,18 +1496,18 @@ class _AddFuelLogSheetState extends State<_AddFuelLogSheet> {
             const SizedBox(height: 8),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
-              activeThumbColor: AppColors.cyanLuminous,
-              title: const Text(
+              activeThumbColor: _c.accent,
+              title: Text(
                 'Tanque lleno',
                 style: TextStyle(
-                  color: AppColors.whiteSurface,
+                  color: _c.textPrimary,
                   fontWeight: FontWeight.w600,
                 ),
               ),
-              subtitle: const Text(
+              subtitle: Text(
                 'Necesario para calcular el rendimiento real tanque a tanque.',
                 style: TextStyle(
-                  color: AppColors.secondaryTextDark,
+                  color: _c.textMuted,
                   fontSize: 11.5,
                 ),
               ),
@@ -1519,10 +1519,10 @@ class _AddFuelLogSheetState extends State<_AddFuelLogSheet> {
               Container(
                 padding: const EdgeInsets.all(10),
                 decoration: BoxDecoration(
-                  color: AppColors.primaryGold.withValues(alpha: 0.14),
+                  color: _c.gold.withValues(alpha: 0.14),
                   borderRadius: BorderRadius.circular(10),
                   border: Border.all(
-                    color: AppColors.primaryGold.withValues(alpha: 0.5),
+                    color: _c.gold.withValues(alpha: 0.5),
                   ),
                 ),
                 child: Column(
@@ -1530,8 +1530,8 @@ class _AddFuelLogSheetState extends State<_AddFuelLogSheet> {
                   children: [
                     Text(
                       _validationError!,
-                      style: const TextStyle(
-                        color: AppColors.primaryGold,
+                      style: TextStyle(
+                        color: _c.gold,
                         fontSize: 12,
                         height: 1.35,
                       ),
@@ -1540,8 +1540,8 @@ class _AddFuelLogSheetState extends State<_AddFuelLogSheet> {
                       const SizedBox(height: 8),
                       OutlinedButton(
                         style: OutlinedButton.styleFrom(
-                          foregroundColor: AppColors.primaryGold,
-                          side: const BorderSide(color: AppColors.primaryGold),
+                          foregroundColor: _c.gold,
+                          side: BorderSide(color: _c.gold),
                         ),
                         onPressed: _isSaving
                             ? null
@@ -1556,8 +1556,8 @@ class _AddFuelLogSheetState extends State<_AddFuelLogSheet> {
             const SizedBox(height: 14),
             ElevatedButton(
               style: ElevatedButton.styleFrom(
-                backgroundColor: AppColors.cyanLuminous,
-                foregroundColor: AppColors.nightBlue,
+                backgroundColor: _c.accent,
+                foregroundColor: _c.onAccent,
                 minimumSize: const Size.fromHeight(48),
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(12),
@@ -1580,21 +1580,21 @@ class _AddFuelLogSheetState extends State<_AddFuelLogSheet> {
     return InputDecoration(
       labelText: label,
       hintText: hint,
-      labelStyle: const TextStyle(color: AppColors.silver),
-      hintStyle: const TextStyle(color: AppColors.secondaryTextDark),
+      labelStyle: TextStyle(color: _c.textSecondary),
+      hintStyle: TextStyle(color: _c.textMuted),
       filled: true,
-      fillColor: AppColors.nightBlue.withValues(alpha: 0.65),
+      fillColor: _c.fieldBg,
       border: OutlineInputBorder(
         borderRadius: BorderRadius.circular(10),
-        borderSide: const BorderSide(color: Color(0xFF2B4B68)),
+        borderSide: BorderSide(color: _c.borderStrong),
       ),
       enabledBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(10),
-        borderSide: const BorderSide(color: Color(0xFF2B4B68)),
+        borderSide: BorderSide(color: _c.borderStrong),
       ),
       focusedBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(10),
-        borderSide: const BorderSide(color: AppColors.cyanLuminous),
+        borderSide: BorderSide(color: _c.accent),
       ),
     );
   }

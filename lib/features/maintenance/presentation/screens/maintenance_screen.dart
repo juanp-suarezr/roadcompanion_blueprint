@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import '../../../../app/state/app_settings_state.dart';
 import '../../../../app/theme/app_colors.dart';
+import '../../../../app/theme/app_adaptive_colors.dart';
 import '../../../../app/theme/app_typography.dart';
 import '../../../entitlements/domain/services/billing_sync_controller.dart';
 import '../../../entitlements/presentation/screens/estela_pro_paywall_screen.dart';
@@ -28,6 +29,7 @@ class MaintenanceScreen extends StatefulWidget {
 }
 
 class _MaintenanceScreenState extends State<MaintenanceScreen> {
+  AppAdaptiveColors get _c => AppAdaptiveColors.of(context);
   late final MaintenanceService _service;
   bool _showFreeLimitBanner = false;
 
@@ -147,10 +149,10 @@ class _MaintenanceScreenState extends State<MaintenanceScreen> {
     final atFreeLimit = !hasUnlimited && !_service.canAddActiveReminder;
 
     return Scaffold(
-      backgroundColor: AppColors.nightBlue,
+      backgroundColor: _c.pageBg,
       appBar: AppBar(
-        backgroundColor: AppColors.stormNavy,
-        foregroundColor: AppColors.whiteSurface,
+        backgroundColor: _c.appBarBg,
+        foregroundColor: _c.appBarFg,
         elevation: 0,
         title: const Text(
           'Mantenimiento',
@@ -158,8 +160,8 @@ class _MaintenanceScreenState extends State<MaintenanceScreen> {
         ),
       ),
       floatingActionButton: FloatingActionButton.extended(
-        backgroundColor: AppColors.cyanLuminous,
-        foregroundColor: AppColors.nightBlue,
+        backgroundColor: _c.accent,
+        foregroundColor: _c.onAccent,
         icon: const Icon(Icons.add_task_rounded),
         label: const Text(
           'Nuevo recordatorio',
@@ -196,7 +198,7 @@ class _MaintenanceScreenState extends State<MaintenanceScreen> {
             Text(
               'ATAJOS RÁPIDOS (1 TOQUE)',
               style: AppTypography.badgeLabel.copyWith(
-                color: AppColors.silver,
+                color: _c.textSecondary,
                 letterSpacing: 1.1,
               ),
             ),
@@ -209,7 +211,7 @@ class _MaintenanceScreenState extends State<MaintenanceScreen> {
                 Text(
                   'RECORDATORIOS ACTIVOS',
                   style: AppTypography.badgeLabel.copyWith(
-                    color: AppColors.silver,
+                    color: _c.textSecondary,
                     letterSpacing: 1.1,
                   ),
                 ),
@@ -217,8 +219,8 @@ class _MaintenanceScreenState extends State<MaintenanceScreen> {
                   hasUnlimited
                       ? 'Ilimitados (Pro)'
                       : 'Gratis: $activeCount / ${MaintenanceService.freeMaxActiveReminders}',
-                  style: const TextStyle(
-                    color: AppColors.cyanLuminous,
+                  style: TextStyle(
+                    color: _c.accent,
                     fontSize: 11.5,
                     fontWeight: FontWeight.w700,
                   ),
@@ -248,16 +250,13 @@ class _MaintenanceScreenState extends State<MaintenanceScreen> {
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
         gradient: LinearGradient(
-          colors: [
-            AppColors.stormNavy,
-            AppColors.cardNavy.withValues(alpha: 0.95),
-          ],
+          colors: _c.headerGradient,
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
         ),
         borderRadius: BorderRadius.circular(16),
         border: Border.all(
-          color: AppColors.cyanLuminous.withValues(alpha: 0.4),
+          color: _c.accent.withValues(alpha: 0.4),
           width: 1.2,
         ),
       ),
@@ -271,7 +270,7 @@ class _MaintenanceScreenState extends State<MaintenanceScreen> {
                 child: Text(
                   'ODÓMETRO ESTIMADO ACTUAL',
                   style: AppTypography.badgeLabel.copyWith(
-                    color: AppColors.cyanLuminous,
+                    color: _c.accent,
                     letterSpacing: 1.1,
                   ),
                 ),
@@ -279,7 +278,7 @@ class _MaintenanceScreenState extends State<MaintenanceScreen> {
               InkWell(
                 onTap: _openMotorcycleScreen,
                 borderRadius: BorderRadius.circular(8),
-                child: const Padding(
+                child: Padding(
                   padding: EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
@@ -287,7 +286,7 @@ class _MaintenanceScreenState extends State<MaintenanceScreen> {
                       Text(
                         'Motocicleta',
                         style: TextStyle(
-                          color: AppColors.silver,
+                          color: _c.textSecondary,
                           fontSize: 11.5,
                           fontWeight: FontWeight.w700,
                         ),
@@ -295,7 +294,7 @@ class _MaintenanceScreenState extends State<MaintenanceScreen> {
                       SizedBox(width: 2),
                       Icon(
                         Icons.chevron_right_rounded,
-                        color: AppColors.silver,
+                        color: _c.textSecondary,
                         size: 16,
                       ),
                     ],
@@ -307,8 +306,8 @@ class _MaintenanceScreenState extends State<MaintenanceScreen> {
           const SizedBox(height: 6),
           Text(
             '${odometerKm.toStringAsFixed(1)} km',
-            style: const TextStyle(
-              color: AppColors.whiteSurface,
+            style: TextStyle(
+              color: _c.textPrimary,
               fontSize: 28,
               fontWeight: FontWeight.w800,
             ),
@@ -318,8 +317,8 @@ class _MaintenanceScreenState extends State<MaintenanceScreen> {
             hasUnlimited
                 ? '$activeCount recordatorios monitoreados con tu último tanqueo + tramos registrados.'
                 : 'Plan Gratis: hasta ${MaintenanceService.freeMaxActiveReminders} recordatorios activos ($activeCount en uso).',
-            style: const TextStyle(
-              color: AppColors.silver,
+            style: TextStyle(
+              color: _c.textSecondary,
               fontSize: 12,
               height: 1.3,
             ),
@@ -339,15 +338,15 @@ class _MaintenanceScreenState extends State<MaintenanceScreen> {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
         decoration: BoxDecoration(
-          color: AppColors.stormNavy,
+          color: _c.cardBg,
           borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: const Color(0xFF223C54)),
+          border: Border.all(color: _c.border),
         ),
         child: Row(
           children: [
-            const Icon(
+            Icon(
               Icons.two_wheeler_rounded,
-              color: AppColors.cyanLuminous,
+              color: _c.accent,
               size: 18,
             ),
             const SizedBox(width: 8),
@@ -355,25 +354,25 @@ class _MaintenanceScreenState extends State<MaintenanceScreen> {
               child: Text(
                 label,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  color: AppColors.silver,
+                style: TextStyle(
+                  color: _c.textSecondary,
                   fontSize: 12,
                   fontWeight: FontWeight.w700,
                 ),
               ),
             ),
             const SizedBox(width: 6),
-            const Text(
+            Text(
               'Cambiar en Motocicleta',
               style: TextStyle(
-                color: AppColors.cyanLuminous,
+                color: _c.accent,
                 fontSize: 11,
                 fontWeight: FontWeight.w700,
               ),
             ),
-            const Icon(
+            Icon(
               Icons.chevron_right_rounded,
-              color: AppColors.cyanLuminous,
+              color: _c.accent,
               size: 16,
             ),
           ],
@@ -408,10 +407,10 @@ class _MaintenanceScreenState extends State<MaintenanceScreen> {
 
   Widget _buildTemplateButton(MaintenanceTemplate template) {
     return Material(
-      color: AppColors.stormNavy,
+      color: _c.cardBg,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(12),
-        side: BorderSide(color: AppColors.cyanLuminous.withValues(alpha: 0.4)),
+        side: BorderSide(color: _c.accent.withValues(alpha: 0.4)),
       ),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
@@ -423,7 +422,7 @@ class _MaintenanceScreenState extends State<MaintenanceScreen> {
               Icon(
                 _iconForTemplate(template),
                 size: 17,
-                color: AppColors.cyanLuminous,
+                color: _c.accent,
               ),
               const SizedBox(width: 8),
               Expanded(
@@ -431,8 +430,8 @@ class _MaintenanceScreenState extends State<MaintenanceScreen> {
                   template.title,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    color: AppColors.whiteSurface,
+                  style: TextStyle(
+                    color: _c.textPrimary,
                     fontSize: 12,
                     fontWeight: FontWeight.w700,
                   ),
@@ -452,22 +451,22 @@ class _MaintenanceScreenState extends State<MaintenanceScreen> {
         color: AppColors.electricBlue.withValues(alpha: 0.14),
         borderRadius: BorderRadius.circular(14),
         border: Border.all(
-          color: AppColors.cyanLuminous.withValues(alpha: 0.45),
+          color: _c.accent.withValues(alpha: 0.45),
         ),
       ),
       child: Row(
         children: [
-          const Icon(
+          Icon(
             Icons.workspace_premium_rounded,
-            color: AppColors.cyanLuminous,
+            color: _c.accent,
             size: 22,
           ),
           const SizedBox(width: 10),
-          const Expanded(
+          Expanded(
             child: Text(
               'El plan Gratis incluye hasta 2 recordatorios activos. Activa REstellar Pro para agregar mantenimientos ilimitados.',
               style: TextStyle(
-                color: AppColors.whiteSurface,
+                color: _c.textPrimary,
                 fontSize: 12,
                 height: 1.35,
               ),
@@ -476,7 +475,7 @@ class _MaintenanceScreenState extends State<MaintenanceScreen> {
           const SizedBox(width: 8),
           TextButton(
             style: TextButton.styleFrom(
-              foregroundColor: AppColors.cyanLuminous,
+              foregroundColor: _c.accent,
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
             ),
             onPressed: _openPaywall,
@@ -494,22 +493,22 @@ class _MaintenanceScreenState extends State<MaintenanceScreen> {
     return Container(
       padding: const EdgeInsets.all(24),
       decoration: BoxDecoration(
-        color: AppColors.stormNavy,
+        color: _c.cardBg,
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: const Color(0xFF223C54)),
+        border: Border.all(color: _c.border),
       ),
-      child: const Column(
+      child: Column(
         children: [
           Icon(
             Icons.build_circle_outlined,
-            color: AppColors.cyanLuminous,
+            color: _c.accent,
             size: 36,
           ),
           SizedBox(height: 10),
           Text(
             'Sin recordatorios de mantenimiento',
             style: TextStyle(
-              color: AppColors.whiteSurface,
+              color: _c.textPrimary,
               fontSize: 15,
               fontWeight: FontWeight.w700,
             ),
@@ -519,7 +518,7 @@ class _MaintenanceScreenState extends State<MaintenanceScreen> {
             'Usa un atajo rápido (Revisión 500 km, Aceite, Cadena o SOAT) o pulsa "Nuevo recordatorio".',
             textAlign: TextAlign.center,
             style: TextStyle(
-              color: AppColors.silver,
+              color: _c.textSecondary,
               fontSize: 12.5,
               height: 1.35,
             ),
@@ -554,7 +553,7 @@ class _MaintenanceScreenState extends State<MaintenanceScreen> {
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: AppColors.stormNavy,
+        color: _c.cardBg,
         borderRadius: BorderRadius.circular(14),
         border: Border.all(color: statusColor.withValues(alpha: 0.45)),
       ),
@@ -569,8 +568,8 @@ class _MaintenanceScreenState extends State<MaintenanceScreen> {
                   children: [
                     Text(
                       reminder.title,
-                      style: const TextStyle(
-                        color: AppColors.whiteSurface,
+                      style: TextStyle(
+                        color: _c.textPrimary,
                         fontSize: 14.5,
                         fontWeight: FontWeight.w800,
                       ),
@@ -578,8 +577,8 @@ class _MaintenanceScreenState extends State<MaintenanceScreen> {
                     const SizedBox(height: 2),
                     Text(
                       reminder.categoryLabel,
-                      style: const TextStyle(
-                        color: AppColors.secondaryTextDark,
+                      style: TextStyle(
+                        color: _c.textMuted,
                         fontSize: 11.5,
                       ),
                     ),
@@ -609,7 +608,7 @@ class _MaintenanceScreenState extends State<MaintenanceScreen> {
             child: LinearProgressIndicator(
               value: eval.progress.clamp(0.0, 1.0),
               minHeight: 6,
-              backgroundColor: AppColors.nightBlue,
+              backgroundColor: _c.pageBg,
               valueColor: AlwaysStoppedAnimation<Color>(statusColor),
             ),
           ),
@@ -618,7 +617,7 @@ class _MaintenanceScreenState extends State<MaintenanceScreen> {
             detailParts.isNotEmpty
                 ? detailParts.join(' · ')
                 : 'Seguimiento activo',
-            style: const TextStyle(color: AppColors.silver, fontSize: 12),
+            style: TextStyle(color: _c.textSecondary, fontSize: 12),
           ),
           const SizedBox(height: 10),
           Row(
@@ -626,7 +625,7 @@ class _MaintenanceScreenState extends State<MaintenanceScreen> {
             children: [
               TextButton.icon(
                 style: TextButton.styleFrom(
-                  foregroundColor: AppColors.cyanLuminous,
+                  foregroundColor: _c.accent,
                   visualDensity: VisualDensity.compact,
                 ),
                 icon: const Icon(Icons.check_circle_outline_rounded, size: 17),
@@ -640,9 +639,9 @@ class _MaintenanceScreenState extends State<MaintenanceScreen> {
               IconButton(
                 tooltip: 'Eliminar recordatorio',
                 visualDensity: VisualDensity.compact,
-                icon: const Icon(
+                icon: Icon(
                   Icons.delete_outline_rounded,
-                  color: AppColors.secondaryTextDark,
+                  color: _c.textMuted,
                   size: 18,
                 ),
                 onPressed: () => _service.deleteReminder(reminder.id),
@@ -657,11 +656,11 @@ class _MaintenanceScreenState extends State<MaintenanceScreen> {
   Color _colorForStatus(MaintenanceStatus status) {
     switch (status) {
       case MaintenanceStatus.ok:
-        return const Color(0xFF4CD97B);
+        return _c.success;
       case MaintenanceStatus.upcoming:
-        return AppColors.primaryGold;
+        return _c.gold;
       case MaintenanceStatus.overdue:
-        return const Color(0xFFFF6B6B);
+        return _c.danger;
     }
   }
 
@@ -690,6 +689,7 @@ class _CreateMaintenanceSheet extends StatefulWidget {
 }
 
 class _CreateMaintenanceSheetState extends State<_CreateMaintenanceSheet> {
+  AppAdaptiveColors get _c => AppAdaptiveColors.of(context);
   final _titleCtrl = TextEditingController();
   final _intervalKmCtrl = TextEditingController(text: '3000');
   String _category = MaintenanceReminder.categoryService;
@@ -793,8 +793,8 @@ class _CreateMaintenanceSheetState extends State<_CreateMaintenanceSheet> {
 
     return Container(
       padding: EdgeInsets.fromLTRB(20, 18, 20, 20 + bottomInset),
-      decoration: const BoxDecoration(
-        color: AppColors.stormNavy,
+      decoration: BoxDecoration(
+        color: _c.cardBg,
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
       child: Material(
@@ -804,10 +804,10 @@ class _CreateMaintenanceSheetState extends State<_CreateMaintenanceSheet> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const Text(
+              Text(
                 'Nuevo recordatorio de mantenimiento',
                 style: TextStyle(
-                  color: AppColors.whiteSurface,
+                  color: _c.textPrimary,
                   fontSize: 17,
                   fontWeight: FontWeight.w800,
                 ),
@@ -815,10 +815,10 @@ class _CreateMaintenanceSheetState extends State<_CreateMaintenanceSheet> {
               const SizedBox(height: 14),
               TextField(
                 controller: _titleCtrl,
-                style: const TextStyle(color: AppColors.whiteSurface),
-                decoration: const InputDecoration(
+                style: TextStyle(color: _c.textPrimary),
+                decoration: InputDecoration(
                   labelText: 'Título (ej. Cambio de aceite, Pastillas)',
-                  labelStyle: TextStyle(color: AppColors.silver),
+                  labelStyle: TextStyle(color: _c.textSecondary),
                 ),
               ),
               const SizedBox(height: 12),
@@ -869,10 +869,10 @@ class _CreateMaintenanceSheetState extends State<_CreateMaintenanceSheet> {
                   keyboardType: const TextInputType.numberWithOptions(
                     decimal: true,
                   ),
-                  style: const TextStyle(color: AppColors.whiteSurface),
-                  decoration: const InputDecoration(
+                  style: TextStyle(color: _c.textPrimary),
+                  decoration: InputDecoration(
                     labelText: 'Intervalo (km)',
-                    labelStyle: TextStyle(color: AppColors.silver),
+                    labelStyle: TextStyle(color: _c.textSecondary),
                     suffixText: 'km',
                   ),
                 ),
@@ -891,8 +891,8 @@ class _CreateMaintenanceSheetState extends State<_CreateMaintenanceSheet> {
                 const SizedBox(height: 10),
                 Text(
                   _error!,
-                  style: const TextStyle(
-                    color: Color(0xFFFF6B6B),
+                  style: TextStyle(
+                    color: _c.danger,
                     fontSize: 12,
                   ),
                 ),
@@ -900,8 +900,8 @@ class _CreateMaintenanceSheetState extends State<_CreateMaintenanceSheet> {
               const SizedBox(height: 16),
               ElevatedButton(
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: AppColors.cyanLuminous,
-                  foregroundColor: AppColors.nightBlue,
+                  backgroundColor: _c.accent,
+                  foregroundColor: _c.onAccent,
                   padding: const EdgeInsets.symmetric(vertical: 14),
                 ),
                 onPressed: _saving ? null : _submit,

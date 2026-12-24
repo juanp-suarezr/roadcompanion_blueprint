@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:road_companion/app/theme/app_colors.dart';
 import 'package:road_companion/core/network/estela_api_client.dart';
 import 'package:road_companion/features/places/domain/services/divipola_service.dart';
 import 'package:road_companion/features/places/domain/services/places_directory_service.dart';
@@ -645,12 +646,14 @@ void main() {
         expect(find.text('Taller Aliado #1'), findsOneWidget);
         expect(find.text('Taller Aliado #15'), findsNothing);
 
-        // Verificar contraste oscuro (#0B1220) en el checkmark del chip activo "Todos"
+        // Verificar modo claro adaptativo y contraste blanco sobre fondo azul en chip activo "Todos"
+        final scaffold = tester.widget<Scaffold>(find.byType(Scaffold));
+        expect(scaffold.backgroundColor, equals(AppColors.lightBackground));
         final allChip = tester.widget<ChoiceChip>(
           find.byKey(const ValueKey('places_cat_all')),
         );
         expect(allChip.selected, isTrue);
-        expect(allChip.checkmarkColor, equals(const Color(0xFF0B1220)));
+        expect(allChip.checkmarkColor, equals(Colors.white));
 
         // Cargar la siguiente página
         final loadMoreBtn = find.byKey(const Key('places_load_more_button'));

@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-import '../../../../app/theme/app_colors.dart';
+import '../../../../app/theme/app_adaptive_colors.dart';
 import '../../domain/entities/odometer_anchor.dart';
 import '../../domain/services/fuel_analytics_service.dart';
 
@@ -27,6 +27,7 @@ class _AdjustOdometerSheet extends StatefulWidget {
 }
 
 class _AdjustOdometerSheetState extends State<_AdjustOdometerSheet> {
+  AppAdaptiveColors get _c => AppAdaptiveColors.of(context);
   late final TextEditingController _odoCtrl;
   bool _saving = false;
   String? _error;
@@ -96,8 +97,8 @@ class _AdjustOdometerSheetState extends State<_AdjustOdometerSheet> {
 
     return Container(
       padding: EdgeInsets.fromLTRB(20, 18, 20, 20 + bottomInset),
-      decoration: const BoxDecoration(
-        color: AppColors.stormNavy,
+      decoration: BoxDecoration(
+        color: _c.cardBg,
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
       child: Material(
@@ -107,10 +108,10 @@ class _AdjustOdometerSheetState extends State<_AdjustOdometerSheet> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const Text(
+              Text(
                 'Ajustar odómetro real',
                 style: TextStyle(
-                  color: AppColors.whiteSurface,
+                  color: _c.textPrimary,
                   fontSize: 17,
                   fontWeight: FontWeight.w800,
                 ),
@@ -118,7 +119,7 @@ class _AdjustOdometerSheetState extends State<_AdjustOdometerSheet> {
               const SizedBox(height: 6),
               Text(
                 'Odómetro estimado actual: ${_currentEstimated.toStringAsFixed(1)} km',
-                style: const TextStyle(color: AppColors.silver, fontSize: 12.5),
+                style: TextStyle(color: _c.textSecondary, fontSize: 12.5),
               ),
               const SizedBox(height: 14),
               TextField(
@@ -126,14 +127,14 @@ class _AdjustOdometerSheetState extends State<_AdjustOdometerSheet> {
                 keyboardType: const TextInputType.numberWithOptions(
                   decimal: true,
                 ),
-                style: const TextStyle(color: AppColors.whiteSurface),
+                style: TextStyle(color: _c.textPrimary),
                 onChanged: (_) => setState(() {
                   _error = null;
                   _pendingDecrease = null;
                 }),
-                decoration: const InputDecoration(
+                decoration: InputDecoration(
                   labelText: 'Kilometraje real del tablero',
-                  labelStyle: TextStyle(color: AppColors.silver),
+                  labelStyle: TextStyle(color: _c.textSecondary),
                   suffixText: 'km',
                 ),
               ),
@@ -145,12 +146,12 @@ class _AdjustOdometerSheetState extends State<_AdjustOdometerSheet> {
                     vertical: 8,
                   ),
                   decoration: BoxDecoration(
-                    color: AppColors.nightBlue.withValues(alpha: 0.7),
+                    color: _c.surfaceInset,
                     borderRadius: BorderRadius.circular(10),
                     border: Border.all(
                       color: (delta >= 0
-                              ? AppColors.cyanLuminous
-                              : AppColors.primaryGold)
+                              ? _c.accent
+                              : _c.gold)
                           .withValues(alpha: 0.45),
                     ),
                   ),
@@ -158,8 +159,8 @@ class _AdjustOdometerSheetState extends State<_AdjustOdometerSheet> {
                     'Diferencia: ${delta >= 0 ? "+" : ""}${delta.toStringAsFixed(1)} km (sin alterar tu promedio de consumo)',
                     style: TextStyle(
                       color: delta >= 0
-                          ? AppColors.cyanLuminous
-                          : AppColors.primaryGold,
+                          ? _c.accent
+                          : _c.gold,
                       fontSize: 12,
                       fontWeight: FontWeight.w700,
                     ),
@@ -171,10 +172,10 @@ class _AdjustOdometerSheetState extends State<_AdjustOdometerSheet> {
                 Container(
                   padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(
-                    color: AppColors.primaryGold.withValues(alpha: 0.14),
+                    color: _c.gold.withValues(alpha: 0.14),
                     borderRadius: BorderRadius.circular(12),
                     border: Border.all(
-                      color: AppColors.primaryGold.withValues(alpha: 0.6),
+                      color: _c.gold.withValues(alpha: 0.6),
                     ),
                   ),
                   child: Column(
@@ -182,8 +183,8 @@ class _AdjustOdometerSheetState extends State<_AdjustOdometerSheet> {
                     children: [
                       Text(
                         _pendingDecrease!.message,
-                        style: const TextStyle(
-                          color: AppColors.whiteSurface,
+                        style: TextStyle(
+                          color: _c.textPrimary,
                           fontSize: 12,
                           height: 1.35,
                         ),
@@ -191,8 +192,8 @@ class _AdjustOdometerSheetState extends State<_AdjustOdometerSheet> {
                       const SizedBox(height: 10),
                       OutlinedButton(
                         style: OutlinedButton.styleFrom(
-                          foregroundColor: AppColors.primaryGold,
-                          side: const BorderSide(color: AppColors.primaryGold),
+                          foregroundColor: _c.gold,
+                          side: BorderSide(color: _c.gold),
                         ),
                         onPressed: _saving
                             ? null
@@ -210,8 +211,8 @@ class _AdjustOdometerSheetState extends State<_AdjustOdometerSheet> {
                 const SizedBox(height: 10),
                 Text(
                   _error!,
-                  style: const TextStyle(
-                    color: Color(0xFFFF6B6B),
+                  style: TextStyle(
+                    color: _c.danger,
                     fontSize: 12,
                   ),
                 ),
@@ -219,8 +220,8 @@ class _AdjustOdometerSheetState extends State<_AdjustOdometerSheet> {
               const SizedBox(height: 16),
               ElevatedButton(
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: AppColors.cyanLuminous,
-                  foregroundColor: AppColors.nightBlue,
+                  backgroundColor: _c.accent,
+                  foregroundColor: _c.onAccent,
                   padding: const EdgeInsets.symmetric(vertical: 14),
                 ),
                 onPressed: _saving ? null : () => _submit(),

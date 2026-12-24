@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../../app/theme/app_adaptive_colors.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:road_companion/road_companion.dart';
@@ -46,6 +47,7 @@ class TripPlannerScreen extends StatefulWidget {
 }
 
 class _TripPlannerScreenState extends State<TripPlannerScreen> {
+  AppAdaptiveColors get _c => AppAdaptiveColors.of(context);
   static const String _unsetDestinationId = 'unset_dest';
 
   late RoutingService _routingService;
@@ -478,18 +480,18 @@ class _TripPlannerScreenState extends State<TripPlannerScreen> {
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: AppColors.surfaceNavy,
+        backgroundColor: _c.sheetBg,
         title: Text(title, style: const TextStyle(color: AppColors.error)),
         content: Text(
           message,
-          style: const TextStyle(color: AppColors.coldWhite),
+          style: TextStyle(color: _c.textPrimary),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text(
+            child: Text(
               'Cancelar',
-              style: TextStyle(color: AppColors.secondaryText),
+              style: TextStyle(color: _c.textSecondary),
             ),
           ),
           ElevatedButton(
@@ -512,21 +514,21 @@ class _TripPlannerScreenState extends State<TripPlannerScreen> {
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: AppColors.surfaceNavy,
+        backgroundColor: _c.sheetBg,
         title: Text(
           title,
-          style: const TextStyle(color: AppColors.cyanLuminous),
+          style: TextStyle(color: _c.accent),
         ),
         content: Text(
           message,
-          style: const TextStyle(color: AppColors.coldWhite),
+          style: TextStyle(color: _c.textPrimary),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text(
+            child: Text(
               'Entendido',
-              style: TextStyle(color: AppColors.cyanLuminous),
+              style: TextStyle(color: _c.accent),
             ),
           ),
         ],
@@ -541,7 +543,7 @@ class _TripPlannerScreenState extends State<TripPlannerScreen> {
 
     showModalBottomSheet(
       context: context,
-      backgroundColor: AppColors.surfaceNavy,
+      backgroundColor: _c.surfaceInset,
       isScrollControlled: true,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
@@ -564,8 +566,8 @@ class _TripPlannerScreenState extends State<TripPlannerScreen> {
                     isOrigin
                         ? 'Cambiar Origen del Itinerario'
                         : 'Cambiar Destino Final',
-                    style: const TextStyle(
-                      color: AppColors.coldWhite,
+                    style: TextStyle(
+                      color: _c.textPrimary,
                       fontSize: 16,
                       fontWeight: FontWeight.bold,
                     ),
@@ -573,14 +575,14 @@ class _TripPlannerScreenState extends State<TripPlannerScreen> {
                   const SizedBox(height: 12),
                   TextField(
                     controller: searchController,
-                    style: const TextStyle(color: AppColors.coldWhite),
+                    style: TextStyle(color: _c.textPrimary),
                     decoration: InputDecoration(
                       hintText: 'Buscar ciudad o punto de partida/llegada...',
-                      hintStyle: const TextStyle(
-                        color: AppColors.secondaryText,
+                      hintStyle: TextStyle(
+                        color: _c.textSecondary,
                       ),
                       filled: true,
-                      fillColor: AppColors.nightBlue,
+                      fillColor: _c.fieldBg,
                       suffixIcon: IconButton(
                         icon: isSearching
                             ? const SizedBox(
@@ -590,9 +592,9 @@ class _TripPlannerScreenState extends State<TripPlannerScreen> {
                                   strokeWidth: 2,
                                 ),
                               )
-                            : const Icon(
+                            : Icon(
                                 Icons.search,
-                                color: AppColors.cyanLuminous,
+                                color: _c.accent,
                               ),
                         onPressed: () async {
                           final query = searchController.text.trim();
@@ -635,13 +637,13 @@ class _TripPlannerScreenState extends State<TripPlannerScreen> {
                   ConstrainedBox(
                     constraints: const BoxConstraints(maxHeight: 220),
                     child: searchResults.isEmpty
-                        ? const Center(
+                        ? Center(
                             child: Padding(
                               padding: EdgeInsets.all(16.0),
                               child: Text(
                                 'Ingresa un término para buscar el punto deseado.',
                                 style: TextStyle(
-                                  color: AppColors.secondaryText,
+                                  color: _c.textSecondary,
                                   fontSize: 13,
                                 ),
                               ),
@@ -662,14 +664,14 @@ class _TripPlannerScreenState extends State<TripPlannerScreen> {
                                 ),
                                 title: Text(
                                   dest.title,
-                                  style: const TextStyle(
-                                    color: AppColors.coldWhite,
+                                  style: TextStyle(
+                                    color: _c.textPrimary,
                                   ),
                                 ),
                                 subtitle: Text(
                                   dest.subtitle,
-                                  style: const TextStyle(
-                                    color: AppColors.secondaryText,
+                                  style: TextStyle(
+                                    color: _c.textSecondary,
                                     fontSize: 11,
                                   ),
                                 ),
@@ -713,7 +715,7 @@ class _TripPlannerScreenState extends State<TripPlannerScreen> {
 
     showModalBottomSheet(
       context: context,
-      backgroundColor: AppColors.surfaceNavy,
+      backgroundColor: _c.surfaceInset,
       isScrollControlled: true,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
@@ -732,10 +734,10 @@ class _TripPlannerScreenState extends State<TripPlannerScreen> {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text(
+                  Text(
                     'Añadir Parada al Itinerario',
                     style: TextStyle(
-                      color: AppColors.coldWhite,
+                      color: _c.textPrimary,
                       fontSize: 16,
                       fontWeight: FontWeight.bold,
                     ),
@@ -743,14 +745,14 @@ class _TripPlannerScreenState extends State<TripPlannerScreen> {
                   const SizedBox(height: 12),
                   TextField(
                     controller: searchController,
-                    style: const TextStyle(color: AppColors.coldWhite),
+                    style: TextStyle(color: _c.textPrimary),
                     decoration: InputDecoration(
                       hintText: 'Buscar ciudad, gasolinera, mirador...',
-                      hintStyle: const TextStyle(
-                        color: AppColors.secondaryText,
+                      hintStyle: TextStyle(
+                        color: _c.textSecondary,
                       ),
                       filled: true,
-                      fillColor: AppColors.nightBlue,
+                      fillColor: _c.fieldBg,
                       suffixIcon: IconButton(
                         icon: isSearching
                             ? const SizedBox(
@@ -760,9 +762,9 @@ class _TripPlannerScreenState extends State<TripPlannerScreen> {
                                   strokeWidth: 2,
                                 ),
                               )
-                            : const Icon(
+                            : Icon(
                                 Icons.search,
-                                color: AppColors.cyanLuminous,
+                                color: _c.accent,
                               ),
                         onPressed: () async {
                           final query = searchController.text.trim();
@@ -910,13 +912,13 @@ class _TripPlannerScreenState extends State<TripPlannerScreen> {
                   ConstrainedBox(
                     constraints: const BoxConstraints(maxHeight: 220),
                     child: searchResults.isEmpty
-                        ? const Center(
+                        ? Center(
                             child: Padding(
                               padding: EdgeInsets.all(16.0),
                               child: Text(
                                 'Ingresa un término o selecciona una categoría.',
                                 style: TextStyle(
-                                  color: AppColors.secondaryText,
+                                  color: _c.textSecondary,
                                   fontSize: 13,
                                 ),
                               ),
@@ -927,20 +929,20 @@ class _TripPlannerScreenState extends State<TripPlannerScreen> {
                             itemBuilder: (c, i) {
                               final dest = searchResults[i];
                               return ListTile(
-                                leading: const Icon(
+                                leading: Icon(
                                   Icons.place,
-                                  color: AppColors.cyanLuminous,
+                                  color: _c.accent,
                                 ),
                                 title: Text(
                                   dest.title,
-                                  style: const TextStyle(
-                                    color: AppColors.coldWhite,
+                                  style: TextStyle(
+                                    color: _c.textPrimary,
                                   ),
                                 ),
                                 subtitle: Text(
                                   dest.subtitle,
-                                  style: const TextStyle(
-                                    color: AppColors.secondaryText,
+                                  style: TextStyle(
+                                    color: _c.textSecondary,
                                     fontSize: 11,
                                   ),
                                 ),
@@ -977,10 +979,10 @@ class _TripPlannerScreenState extends State<TripPlannerScreen> {
     void Function(TripStopType) onSelected,
   ) {
     return ActionChip(
-      backgroundColor: AppColors.nightBlue,
+      backgroundColor: _c.pageBg,
       label: Text(
         label,
-        style: const TextStyle(color: AppColors.cyanLuminous, fontSize: 12),
+        style: TextStyle(color: _c.accent, fontSize: 12),
       ),
       onPressed: () => onSelected(type),
     );
@@ -1011,13 +1013,14 @@ class _TripPlannerScreenState extends State<TripPlannerScreen> {
     final route = _itinerary.calculatedRoute;
 
     return Scaffold(
-      backgroundColor: AppColors.nightBlue,
+      backgroundColor: _c.pageBg,
       appBar: AppBar(
-        backgroundColor: AppColors.surfaceNavy,
-        title: const Text(
+        backgroundColor: _c.appBarBg,
+        foregroundColor: _c.appBarFg,
+        title: Text(
           'Planificador de Viaje REstellar',
           style: TextStyle(
-            color: AppColors.coldWhite,
+            color: _c.textPrimary,
             fontWeight: FontWeight.bold,
             fontSize: 18,
           ),
@@ -1037,14 +1040,14 @@ class _TripPlannerScreenState extends State<TripPlannerScreen> {
               padding: const EdgeInsets.all(10),
               margin: const EdgeInsets.only(bottom: 12),
               decoration: BoxDecoration(
-                color: AppColors.surfaceNavy,
+                color: _c.cardBg,
                 borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: AppColors.cardNavy),
+                border: Border.all(color: _c.border),
               ),
               child: Text(
                 _statusFeedback!,
-                style: const TextStyle(
-                  color: AppColors.cyanLuminous,
+                style: TextStyle(
+                  color: _c.accent,
                   fontSize: 13,
                 ),
               ),
@@ -1079,12 +1082,12 @@ class _TripPlannerScreenState extends State<TripPlannerScreen> {
     Widget leadingIcon;
     String titleText;
     String subtitleText;
-    Color titleColor = AppColors.coldWhite;
+    Color titleColor = _c.textPrimary;
 
     if (_isOriginManual) {
-      leadingIcon = const Icon(
+      leadingIcon = Icon(
         Icons.edit_location_alt,
-        color: AppColors.cyanLuminous,
+        color: _c.accent,
         size: 20,
       );
       titleText = _itinerary.origin.name;
@@ -1092,12 +1095,12 @@ class _TripPlannerScreenState extends State<TripPlannerScreen> {
     } else {
       switch (_gpsOriginStatus) {
         case GpsOriginStatus.obtaining:
-          leadingIcon = const SizedBox(
+          leadingIcon = SizedBox(
             width: 18,
             height: 18,
             child: CircularProgressIndicator(
               strokeWidth: 2,
-              color: AppColors.cyanLuminous,
+              color: _c.accent,
             ),
           );
           titleText = 'Obteniendo ubicación GPS...';
@@ -1145,9 +1148,9 @@ class _TripPlannerScreenState extends State<TripPlannerScreen> {
           titleColor = AppColors.error;
           break;
         case GpsOriginStatus.idle:
-          leadingIcon = const Icon(
+          leadingIcon = Icon(
             Icons.my_location,
-            color: AppColors.secondaryText,
+            color: _c.textSecondary,
             size: 20,
           );
           titleText = _itinerary.origin.name;
@@ -1167,10 +1170,10 @@ class _TripPlannerScreenState extends State<TripPlannerScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text(
+                  Text(
                     'ORIGEN',
                     style: TextStyle(
-                      color: AppColors.secondaryText,
+                      color: _c.textSecondary,
                       fontSize: 10,
                       fontWeight: FontWeight.bold,
                     ),
@@ -1185,8 +1188,8 @@ class _TripPlannerScreenState extends State<TripPlannerScreen> {
                   ),
                   Text(
                     subtitleText,
-                    style: const TextStyle(
-                      color: AppColors.secondaryText,
+                    style: TextStyle(
+                      color: _c.textSecondary,
                       fontSize: 11,
                     ),
                   ),
@@ -1196,23 +1199,23 @@ class _TripPlannerScreenState extends State<TripPlannerScreen> {
             if (_isOriginManual)
               TextButton.icon(
                 key: const ValueKey('use_my_location_button'),
-                icon: const Icon(
+                icon: Icon(
                   Icons.my_location,
                   size: 14,
-                  color: AppColors.cyanLuminous,
+                  color: _c.accent,
                 ),
-                label: const Text(
+                label: Text(
                   'Usar mi ubicación',
-                  style: TextStyle(color: AppColors.cyanLuminous, fontSize: 11),
+                  style: TextStyle(color: _c.accent, fontSize: 11),
                 ),
                 onPressed: () => _fetchGpsOrigin(force: true),
               )
             else if (_gpsOriginStatus == GpsOriginStatus.available)
               IconButton(
                 key: const ValueKey('refresh_gps_button'),
-                icon: const Icon(
+                icon: Icon(
                   Icons.refresh,
-                  color: AppColors.cyanLuminous,
+                  color: _c.accent,
                   size: 18,
                 ),
                 tooltip: 'Actualizar ubicación',
@@ -1233,9 +1236,9 @@ class _TripPlannerScreenState extends State<TripPlannerScreen> {
               ),
             IconButton(
               key: const ValueKey('edit_origin_button'),
-              icon: const Icon(
+              icon: Icon(
                 Icons.edit_outlined,
-                color: AppColors.cyanLuminous,
+                color: _c.accent,
                 size: 18,
               ),
               tooltip: 'Cambiar Origen',
@@ -1283,14 +1286,14 @@ class _TripPlannerScreenState extends State<TripPlannerScreen> {
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: AppColors.surfaceNavy,
+        color: _c.cardBg,
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: AppColors.cardNavy),
+        border: Border.all(color: _c.border),
       ),
       child: Column(
         children: [
           _buildOriginRow(),
-          const Divider(color: AppColors.cardNavy, height: 20),
+          Divider(color: _c.border, height: 20),
           InkWell(
             onTap: () => _promptChangeEndpoint(isOrigin: false),
             borderRadius: BorderRadius.circular(8),
@@ -1306,10 +1309,10 @@ class _TripPlannerScreenState extends State<TripPlannerScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Text(
+                      Text(
                         'DESTINO FINAL',
                         style: TextStyle(
-                          color: AppColors.secondaryText,
+                          color: _c.textSecondary,
                           fontSize: 10,
                           fontWeight: FontWeight.bold,
                         ),
@@ -1320,8 +1323,8 @@ class _TripPlannerScreenState extends State<TripPlannerScreen> {
                             : '¿A dónde vas? Toca para elegir destino',
                         style: TextStyle(
                           color: _hasDestination
-                              ? AppColors.coldWhite
-                              : AppColors.secondaryText,
+                              ? _c.textPrimary
+                              : _c.textSecondary,
                           fontSize: 14,
                           fontWeight: _hasDestination
                               ? FontWeight.w600
@@ -1333,9 +1336,9 @@ class _TripPlannerScreenState extends State<TripPlannerScreen> {
                 ),
                 IconButton(
                   key: const ValueKey('edit_destination_button'),
-                  icon: const Icon(
+                  icon: Icon(
                     Icons.edit_outlined,
-                    color: AppColors.cyanLuminous,
+                    color: _c.accent,
                     size: 18,
                   ),
                   tooltip: 'Cambiar Destino Final',
@@ -1355,18 +1358,18 @@ class _TripPlannerScreenState extends State<TripPlannerScreen> {
       children: [
         Text(
           'PARADAS INTERMEDIAS (${_itinerary.stops.length})',
-          style: const TextStyle(
-            color: AppColors.cyanLuminous,
+          style: TextStyle(
+            color: _c.accent,
             fontSize: 12,
             fontWeight: FontWeight.bold,
             letterSpacing: 1.1,
           ),
         ),
         TextButton.icon(
-          icon: const Icon(Icons.add, size: 16, color: AppColors.cyanLuminous),
-          label: const Text(
+          icon: Icon(Icons.add, size: 16, color: _c.accent),
+          label: Text(
             'Añadir Parada',
-            style: TextStyle(color: AppColors.cyanLuminous, fontSize: 12),
+            style: TextStyle(color: _c.accent, fontSize: 12),
           ),
           onPressed: _promptAddStop,
         ),
@@ -1379,15 +1382,15 @@ class _TripPlannerScreenState extends State<TripPlannerScreen> {
       return Container(
         padding: const EdgeInsets.symmetric(vertical: 20, horizontal: 16),
         decoration: BoxDecoration(
-          color: AppColors.surfaceNavy,
+          color: _c.cardBg,
           borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: AppColors.cardNavy),
+          border: Border.all(color: _c.border),
         ),
-        child: const Center(
+        child: Center(
           child: Text(
             'Sin paradas intermedias. Pulsa «Añadir Parada» para agregar miradores, gasolineras o puntos de descanso.',
             textAlign: TextAlign.center,
-            style: TextStyle(color: AppColors.secondaryText, fontSize: 12),
+            style: TextStyle(color: _c.textSecondary, fontSize: 12),
           ),
         ),
       );
@@ -1409,10 +1412,10 @@ class _TripPlannerScreenState extends State<TripPlannerScreen> {
           key: ValueKey(stop.id),
           margin: const EdgeInsets.only(bottom: 8),
           decoration: BoxDecoration(
-            color: AppColors.surfaceNavy,
+            color: _c.cardBg,
             borderRadius: BorderRadius.circular(10),
             border: Border.all(
-              color: stop.isVisited ? AppColors.inactive : AppColors.cardNavy,
+              color: stop.isVisited ? AppColors.inactive : _c.border,
             ),
           ),
           child: ListTile(
@@ -1420,12 +1423,12 @@ class _TripPlannerScreenState extends State<TripPlannerScreen> {
               radius: 12,
               backgroundColor: stop.isVisited
                   ? AppColors.inactive
-                  : AppColors.cyanLuminous,
+                  : _c.accent,
               child: Text(
                 '${index + 1}',
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 11,
-                  color: AppColors.nightBlue,
+                  color: _c.pageBg,
                   fontWeight: FontWeight.bold,
                 ),
               ),
@@ -1434,16 +1437,16 @@ class _TripPlannerScreenState extends State<TripPlannerScreen> {
               stop.name,
               style: TextStyle(
                 color: stop.isVisited
-                    ? AppColors.secondaryText
-                    : AppColors.coldWhite,
+                    ? _c.textSecondary
+                    : _c.textPrimary,
                 fontSize: 13,
                 decoration: stop.isVisited ? TextDecoration.lineThrough : null,
               ),
             ),
             subtitle: Text(
               stop.type.displayName,
-              style: const TextStyle(
-                color: AppColors.secondaryText,
+              style: TextStyle(
+                color: _c.textSecondary,
                 fontSize: 10,
               ),
             ),
@@ -1457,7 +1460,7 @@ class _TripPlannerScreenState extends State<TripPlannerScreen> {
                         : Icons.check_circle_outline,
                     color: stop.isVisited
                         ? AppColors.success
-                        : AppColors.secondaryText,
+                        : _c.textSecondary,
                     size: 20,
                   ),
                   onPressed: () {
@@ -1481,9 +1484,9 @@ class _TripPlannerScreenState extends State<TripPlannerScreen> {
                     });
                   },
                 ),
-                const Icon(
+                Icon(
                   Icons.drag_handle,
-                  color: AppColors.secondaryText,
+                  color: _c.textSecondary,
                   size: 20,
                 ),
               ],
@@ -1498,10 +1501,10 @@ class _TripPlannerScreenState extends State<TripPlannerScreen> {
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: AppColors.surfaceNavy,
+        color: _c.cardBg,
         borderRadius: BorderRadius.circular(12),
         border: Border.all(
-          color: AppColors.cyanLuminous.withValues(alpha: 0.5),
+          color: _c.accent.withValues(alpha: 0.5),
         ),
       ),
       child: Row(
@@ -1509,10 +1512,10 @@ class _TripPlannerScreenState extends State<TripPlannerScreen> {
         children: [
           Column(
             children: [
-              const Text(
+              Text(
                 'DISTANCIA TOTAL',
                 style: TextStyle(
-                  color: AppColors.secondaryText,
+                  color: _c.textSecondary,
                   fontSize: 10,
                   fontWeight: FontWeight.bold,
                 ),
@@ -1520,21 +1523,21 @@ class _TripPlannerScreenState extends State<TripPlannerScreen> {
               const SizedBox(height: 4),
               Text(
                 '${route.totalDistanceKm.toStringAsFixed(1)} km',
-                style: const TextStyle(
-                  color: AppColors.cyanLuminous,
+                style: TextStyle(
+                  color: _c.accent,
                   fontSize: 18,
                   fontWeight: FontWeight.bold,
                 ),
               ),
             ],
           ),
-          Container(width: 1, height: 32, color: AppColors.cardNavy),
+          Container(width: 1, height: 32, color: _c.border),
           Column(
             children: [
-              const Text(
+              Text(
                 'TIEMPO ESTIMADO',
                 style: TextStyle(
-                  color: AppColors.secondaryText,
+                  color: _c.textSecondary,
                   fontSize: 10,
                   fontWeight: FontWeight.bold,
                 ),
@@ -1542,8 +1545,8 @@ class _TripPlannerScreenState extends State<TripPlannerScreen> {
               const SizedBox(height: 4),
               Text(
                 route.formattedDuration,
-                style: const TextStyle(
-                  color: AppColors.coldWhite,
+                style: TextStyle(
+                  color: _c.textPrimary,
                   fontSize: 18,
                   fontWeight: FontWeight.bold,
                 ),
@@ -1562,8 +1565,8 @@ class _TripPlannerScreenState extends State<TripPlannerScreen> {
           width: double.infinity,
           child: ElevatedButton.icon(
             style: ElevatedButton.styleFrom(
-              backgroundColor: AppColors.cyanLuminous,
-              foregroundColor: AppColors.nightBlue,
+              backgroundColor: _c.accent,
+              foregroundColor: _c.onAccent,
               padding: const EdgeInsets.symmetric(vertical: 14),
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(10),
@@ -1636,31 +1639,31 @@ class _TripPlannerScreenState extends State<TripPlannerScreen> {
       return Container(
         padding: const EdgeInsets.all(16),
         decoration: BoxDecoration(
-          color: AppColors.surfaceNavy,
+          color: _c.cardBg,
           borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: AppColors.cardNavy),
+          border: Border.all(color: _c.border),
         ),
         child: Column(
           children: [
-            const Icon(
+            Icon(
               Icons.explore_outlined,
-              color: AppColors.cyanLuminous,
+              color: _c.accent,
               size: 28,
             ),
             const SizedBox(height: 8),
-            const Text(
+            Text(
               'Explorador de POIs sobre la ruta',
               style: TextStyle(
-                color: AppColors.coldWhite,
+                color: _c.textPrimary,
                 fontWeight: FontWeight.bold,
                 fontSize: 14,
               ),
             ),
             const SizedBox(height: 6),
-            const Text(
+            Text(
               'Calcula primero la ruta en REstellar para habilitar la búsqueda inteligente de gasolineras, talleres, restaurantes y miradores a lo largo de tu recorrido.',
               textAlign: TextAlign.center,
-              style: TextStyle(color: AppColors.secondaryText, fontSize: 12),
+              style: TextStyle(color: _c.textSecondary, fontSize: 12),
             ),
           ],
         ),
@@ -1697,15 +1700,15 @@ class _TripPlannerScreenState extends State<TripPlannerScreen> {
             decoration: BoxDecoration(
               color: _itinerary.stops[i].isVisited
                   ? AppColors.inactive
-                  : AppColors.cyanLuminous,
+                  : _c.accent,
               shape: BoxShape.circle,
-              border: Border.all(color: AppColors.nightBlue, width: 2),
+              border: Border.all(color: _c.pageBg, width: 2),
             ),
             child: Center(
               child: Text(
                 '${i + 1}',
-                style: const TextStyle(
-                  color: AppColors.nightBlue,
+                style: TextStyle(
+                  color: _c.pageBg,
                   fontWeight: FontWeight.bold,
                   fontSize: 11,
                 ),
@@ -1732,7 +1735,7 @@ class _TripPlannerScreenState extends State<TripPlannerScreen> {
                 border: Border.all(
                   color: _selectedPoi?.id == poi.id
                       ? Colors.white
-                      : AppColors.nightBlue,
+                      : _c.pageBg,
                   width: _selectedPoi?.id == poi.id ? 2.5 : 1.5,
                 ),
                 boxShadow: [
@@ -1763,9 +1766,9 @@ class _TripPlannerScreenState extends State<TripPlannerScreen> {
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: AppColors.surfaceNavy,
+        color: _c.cardBg,
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: AppColors.cardNavy),
+        border: Border.all(color: _c.border),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1773,10 +1776,10 @@ class _TripPlannerScreenState extends State<TripPlannerScreen> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              const Text(
+              Text(
                 'EXPLORADOR DE POIS EN RUTA',
                 style: TextStyle(
-                  color: AppColors.cyanLuminous,
+                  color: _c.accent,
                   fontSize: 12,
                   fontWeight: FontWeight.bold,
                   letterSpacing: 1.1,
@@ -1785,8 +1788,8 @@ class _TripPlannerScreenState extends State<TripPlannerScreen> {
               if (_discoveredPois.isNotEmpty)
                 Text(
                   '${_discoveredPois.length} encontrados',
-                  style: const TextStyle(
-                    color: AppColors.secondaryText,
+                  style: TextStyle(
+                    color: _c.textSecondary,
                     fontSize: 11,
                   ),
                 ),
@@ -1810,10 +1813,10 @@ class _TripPlannerScreenState extends State<TripPlannerScreen> {
           ),
           const SizedBox(height: 12),
           // Selector de categoría a buscar
-          const Text(
+          Text(
             'Categoría a explorar:',
             style: TextStyle(
-              color: AppColors.secondaryText,
+              color: _c.textSecondary,
               fontSize: 11,
               fontWeight: FontWeight.bold,
             ),
@@ -1859,10 +1862,10 @@ class _TripPlannerScreenState extends State<TripPlannerScreen> {
           // Selector de ancho del corredor
           Row(
             children: [
-              const Text(
+              Text(
                 'Corredor:',
                 style: TextStyle(
-                  color: AppColors.secondaryText,
+                  color: _c.textSecondary,
                   fontSize: 11,
                   fontWeight: FontWeight.bold,
                 ),
@@ -1882,9 +1885,9 @@ class _TripPlannerScreenState extends State<TripPlannerScreen> {
               Expanded(
                 child: ElevatedButton.icon(
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: AppColors.cardNavy,
-                    foregroundColor: AppColors.cyanLuminous,
-                    side: const BorderSide(color: AppColors.cyanLuminous),
+                    backgroundColor: _c.cardElevatedBg,
+                    foregroundColor: _c.accent,
+                    side: BorderSide(color: _c.accent),
                     padding: const EdgeInsets.symmetric(vertical: 11),
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(8),
@@ -1913,10 +1916,10 @@ class _TripPlannerScreenState extends State<TripPlannerScreen> {
                 const SizedBox(width: 8),
                 TextButton(
                   onPressed: _clearDiscoveredPois,
-                  child: const Text(
+                  child: Text(
                     'Limpiar',
                     style: TextStyle(
-                      color: AppColors.secondaryText,
+                      color: _c.textSecondary,
                       fontSize: 12,
                     ),
                   ),
@@ -1927,12 +1930,12 @@ class _TripPlannerScreenState extends State<TripPlannerScreen> {
           // Estados de retroalimentación
           if (_isExploringPois) ...[
             const SizedBox(height: 14),
-            const Center(
+            Center(
               child: Padding(
                 padding: EdgeInsets.symmetric(vertical: 8.0),
                 child: Text(
                   'Consultando establecimientos en OpenStreetMap...',
-                  style: TextStyle(color: AppColors.cyanLuminous, fontSize: 12),
+                  style: TextStyle(color: _c.accent, fontSize: 12),
                 ),
               ),
             ),
@@ -1960,15 +1963,15 @@ class _TripPlannerScreenState extends State<TripPlannerScreen> {
             Container(
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
-                color: AppColors.cardNavy,
+                color: _c.border,
                 borderRadius: BorderRadius.circular(8),
               ),
               child: Center(
                 child: Text(
                   'No se encontraron POIs de esta categoría dentro del corredor de ${(_corridorRadiusMeters / 1000).toStringAsFixed(1)} km.',
                   textAlign: TextAlign.center,
-                  style: const TextStyle(
-                    color: AppColors.secondaryText,
+                  style: TextStyle(
+                    color: _c.textSecondary,
                     fontSize: 12,
                   ),
                 ),
@@ -1978,10 +1981,10 @@ class _TripPlannerScreenState extends State<TripPlannerScreen> {
           // Lista de POIs encontrados
           if (_discoveredPois.isNotEmpty) ...[
             const SizedBox(height: 14),
-            const Text(
+            Text(
               'Resultados ordenados por avance de la ruta:',
               style: TextStyle(
-                color: AppColors.secondaryText,
+                color: _c.textSecondary,
                 fontSize: 11,
                 fontWeight: FontWeight.bold,
               ),
@@ -2013,15 +2016,15 @@ class _TripPlannerScreenState extends State<TripPlannerScreen> {
       avatar: Icon(
         icon,
         size: 14,
-        color: isSelected ? AppColors.nightBlue : AppColors.cyanLuminous,
+        color: isSelected ? _c.pageBg : _c.accent,
       ),
       backgroundColor: isSelected
-          ? AppColors.cyanLuminous
-          : AppColors.nightBlue,
+          ? _c.accent
+          : _c.pageBg,
       label: Text(
         label,
         style: TextStyle(
-          color: isSelected ? AppColors.nightBlue : AppColors.coldWhite,
+          color: isSelected ? _c.pageBg : _c.textPrimary,
           fontSize: 11,
           fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
         ),
@@ -2043,11 +2046,11 @@ class _TripPlannerScreenState extends State<TripPlannerScreen> {
         label,
         style: TextStyle(
           fontSize: 11,
-          color: isSelected ? AppColors.nightBlue : AppColors.coldWhite,
+          color: isSelected ? _c.pageBg : _c.textPrimary,
         ),
       ),
-      selectedColor: AppColors.cyanLuminous,
-      backgroundColor: AppColors.nightBlue,
+      selectedColor: _c.accent,
+      backgroundColor: _c.pageBg,
       onSelected: (_) {
         setState(() {
           _corridorRadiusMeters = radiusMeters;
@@ -2062,10 +2065,10 @@ class _TripPlannerScreenState extends State<TripPlannerScreen> {
       margin: const EdgeInsets.only(bottom: 8),
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: isSelected ? AppColors.cardNavy : AppColors.nightBlue,
+        color: isSelected ? _c.border : _c.pageBg,
         borderRadius: BorderRadius.circular(10),
         border: Border.all(
-          color: isSelected ? AppColors.cyanLuminous : AppColors.cardNavy,
+          color: isSelected ? _c.accent : _c.border,
           width: isSelected ? 1.5 : 1.0,
         ),
       ),
@@ -2090,8 +2093,8 @@ class _TripPlannerScreenState extends State<TripPlannerScreen> {
                   children: [
                     Text(
                       poi.name,
-                      style: const TextStyle(
-                        color: AppColors.coldWhite,
+                      style: TextStyle(
+                        color: _c.textPrimary,
                         fontSize: 13,
                         fontWeight: FontWeight.bold,
                       ),
@@ -2099,8 +2102,8 @@ class _TripPlannerScreenState extends State<TripPlannerScreen> {
                     if (poi.subtitle.isNotEmpty)
                       Text(
                         poi.subtitle,
-                        style: const TextStyle(
-                          color: AppColors.secondaryText,
+                        style: TextStyle(
+                          color: _c.textSecondary,
                           fontSize: 10,
                         ),
                         maxLines: 1,
@@ -2132,7 +2135,7 @@ class _TripPlannerScreenState extends State<TripPlannerScreen> {
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
             decoration: BoxDecoration(
-              color: AppColors.surfaceNavy,
+              color: _c.cardBg,
               borderRadius: BorderRadius.circular(6),
             ),
             child: Column(
@@ -2143,8 +2146,8 @@ class _TripPlannerScreenState extends State<TripPlannerScreen> {
                   children: [
                     Text(
                       'Dist. perpendicular: ~${poi.distanceToRouteMeters.toStringAsFixed(0)} m',
-                      style: const TextStyle(
-                        color: AppColors.cyanLuminous,
+                      style: TextStyle(
+                        color: _c.accent,
                         fontSize: 11,
                         fontWeight: FontWeight.w600,
                       ),
@@ -2156,7 +2159,7 @@ class _TripPlannerScreenState extends State<TripPlannerScreen> {
                       style: TextStyle(
                         color: poi.hasRoadDetour
                             ? AppColors.success
-                            : AppColors.secondaryText,
+                            : _c.textSecondary,
                         fontSize: 10,
                         fontStyle: poi.hasRoadDetour
                             ? FontStyle.normal
@@ -2168,8 +2171,8 @@ class _TripPlannerScreenState extends State<TripPlannerScreen> {
                 const SizedBox(height: 3),
                 Text(
                   'Aprox. geométrica teórica: ~${poi.estimatedDetourMeters.toStringAsFixed(0)} m (no vial)',
-                  style: const TextStyle(
-                    color: AppColors.secondaryText,
+                  style: TextStyle(
+                    color: _c.textSecondary,
                     fontSize: 9.5,
                   ),
                 ),
@@ -2182,8 +2185,8 @@ class _TripPlannerScreenState extends State<TripPlannerScreen> {
             children: [
               Text(
                 'Km ${(poi.distanceAlongRouteMeters / 1000).toStringAsFixed(1)} del viaje',
-                style: const TextStyle(
-                  color: AppColors.secondaryText,
+                style: TextStyle(
+                  color: _c.textSecondary,
                   fontSize: 10,
                   fontStyle: FontStyle.italic,
                 ),
@@ -2195,15 +2198,15 @@ class _TripPlannerScreenState extends State<TripPlannerScreen> {
                     vertical: 4,
                   ),
                 ),
-                icon: const Icon(
+                icon: Icon(
                   Icons.add_location_alt_outlined,
                   size: 15,
-                  color: AppColors.cyanLuminous,
+                  color: _c.accent,
                 ),
-                label: const Text(
+                label: Text(
                   'Añadir como parada',
                   style: TextStyle(
-                    color: AppColors.cyanLuminous,
+                    color: _c.accent,
                     fontSize: 11,
                     fontWeight: FontWeight.bold,
                   ),
@@ -2247,7 +2250,7 @@ class _TripPlannerScreenState extends State<TripPlannerScreen> {
       case TripStopType.hairdresser:
         return const Color(0xFFE91E63);
       default:
-        return AppColors.cyanLuminous;
+        return _c.accent;
     }
   }
 }

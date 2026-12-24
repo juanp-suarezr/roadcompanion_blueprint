@@ -9,6 +9,7 @@ import 'package:permission_handler/permission_handler.dart';
 
 import '../../../../app/state/app_settings_state.dart';
 import '../../../../app/theme/app_colors.dart';
+import '../../../../app/theme/app_adaptive_colors.dart';
 import '../../../bridge/infrastructure/services/bridge_native_channel.dart';
 import '../../../fuel_tracker/domain/services/trip_distance_tracker.dart';
 import '../../domain/entities/tripper_connection_state.dart';
@@ -61,6 +62,7 @@ class TripperDiagnosticScreen extends StatefulWidget {
 }
 
 class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
+  AppAdaptiveColors get _c => AppAdaptiveColors.of(context);
   late TripperConnectionState _connectionState;
   List<TripperDevice> _devices = [];
   List<TripperGattService> _gattServices = [];
@@ -383,23 +385,23 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
     showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: AppColors.backgroundCard,
-        title: const Row(
+        backgroundColor: _c.cardBg,
+        title: Row(
           children: [
             Icon(Icons.bluetooth_disabled_rounded, color: AppColors.error),
             SizedBox(width: 8),
             Expanded(
               child: Text(
                 'Permisos Bluetooth Denegados',
-                style: TextStyle(color: AppColors.textPrimary, fontSize: 16),
+                style: TextStyle(color: _c.textPrimary, fontSize: 16),
               ),
             ),
           ],
         ),
-        content: const Text(
+        content: Text(
           'Android 16 requiere permisos de "Dispositivos cercanos" para descubrir y conectarse al Tripper Pod de tu Royal Enfield. Habilítalos en Ajustes.',
           style: TextStyle(
-            color: AppColors.textSecondary,
+            color: _c.textSecondary,
             fontSize: 13,
             height: 1.4,
           ),
@@ -407,14 +409,14 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
         actions: [
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text(
+            child: Text(
               'Cancelar',
-              style: TextStyle(color: AppColors.textSecondary),
+              style: TextStyle(color: _c.textSecondary),
             ),
           ),
           FilledButton(
             style: FilledButton.styleFrom(
-              backgroundColor: AppColors.primaryGold,
+              backgroundColor: _c.gold,
             ),
             onPressed: () async {
               Navigator.of(ctx).pop();
@@ -629,19 +631,19 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
     final pin = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: AppColors.backgroundCard,
+        backgroundColor: _c.cardBg,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(14),
-          side: const BorderSide(color: AppColors.cardBorder),
+          side: BorderSide(color: _c.border),
         ),
-        title: const Row(
+        title: Row(
           children: [
-            Icon(Icons.pin_rounded, color: AppColors.primaryGold, size: 20),
+            Icon(Icons.pin_rounded, color: _c.gold, size: 20),
             SizedBox(width: 8),
             Text(
               'PIN Tripper Pod',
               style: TextStyle(
-                color: AppColors.textPrimary,
+                color: _c.textPrimary,
                 fontSize: 16,
                 fontWeight: FontWeight.bold,
               ),
@@ -652,10 +654,10 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text(
+            Text(
               'Si tu Tripper Pod muestra un código numérico de 6 dígitos en la pantalla redonda durante la vinculación, ingrésalo aquí para autenticar la sesión BLE.',
               style: TextStyle(
-                color: AppColors.textSecondary,
+                color: _c.textSecondary,
                 fontSize: 12,
                 height: 1.35,
               ),
@@ -665,25 +667,25 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
               controller: controller,
               keyboardType: TextInputType.number,
               maxLength: 6,
-              style: const TextStyle(
-                color: AppColors.primaryGold,
+              style: TextStyle(
+                color: _c.gold,
                 fontSize: 22,
                 fontWeight: FontWeight.bold,
                 letterSpacing: 4,
               ),
               decoration: InputDecoration(
                 filled: true,
-                fillColor: Colors.black.withValues(alpha: 0.5),
+                fillColor: _c.fieldBg,
                 labelText: 'PIN de 6 dígitos',
-                labelStyle: const TextStyle(color: AppColors.textSecondary),
-                counterStyle: const TextStyle(color: AppColors.textSecondary),
+                labelStyle: TextStyle(color: _c.textSecondary),
+                counterStyle: TextStyle(color: _c.textSecondary),
                 border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(8),
-                  borderSide: const BorderSide(color: Colors.white24),
+                  borderSide: BorderSide(color: _c.borderStrong),
                 ),
                 focusedBorder: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(8),
-                  borderSide: const BorderSide(color: AppColors.primaryGold),
+                  borderSide: BorderSide(color: _c.gold),
                 ),
               ),
             ),
@@ -692,14 +694,14 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
         actions: [
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text(
+            child: Text(
               'Cancelar',
-              style: TextStyle(color: AppColors.textSecondary),
+              style: TextStyle(color: _c.textSecondary),
             ),
           ),
           FilledButton(
             style: FilledButton.styleFrom(
-              backgroundColor: AppColors.primaryGold,
+              backgroundColor: _c.gold,
               foregroundColor: Colors.black,
             ),
             onPressed: () => Navigator.of(ctx).pop(controller.text.trim()),
@@ -734,12 +736,12 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
         borderRadius: BorderRadius.circular(12),
         border: Border.all(color: Colors.blueGrey.shade600),
       ),
-      child: const Row(
+      child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Icon(
             Icons.two_wheeler_rounded,
-            color: AppColors.primaryGold,
+            color: _c.gold,
             size: 22,
           ),
           SizedBox(width: 10),
@@ -750,7 +752,7 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
                 Text(
                   'CONDICIONES DE PRUEBA FÍSICA SEGURA',
                   style: TextStyle(
-                    color: AppColors.primaryGold,
+                    color: _c.gold,
                     fontSize: 11.5,
                     fontWeight: FontWeight.bold,
                     letterSpacing: 0.5,
@@ -760,7 +762,7 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
                 Text(
                   'Realiza la sincronización con la motocicleta estacionada, ignición ON y el Tripper activo. REstellar opera en modo seguro sin modificar la ECU ni el velocímetro. No manipules el smartphone mientras conduces.',
                   style: TextStyle(
-                    color: AppColors.textSecondary,
+                    color: _c.textSecondary,
                     fontSize: 11,
                     height: 1.35,
                   ),
@@ -788,28 +790,28 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
 
     Color badgeColor;
     if (isReady) {
-      badgeColor = Colors.greenAccent;
+      badgeColor = _c.success;
     } else if (_connectionState == TripperConnectionState.connecting ||
         _connectionState == TripperConnectionState.gattConnected ||
         _connectionState == TripperConnectionState.servicesDiscovered ||
         _connectionState == TripperConnectionState.characteristicIdentified ||
         _connectionState == TripperConnectionState.authPending) {
-      badgeColor = AppColors.primaryGold;
+      badgeColor = _c.gold;
     } else if (_connectionState == TripperConnectionState.error) {
-      badgeColor = Colors.redAccent;
+      badgeColor = _c.danger;
     } else {
-      badgeColor = AppColors.textSecondary;
+      badgeColor = _c.textSecondary;
     }
 
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: AppColors.backgroundCard,
+        color: _c.cardBg,
         borderRadius: BorderRadius.circular(14),
         border: Border.all(
           color: isReady
-              ? Colors.greenAccent.withValues(alpha: 0.4)
-              : AppColors.cardBorder,
+              ? _c.success.withValues(alpha: 0.4)
+              : _c.border,
         ),
       ),
       child: Column(
@@ -817,17 +819,17 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
         children: [
           Row(
             children: [
-              const Icon(
+              Icon(
                 Icons.sensors_rounded,
-                color: AppColors.secondaryCyan,
+                color: _c.accent,
                 size: 18,
               ),
               const SizedBox(width: 8),
-              const Expanded(
+              Expanded(
                 child: Text(
                   'Telemetría de Conexión BLE',
                   style: TextStyle(
-                    color: AppColors.textPrimary,
+                    color: _c.textPrimary,
                     fontSize: 14,
                     fontWeight: FontWeight.bold,
                   ),
@@ -905,17 +907,17 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
             decoration: BoxDecoration(
               color: Colors.black.withValues(alpha: 0.45),
               borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: Colors.white12),
+              border: Border.all(color: _c.border),
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Row(
                   children: [
-                    const Text(
+                    Text(
                       'Última trama enviada (20B HEX):',
                       style: TextStyle(
-                        color: AppColors.textSecondary,
+                        color: _c.textSecondary,
                         fontSize: 10.5,
                       ),
                     ),
@@ -926,8 +928,8 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
                         color:
                             lastRes.contains('Aceptada') ||
                                 lastRes.contains('OK')
-                            ? Colors.greenAccent
-                            : AppColors.textSecondary,
+                            ? _c.success
+                            : _c.textSecondary,
                         fontSize: 10.5,
                         fontWeight: FontWeight.bold,
                       ),
@@ -937,29 +939,29 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
                 const SizedBox(height: 4),
                 Text(
                   lastHex,
-                  style: const TextStyle(
-                    color: AppColors.secondaryCyan,
+                  style: TextStyle(
+                    color: _c.accent,
                     fontSize: 11,
                     fontFamily: 'monospace',
                     fontWeight: FontWeight.w600,
                   ),
                 ),
                 if (lastStage != null || lastDetail != null) ...[
-                  const Divider(color: Colors.white12, height: 12),
+                  Divider(color: _c.border, height: 12),
                   Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Icon(
+                      Icon(
                         Icons.error_outline_rounded,
-                        color: Colors.redAccent,
+                        color: _c.danger,
                         size: 14,
                       ),
                       const SizedBox(width: 6),
                       Expanded(
                         child: Text(
                           'Etapa: ${lastStage ?? "N/A"} — ${lastDetail ?? ""}',
-                          style: const TextStyle(
-                            color: Colors.redAccent,
+                          style: TextStyle(
+                            color: _c.danger,
                             fontSize: 10.5,
                           ),
                         ),
@@ -981,16 +983,16 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
       decoration: BoxDecoration(
         color: Colors.orange.shade900.withValues(alpha: 0.15),
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: Colors.orangeAccent.withValues(alpha: 0.6)),
+        border: Border.all(color: _c.gold.withValues(alpha: 0.6)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Row(
+          Row(
             children: [
               Icon(
                 Icons.warning_amber_rounded,
-                color: Colors.orangeAccent,
+                color: _c.gold,
                 size: 20,
               ),
               SizedBox(width: 8),
@@ -998,7 +1000,7 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
                 child: Text(
                   'DIAGNÓSTICO TÉCNICO: Timeout de Conexión GATT (Código 147)',
                   style: TextStyle(
-                    color: Colors.orangeAccent,
+                    color: _c.gold,
                     fontSize: 13,
                     fontWeight: FontWeight.bold,
                   ),
@@ -1007,19 +1009,19 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
             ],
           ),
           const SizedBox(height: 8),
-          const Text(
+          Text(
             'Significado técnico (Android / Fluoride BLE): El stack Bluetooth del sistema operativo agotó el tiempo de espera intentando establecer el enlace físico con el dispositivo periférico (GATT_CONNECTION_TIMEOUT). Ocurre cuando el dispositivo no responde a las solicitudes de conexión, o cuando un enlace previo no se cerró limpiamente en el controlador de radio.',
             style: TextStyle(
-              color: Colors.white70,
+              color: _c.textSecondary,
               fontSize: 11.5,
               height: 1.35,
             ),
           ),
           const SizedBox(height: 10),
-          const Text(
+          Text(
             'Pasos de verificación técnica:',
             style: TextStyle(
-              color: AppColors.primaryGold,
+              color: _c.gold,
               fontSize: 11.5,
               fontWeight: FontWeight.bold,
             ),
@@ -1153,21 +1155,21 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: AppColors.backgroundCard,
+        color: _c.cardBg,
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: AppColors.cardBorder),
+        border: Border.all(color: _c.border),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Row(
+          Row(
             children: [
-              Icon(Icons.send_rounded, color: AppColors.primaryGold, size: 18),
+              Icon(Icons.send_rounded, color: _c.gold, size: 18),
               SizedBox(width: 8),
               Text(
                 'Pruebas de Intercambio Real con el Tablero',
                 style: TextStyle(
-                  color: AppColors.textPrimary,
+                  color: _c.textPrimary,
                   fontSize: 14,
                   fontWeight: FontWeight.bold,
                 ),
@@ -1175,10 +1177,10 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
             ],
           ),
           const SizedBox(height: 6),
-          const Text(
+          Text(
             'Envía tramas certificadas de 20 bytes con CRC16 para verificar que el hardware del Tripper responde físicamente.',
             style: TextStyle(
-              color: AppColors.textSecondary,
+              color: _c.textSecondary,
               fontSize: 11.5,
               height: 1.3,
             ),
@@ -1192,12 +1194,12 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
                 style: ElevatedButton.styleFrom(
                   backgroundColor: hasActiveGatt
                       ? (widget.bleService.isTestManeuverActive
-                            ? Colors.orangeAccent
-                            : AppColors.primaryGold)
-                      : Colors.white12,
+                            ? _c.gold
+                            : _c.gold)
+                      : _c.border,
                   foregroundColor: hasActiveGatt
                       ? Colors.black
-                      : AppColors.textSecondary,
+                      : _c.textSecondary,
                   minimumSize: const Size(0, 38),
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(8),
@@ -1223,12 +1225,12 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
               OutlinedButton.icon(
                 style: OutlinedButton.styleFrom(
                   foregroundColor: hasActiveGatt
-                      ? AppColors.secondaryCyan
-                      : AppColors.textSecondary,
+                      ? _c.accent
+                      : _c.textSecondary,
                   side: BorderSide(
                     color: hasActiveGatt
-                        ? AppColors.secondaryCyan
-                        : Colors.white24,
+                        ? _c.accent
+                        : _c.borderStrong,
                   ),
                   minimumSize: const Size(0, 38),
                   shape: RoundedRectangleBorder(
@@ -1244,8 +1246,8 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
               ),
               OutlinedButton.icon(
                 style: OutlinedButton.styleFrom(
-                  foregroundColor: AppColors.primaryGold,
-                  side: const BorderSide(color: AppColors.primaryGold),
+                  foregroundColor: _c.gold,
+                  side: BorderSide(color: _c.gold),
                   minimumSize: const Size(0, 38),
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(8),
@@ -1274,26 +1276,26 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: AppColors.backgroundCard,
+        color: _c.cardBg,
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: AppColors.cardBorder),
+        border: Border.all(color: _c.border),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              const Icon(
+              Icon(
                 Icons.alt_route_rounded,
-                color: AppColors.secondaryCyan,
+                color: _c.accent,
                 size: 18,
               ),
               const SizedBox(width: 8),
-              const Expanded(
+              Expanded(
                 child: Text(
                   'Monitor Waze → REstellar → Tripper',
                   style: TextStyle(
-                    color: AppColors.textPrimary,
+                    color: _c.textPrimary,
                     fontSize: 14,
                     fontWeight: FontWeight.bold,
                   ),
@@ -1304,20 +1306,20 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
                 decoration: BoxDecoration(
                   color: _bridge.isListening
                       ? Colors.green.withValues(alpha: 0.15)
-                      : Colors.white10,
+                      : _c.surfaceInset,
                   borderRadius: BorderRadius.circular(6),
                   border: Border.all(
                     color: _bridge.isListening
-                        ? Colors.greenAccent
-                        : Colors.white24,
+                        ? _c.success
+                        : _c.borderStrong,
                   ),
                 ),
                 child: Text(
                   _bridge.isListening ? 'ESCUCHANDO' : 'DETENIDO',
                   style: TextStyle(
                     color: _bridge.isListening
-                        ? Colors.greenAccent
-                        : AppColors.textSecondary,
+                        ? _c.success
+                        : _c.textSecondary,
                     fontSize: 10,
                     fontWeight: FontWeight.bold,
                   ),
@@ -1326,10 +1328,10 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
             ],
           ),
           const SizedBox(height: 8),
-          const Text(
+          Text(
             'Captura notificaciones de navegación de Waze y Google Maps en segundo plano para transmitirlas al Tripper.',
             style: TextStyle(
-              color: AppColors.textSecondary,
+              color: _c.textSecondary,
               fontSize: 11.5,
               height: 1.3,
             ),
@@ -1346,7 +1348,7 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
                 const SizedBox(width: 8),
                 ElevatedButton.icon(
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: AppColors.primaryGold,
+                    backgroundColor: _c.gold,
                     foregroundColor: Colors.black,
                     visualDensity: VisualDensity.compact,
                   ),
@@ -1369,22 +1371,22 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
             Container(
               padding: const EdgeInsets.all(10),
               decoration: BoxDecoration(
-                color: Colors.white.withValues(alpha: 0.03),
+                color: _c.surfaceInset,
                 borderRadius: BorderRadius.circular(8),
               ),
-              child: const Row(
+              child: Row(
                 children: [
                   Icon(
                     Icons.info_outline_rounded,
                     size: 16,
-                    color: AppColors.textSecondary,
+                    color: _c.textSecondary,
                   ),
                   SizedBox(width: 8),
                   Expanded(
                     child: Text(
                       'Inicia una ruta en Waze para ver las indicaciones capturadas aquí.',
                       style: TextStyle(
-                        color: AppColors.textSecondary,
+                        color: _c.textSecondary,
                         fontSize: 11,
                       ),
                     ),
@@ -1396,9 +1398,9 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
             Container(
               padding: const EdgeInsets.all(10),
               decoration: BoxDecoration(
-                color: Colors.white.withValues(alpha: 0.04),
+                color: _c.surfaceInset,
                 borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: Colors.white12),
+                border: Border.all(color: _c.border),
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -1411,13 +1413,13 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
                           vertical: 2,
                         ),
                         decoration: BoxDecoration(
-                          color: AppColors.secondaryCyan.withValues(alpha: 0.2),
+                          color: _c.accent.withValues(alpha: 0.2),
                           borderRadius: BorderRadius.circular(4),
                         ),
                         child: Text(
                           lastInst.source.displayName,
-                          style: const TextStyle(
-                            color: AppColors.secondaryCyan,
+                          style: TextStyle(
+                            color: _c.accent,
                             fontSize: 10,
                             fontWeight: FontWeight.bold,
                           ),
@@ -1428,8 +1430,8 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
                         lastInst.distanceMeters != null
                             ? '${lastInst.distanceMeters!.round()} m'
                             : 'Sin distancia',
-                        style: const TextStyle(
-                          color: AppColors.primaryGold,
+                        style: TextStyle(
+                          color: _c.gold,
                           fontSize: 12,
                           fontWeight: FontWeight.bold,
                         ),
@@ -1441,8 +1443,8 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
                     lastInst.rawTitle ??
                         lastInst.destinationStreet ??
                         'Sin título',
-                    style: const TextStyle(
-                      color: AppColors.textPrimary,
+                    style: TextStyle(
+                      color: _c.textPrimary,
                       fontSize: 12.5,
                       fontWeight: FontWeight.bold,
                     ),
@@ -1450,18 +1452,18 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
                   if (lastInst.rawText.isNotEmpty)
                     Text(
                       lastInst.rawText,
-                      style: const TextStyle(
-                        color: AppColors.textSecondary,
+                      style: TextStyle(
+                        color: _c.textSecondary,
                         fontSize: 11,
                       ),
                     ),
-                  const Divider(color: Colors.white12, height: 14),
+                  Divider(color: _c.border, height: 14),
                   Row(
                     children: [
-                      const Text(
+                      Text(
                         'Adaptación Tripper: ',
                         style: TextStyle(
-                          color: AppColors.textSecondary,
+                          color: _c.textSecondary,
                           fontSize: 10.5,
                         ),
                       ),
@@ -1475,8 +1477,8 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
                                   : 'PROCESANDO'),
                         style: TextStyle(
                           color: (lastEvt?.transmittedToTripper ?? false)
-                              ? Colors.greenAccent
-                              : AppColors.primaryGold,
+                              ? _c.success
+                              : _c.gold,
                           fontSize: 10.5,
                           fontWeight: FontWeight.bold,
                         ),
@@ -1488,8 +1490,8 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
                       padding: const EdgeInsets.only(top: 2),
                       child: Text(
                         lastEvt.adaptationResult.description,
-                        style: const TextStyle(
-                          color: Colors.white38,
+                        style: TextStyle(
+                          color: _c.textMuted,
                           fontSize: 10,
                         ),
                       ),
@@ -1511,17 +1513,18 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
         (settings?.developerModeEnabled ?? (settings == null));
 
     return Scaffold(
-      backgroundColor: AppColors.backgroundBlack,
+      backgroundColor: _c.pageBg,
       appBar: AppBar(
-        backgroundColor: AppColors.backgroundCard,
+        backgroundColor: _c.appBarBg,
+        foregroundColor: _c.appBarFg,
         elevation: 0,
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text(
+            Text(
               'Conectar mi Tripper',
               style: TextStyle(
-                color: AppColors.textPrimary,
+                color: _c.textPrimary,
                 fontSize: 16,
                 fontWeight: FontWeight.bold,
               ),
@@ -1530,8 +1533,8 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
               isDevMode
                   ? 'Laboratorio Tripper & GPS'
                   : 'Royal Enfield Tripper Pod',
-              style: const TextStyle(
-                color: AppColors.textSecondary,
+              style: TextStyle(
+                color: _c.textSecondary,
                 fontSize: 11,
               ),
             ),
@@ -1539,16 +1542,16 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
         ),
         actions: [
           IconButton(
-            icon: const Icon(
+            icon: Icon(
               Icons.info_outline_rounded,
-              color: AppColors.primaryGold,
+              color: _c.gold,
             ),
             tooltip: 'Información de Segundo Plano',
             onPressed: () => BackgroundTrackingInfoDialog.show(context),
           ),
           if (isDevMode)
             IconButton(
-              icon: const Icon(Icons.copy_rounded, color: AppColors.textPrimary),
+              icon: Icon(Icons.copy_rounded, color: _c.textPrimary),
               tooltip: 'Copiar diagnóstico',
               onPressed: _copyLogsToClipboard,
             ),
@@ -1608,18 +1611,18 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
       key: const Key('diagnostic_report_export_card'),
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: AppColors.backgroundCard,
+        color: _c.cardBg,
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: AppColors.cardBorder),
+        border: Border.all(color: _c.border),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Row(
+          Row(
             children: [
               Icon(
                 Icons.support_agent_rounded,
-                color: AppColors.secondaryCyan,
+                color: _c.accent,
                 size: 18,
               ),
               SizedBox(width: 8),
@@ -1627,7 +1630,7 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
                 child: Text(
                   'Soporte y diagnóstico',
                   style: TextStyle(
-                    color: AppColors.textPrimary,
+                    color: _c.textPrimary,
                     fontSize: 14,
                     fontWeight: FontWeight.bold,
                   ),
@@ -1636,10 +1639,10 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
             ],
           ),
           const SizedBox(height: 6),
-          const Text(
+          Text(
             'Si tienes algún problema con tu Tripper Pod o el GPS, exporta el reporte de diagnóstico para compartirlo con el equipo de REstellar.',
             style: TextStyle(
-              color: AppColors.textSecondary,
+              color: _c.textSecondary,
               fontSize: 12,
               height: 1.35,
             ),
@@ -1650,9 +1653,9 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
             child: OutlinedButton.icon(
               key: const Key('export_diagnostic_report_button'),
               style: OutlinedButton.styleFrom(
-                foregroundColor: AppColors.secondaryCyan,
+                foregroundColor: _c.accent,
                 side: BorderSide(
-                  color: AppColors.secondaryCyan.withValues(alpha: 0.55),
+                  color: _c.accent.withValues(alpha: 0.55),
                 ),
                 padding: const EdgeInsets.symmetric(vertical: 11),
                 shape: RoundedRectangleBorder(
@@ -1682,48 +1685,48 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: AppColors.backgroundCard,
+        color: _c.cardBg,
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: AppColors.cardBorder),
+        border: Border.all(color: _c.border),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              const Icon(
+              Icon(
                 Icons.security_rounded,
-                color: AppColors.secondaryCyan,
+                color: _c.accent,
                 size: 18,
               ),
               const SizedBox(width: 8),
-              const Expanded(
+              Expanded(
                 child: Text(
                   'Permisos y Sensores',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    color: AppColors.textPrimary,
+                    color: _c.textPrimary,
                     fontSize: 14,
                     fontWeight: FontWeight.bold,
                   ),
                 ),
               ),
               if (_isCheckingPermissions)
-                const SizedBox(
+                SizedBox(
                   width: 14,
                   height: 14,
                   child: CircularProgressIndicator(
                     strokeWidth: 2,
-                    color: AppColors.secondaryCyan,
+                    color: _c.accent,
                   ),
                 )
               else
                 IconButton(
-                  icon: const Icon(
+                  icon: Icon(
                     Icons.refresh_rounded,
                     size: 18,
-                    color: AppColors.textSecondary,
+                    color: _c.textSecondary,
                   ),
                   tooltip: 'Actualizar estado',
                   onPressed: _refreshHardwareAndPermissions,
@@ -1776,16 +1779,16 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
                     style: TextButton.styleFrom(
                       visualDensity: VisualDensity.compact,
                     ),
-                    icon: const Icon(
+                    icon: Icon(
                       Icons.settings,
                       size: 14,
-                      color: AppColors.primaryGold,
+                      color: _c.gold,
                     ),
-                    label: const Text(
+                    label: Text(
                       'Ajustes GPS',
                       style: TextStyle(
                         fontSize: 11,
-                        color: AppColors.primaryGold,
+                        color: _c.gold,
                       ),
                     ),
                     onPressed: () => Geolocator.openLocationSettings(),
@@ -1795,16 +1798,16 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
                     style: TextButton.styleFrom(
                       visualDensity: VisualDensity.compact,
                     ),
-                    icon: const Icon(
+                    icon: Icon(
                       Icons.app_settings_alt,
                       size: 14,
-                      color: AppColors.secondaryCyan,
+                      color: _c.accent,
                     ),
-                    label: const Text(
+                    label: Text(
                       'Ajustes App',
                       style: TextStyle(
                         fontSize: 11,
-                        color: AppColors.secondaryCyan,
+                        color: _c.accent,
                       ),
                     ),
                     onPressed: () => Geolocator.openAppSettings(),
@@ -1814,16 +1817,16 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
                     style: TextButton.styleFrom(
                       visualDensity: VisualDensity.compact,
                     ),
-                    icon: const Icon(
+                    icon: Icon(
                       Icons.notifications_active_rounded,
                       size: 14,
-                      color: AppColors.primaryGold,
+                      color: _c.gold,
                     ),
-                    label: const Text(
+                    label: Text(
                       'Permiso Notificaciones',
                       style: TextStyle(
                         fontSize: 11,
-                        color: AppColors.primaryGold,
+                        color: _c.gold,
                       ),
                     ),
                     onPressed: () =>
@@ -1847,13 +1850,13 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
         decoration: BoxDecoration(
           color: isOk
-              ? Colors.greenAccent.withValues(alpha: 0.1)
-              : Colors.redAccent.withValues(alpha: 0.1),
+              ? _c.success.withValues(alpha: 0.1)
+              : _c.danger.withValues(alpha: 0.1),
           borderRadius: BorderRadius.circular(8),
           border: Border.all(
             color: isOk
-                ? Colors.greenAccent.withValues(alpha: 0.3)
-                : Colors.redAccent.withValues(alpha: 0.3),
+                ? _c.success.withValues(alpha: 0.3)
+                : _c.danger.withValues(alpha: 0.3),
           ),
         ),
         child: Column(
@@ -1861,9 +1864,9 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
           children: [
             Text(
               label,
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 9.5,
-                color: AppColors.textSecondary,
+                color: _c.textSecondary,
               ),
             ),
             const SizedBox(height: 2),
@@ -1872,7 +1875,7 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
               style: TextStyle(
                 fontSize: 10.5,
                 fontWeight: FontWeight.bold,
-                color: isOk ? Colors.greenAccent : Colors.redAccent,
+                color: isOk ? _c.success : _c.danger,
               ),
             ),
           ],
@@ -1892,10 +1895,10 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: AppColors.backgroundCard,
+        color: _c.cardBg,
         borderRadius: BorderRadius.circular(14),
         border: Border.all(
-          color: isTracking ? AppColors.primaryGold : AppColors.cardBorder,
+          color: isTracking ? _c.gold : _c.border,
         ),
       ),
       child: Column(
@@ -1906,17 +1909,17 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
               Icon(
                 Icons.satellite_alt_rounded,
                 color: isTracking
-                    ? AppColors.primaryGold
-                    : AppColors.textSecondary,
+                    ? _c.gold
+                    : _c.textSecondary,
                 size: 18,
               ),
               const SizedBox(width: 8),
-              const Expanded(
+              Expanded(
                 child: Text(
                   'Módulo GPS',
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    color: AppColors.textPrimary,
+                    color: _c.textPrimary,
                     fontSize: 14,
                     fontWeight: FontWeight.bold,
                   ),
@@ -1927,8 +1930,8 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                 decoration: BoxDecoration(
                   color: (tracker?.isBackgroundEnabled ?? false)
-                      ? AppColors.primaryGold.withValues(alpha: 0.2)
-                      : Colors.white10,
+                      ? _c.gold.withValues(alpha: 0.2)
+                      : _c.surfaceInset,
                   borderRadius: BorderRadius.circular(8),
                 ),
                 child: Text(
@@ -1939,8 +1942,8 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
                     fontSize: 9.5,
                     fontWeight: FontWeight.bold,
                     color: (tracker?.isBackgroundEnabled ?? false)
-                        ? AppColors.primaryGold
-                        : AppColors.textSecondary,
+                        ? _c.gold
+                        : _c.textSecondary,
                   ),
                 ),
               ),
@@ -2014,15 +2017,15 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
   Color _getAdapterStateColor() {
     switch (_adapterState) {
       case BluetoothAdapterState.on:
-        return Colors.greenAccent;
+        return _c.success;
       case BluetoothAdapterState.off:
-        return Colors.orangeAccent;
+        return _c.gold;
       case BluetoothAdapterState.unavailable:
-        return Colors.redAccent;
+        return _c.danger;
       case BluetoothAdapterState.unauthorized:
-        return Colors.redAccent;
+        return _c.danger;
       default:
-        return AppColors.textSecondary;
+        return _c.textSecondary;
     }
   }
 
@@ -2042,16 +2045,16 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
 
   Color _getPermissionsColor() {
     if (_bleScanStatus.isGranted && _bleConnectStatus.isGranted) {
-      return Colors.greenAccent;
+      return _c.success;
     }
     if (_bleScanStatus.isPermanentlyDenied ||
         _bleConnectStatus.isPermanentlyDenied) {
-      return Colors.redAccent;
+      return _c.danger;
     }
     if (_bleScanStatus.isDenied || _bleConnectStatus.isDenied) {
-      return Colors.orangeAccent;
+      return _c.gold;
     }
-    return AppColors.textSecondary;
+    return _c.textSecondary;
   }
 
   Widget _buildStepRow(String stepNumber, String text) {
@@ -2065,13 +2068,13 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
             height: 18,
             alignment: Alignment.center,
             decoration: BoxDecoration(
-              color: AppColors.primaryGold.withValues(alpha: 0.2),
+              color: _c.gold.withValues(alpha: 0.2),
               shape: BoxShape.circle,
             ),
             child: Text(
               stepNumber,
-              style: const TextStyle(
-                color: AppColors.primaryGold,
+              style: TextStyle(
+                color: _c.gold,
                 fontSize: 10,
                 fontWeight: FontWeight.bold,
               ),
@@ -2081,8 +2084,8 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
           Expanded(
             child: Text(
               text,
-              style: const TextStyle(
-                color: AppColors.textSecondary,
+              style: TextStyle(
+                color: _c.textSecondary,
                 fontSize: 11.5,
                 height: 1.3,
               ),
@@ -2098,25 +2101,25 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
       return Container(
         padding: const EdgeInsets.all(14),
         decoration: BoxDecoration(
-          color: Colors.white.withValues(alpha: 0.04),
+          color: _c.surfaceInset,
           borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: Colors.white12),
+          border: Border.all(color: _c.border),
         ),
-        child: const Row(
+        child: Row(
           children: [
             SizedBox(
               width: 18,
               height: 18,
               child: CircularProgressIndicator(
                 strokeWidth: 2,
-                color: AppColors.secondaryCyan,
+                color: _c.accent,
               ),
             ),
             SizedBox(width: 12),
             Expanded(
               child: Text(
                 'Buscando todos los periféricos BLE cercanos sin filtros...',
-                style: TextStyle(color: AppColors.secondaryCyan, fontSize: 12),
+                style: TextStyle(color: _c.accent, fontSize: 12),
               ),
             ),
           ],
@@ -2127,18 +2130,18 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.03),
+        color: _c.surfaceInset,
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: Colors.white12),
+        border: Border.all(color: _c.border),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Row(
+          Row(
             children: [
               Icon(
                 Icons.info_outline_rounded,
-                color: AppColors.primaryGold,
+                color: _c.gold,
                 size: 18,
               ),
               SizedBox(width: 8),
@@ -2146,7 +2149,7 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
                 child: Text(
                   'Sin dispositivos detectados',
                   style: TextStyle(
-                    color: AppColors.textPrimary,
+                    color: _c.textPrimary,
                     fontSize: 13,
                     fontWeight: FontWeight.bold,
                   ),
@@ -2155,10 +2158,10 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
             ],
           ),
           const SizedBox(height: 10),
-          const Text(
+          Text(
             'Pasos para conectar tu Tripper Pod:',
             style: TextStyle(
-              color: AppColors.textSecondary,
+              color: _c.textSecondary,
               fontSize: 12,
               fontWeight: FontWeight.bold,
             ),
@@ -2190,29 +2193,29 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: AppColors.backgroundCard,
+        color: _c.cardBg,
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: AppColors.cardBorder),
+        border: Border.all(color: _c.border),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              const Icon(
+              Icon(
                 Icons.bluetooth_searching_rounded,
-                color: AppColors.secondaryCyan,
+                color: _c.accent,
                 size: 20,
               ),
               const SizedBox(width: 8),
-              const Expanded(
+              Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
                       'Conectar mi Tripper',
                       style: TextStyle(
-                        color: AppColors.textPrimary,
+                        color: _c.textPrimary,
                         fontSize: 16,
                         fontWeight: FontWeight.bold,
                       ),
@@ -2220,7 +2223,7 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
                     Text(
                       'Royal Enfield Tripper Pod',
                       style: TextStyle(
-                        color: AppColors.primaryGold,
+                        color: _c.gold,
                         fontSize: 10.5,
                         fontWeight: FontWeight.bold,
                       ),
@@ -2229,21 +2232,21 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
                 ),
               ),
               if (isScanning)
-                const SizedBox(
+                SizedBox(
                   width: 16,
                   height: 16,
                   child: CircularProgressIndicator(
                     strokeWidth: 2,
-                    color: AppColors.secondaryCyan,
+                    color: _c.accent,
                   ),
                 ),
             ],
           ),
           const SizedBox(height: 6),
-          const Text(
+          Text(
             'Enciende la moto y el Tripper para buscar dispositivos cercanos.',
             style: TextStyle(
-              color: AppColors.textSecondary,
+              color: _c.textSecondary,
               fontSize: 12,
               height: 1.3,
             ),
@@ -2342,7 +2345,7 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
                   style: ElevatedButton.styleFrom(
                     backgroundColor: isScanning
                         ? Colors.red.shade800
-                        : AppColors.secondaryCyan,
+                        : _c.accent,
                     foregroundColor: Colors.white,
                     minimumSize: const Size(0, 44),
                     shape: RoundedRectangleBorder(
@@ -2377,8 +2380,8 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
               if (isConnected || isConnecting)
                 OutlinedButton.icon(
                   style: OutlinedButton.styleFrom(
-                    foregroundColor: Colors.redAccent,
-                    side: const BorderSide(color: Colors.redAccent),
+                    foregroundColor: _c.danger,
+                    side: BorderSide(color: _c.danger),
                     minimumSize: const Size(0, 44),
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(10),
@@ -2397,9 +2400,9 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
             const SizedBox(height: 8),
             OutlinedButton.icon(
               style: OutlinedButton.styleFrom(
-                foregroundColor: AppColors.secondaryCyan,
+                foregroundColor: _c.accent,
                 side: BorderSide(
-                  color: AppColors.secondaryCyan.withValues(alpha: 0.5),
+                  color: _c.accent.withValues(alpha: 0.5),
                 ),
                 minimumSize: const Size.fromHeight(38),
                 shape: RoundedRectangleBorder(
@@ -2419,36 +2422,36 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
               margin: const EdgeInsets.only(bottom: 12),
               padding: const EdgeInsets.all(10),
               decoration: BoxDecoration(
-                color: Colors.redAccent.withValues(alpha: 0.12),
+                color: _c.danger.withValues(alpha: 0.12),
                 borderRadius: BorderRadius.circular(8),
                 border: Border.all(
-                  color: Colors.redAccent.withValues(alpha: 0.4),
+                  color: _c.danger.withValues(alpha: 0.4),
                 ),
               ),
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Icon(
+                  Icon(
                     Icons.error_outline_rounded,
-                    color: Colors.redAccent,
+                    color: _c.danger,
                     size: 18,
                   ),
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
                       _scanError!,
-                      style: const TextStyle(
-                        color: Colors.redAccent,
+                      style: TextStyle(
+                        color: _c.danger,
                         fontSize: 11.5,
                         height: 1.3,
                       ),
                     ),
                   ),
                   IconButton(
-                    icon: const Icon(
+                    icon: Icon(
                       Icons.close_rounded,
                       size: 14,
-                      color: AppColors.textSecondary,
+                      color: _c.textSecondary,
                     ),
                     visualDensity: VisualDensity.compact,
                     padding: EdgeInsets.zero,
@@ -2466,40 +2469,40 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
               children: [
                 Text(
                   'Dispositivos encontrados (${_devices.length})',
-                  style: const TextStyle(
-                    color: AppColors.textPrimary,
+                  style: TextStyle(
+                    color: _c.textPrimary,
                     fontSize: 13,
                     fontWeight: FontWeight.bold,
                   ),
                 ),
                 const Spacer(),
                 if (isScanning) ...[
-                  const SizedBox(
+                  SizedBox(
                     width: 12,
                     height: 12,
                     child: CircularProgressIndicator(
                       strokeWidth: 1.5,
-                      color: AppColors.secondaryCyan,
+                      color: _c.accent,
                     ),
                   ),
                   const SizedBox(width: 6),
-                  const Text(
+                  Text(
                     'Actualizando en vivo...',
                     style: TextStyle(
-                      color: AppColors.secondaryCyan,
+                      color: _c.accent,
                       fontSize: 11,
                     ),
                   ),
                 ] else ...[
-                  const Icon(
+                  Icon(
                     Icons.check_circle_outline_rounded,
-                    color: Colors.greenAccent,
+                    color: _c.success,
                     size: 14,
                   ),
                   const SizedBox(width: 4),
-                  const Text(
+                  Text(
                     'Búsqueda finalizada',
-                    style: TextStyle(color: Colors.greenAccent, fontSize: 11),
+                    style: TextStyle(color: _c.success, fontSize: 11),
                   ),
                 ],
               ],
@@ -2532,11 +2535,11 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
 
     Color rssiColor;
     if (device.rssi >= -65) {
-      rssiColor = Colors.greenAccent;
+      rssiColor = _c.success;
     } else if (device.rssi >= -80) {
-      rssiColor = AppColors.primaryGold;
+      rssiColor = _c.gold;
     } else {
-      rssiColor = Colors.orangeAccent;
+      rssiColor = _c.gold;
     }
 
     return Container(
@@ -2544,13 +2547,13 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
         color: device.isTripperCandidate
-            ? AppColors.primaryGold.withValues(alpha: 0.08)
-            : Colors.white.withValues(alpha: 0.03),
+            ? _c.gold.withValues(alpha: 0.08)
+            : _c.surfaceInset,
         borderRadius: BorderRadius.circular(10),
         border: Border.all(
           color: device.isTripperCandidate
-              ? AppColors.primaryGold.withValues(alpha: 0.4)
-              : Colors.white12,
+              ? _c.gold.withValues(alpha: 0.4)
+              : _c.border,
         ),
       ),
       child: Row(
@@ -2560,8 +2563,8 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
                 ? Icons.two_wheeler_rounded
                 : Icons.bluetooth_rounded,
             color: device.isTripperCandidate
-                ? AppColors.primaryGold
-                : AppColors.textSecondary,
+                ? _c.gold
+                : _c.textSecondary,
             size: 24,
           ),
           const SizedBox(width: 10),
@@ -2576,8 +2579,8 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
                         effectiveName,
                         style: TextStyle(
                           color: isUnnamed
-                              ? AppColors.textSecondary
-                              : AppColors.textPrimary,
+                              ? _c.textSecondary
+                              : _c.textPrimary,
                           fontWeight: isUnnamed
                               ? FontWeight.normal
                               : FontWeight.bold,
@@ -2597,13 +2600,13 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
                           vertical: 2,
                         ),
                         decoration: BoxDecoration(
-                          color: AppColors.primaryGold.withValues(alpha: 0.2),
+                          color: _c.gold.withValues(alpha: 0.2),
                           borderRadius: BorderRadius.circular(6),
                         ),
                         child: Text(
                           'CANDIDATO TRIPPER (${device.confidenceLevel})',
-                          style: const TextStyle(
-                            color: AppColors.primaryGold,
+                          style: TextStyle(
+                            color: _c.gold,
                             fontSize: 9,
                             fontWeight: FontWeight.bold,
                           ),
@@ -2618,17 +2621,17 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
                     Flexible(
                       child: Text(
                         'ID: $effectiveId',
-                        style: const TextStyle(
-                          color: AppColors.textSecondary,
+                        style: TextStyle(
+                          color: _c.textSecondary,
                           fontSize: 11,
                         ),
                         overflow: TextOverflow.ellipsis,
                       ),
                     ),
                     const SizedBox(width: 6),
-                    const Text(
+                    Text(
                       '•',
-                      style: TextStyle(color: Colors.white24, fontSize: 11),
+                      style: TextStyle(color: _c.borderStrong, fontSize: 11),
                     ),
                     const SizedBox(width: 6),
                     Icon(
@@ -2653,8 +2656,8 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
                     device.technicalEvidence,
                     style: TextStyle(
                       color: device.isTripperCandidate
-                          ? AppColors.primaryGold.withValues(alpha: 0.9)
-                          : Colors.white38,
+                          ? _c.gold.withValues(alpha: 0.9)
+                          : _c.textMuted,
                       fontSize: 10,
                     ),
                   ),
@@ -2669,12 +2672,12 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
               decoration: BoxDecoration(
                 color: Colors.green.shade900.withValues(alpha: 0.4),
                 borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: Colors.greenAccent),
+                border: Border.all(color: _c.success),
               ),
-              child: const Text(
+              child: Text(
                 'CONECTADO',
                 style: TextStyle(
-                  color: Colors.greenAccent,
+                  color: _c.success,
                   fontSize: 11,
                   fontWeight: FontWeight.bold,
                 ),
@@ -2690,19 +2693,19 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
                     vertical: 6,
                   ),
                   decoration: BoxDecoration(
-                    color: AppColors.primaryGold.withValues(alpha: 0.2),
+                    color: _c.gold.withValues(alpha: 0.2),
                     borderRadius: BorderRadius.circular(8),
-                    border: Border.all(color: AppColors.primaryGold),
+                    border: Border.all(color: _c.gold),
                   ),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      const SizedBox(
+                      SizedBox(
                         width: 10,
                         height: 10,
                         child: CircularProgressIndicator(
                           strokeWidth: 1.5,
-                          color: AppColors.primaryGold,
+                          color: _c.gold,
                         ),
                       ),
                       const SizedBox(width: 6),
@@ -2710,8 +2713,8 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
                         _getPhaseLabel(
                           widget.bleService.currentConnectionPhase,
                         ),
-                        style: const TextStyle(
-                          color: AppColors.primaryGold,
+                        style: TextStyle(
+                          color: _c.gold,
                           fontSize: 10,
                           fontWeight: FontWeight.bold,
                         ),
@@ -2722,9 +2725,9 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
                 const SizedBox(width: 6),
                 IconButton(
                   tooltip: 'Cancelar conexión',
-                  icon: const Icon(
+                  icon: Icon(
                     Icons.cancel_outlined,
-                    color: Colors.redAccent,
+                    color: _c.danger,
                     size: 20,
                   ),
                   visualDensity: VisualDensity.compact,
@@ -2738,8 +2741,8 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
               children: [
                 OutlinedButton(
                   style: OutlinedButton.styleFrom(
-                    foregroundColor: AppColors.secondaryCyan,
-                    side: const BorderSide(color: AppColors.secondaryCyan),
+                    foregroundColor: _c.accent,
+                    side: BorderSide(color: _c.accent),
                     minimumSize: const Size(0, 36),
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(8),
@@ -2761,11 +2764,11 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
                 ElevatedButton(
                   style: ElevatedButton.styleFrom(
                     backgroundColor: device.isTripperCandidate
-                        ? AppColors.primaryGold
-                        : Colors.white12,
+                        ? _c.gold
+                        : _c.border,
                     foregroundColor: device.isTripperCandidate
-                        ? AppColors.backgroundBlack
-                        : AppColors.textPrimary,
+                        ? _c.pageBg
+                        : _c.textPrimary,
                     minimumSize: const Size(0, 36),
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(8),
@@ -2793,25 +2796,25 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: AppColors.backgroundCard,
+        color: _c.cardBg,
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: AppColors.cardBorder),
+        border: Border.all(color: _c.border),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              const Icon(
+              Icon(
                 Icons.account_tree_outlined,
-                color: AppColors.secondaryCyan,
+                color: _c.accent,
                 size: 18,
               ),
               const SizedBox(width: 8),
-              const Text(
+              Text(
                 'Servicios y Características GATT',
                 style: TextStyle(
-                  color: AppColors.textPrimary,
+                  color: _c.textPrimary,
                   fontSize: 14,
                   fontWeight: FontWeight.bold,
                 ),
@@ -2824,8 +2827,8 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
                 style: TextStyle(
                   fontSize: 11,
                   color: isConnected
-                      ? Colors.greenAccent
-                      : AppColors.textSecondary,
+                      ? _c.success
+                      : _c.textSecondary,
                   fontWeight: FontWeight.bold,
                 ),
               ),
@@ -2836,21 +2839,21 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
             Container(
               padding: const EdgeInsets.all(10),
               decoration: BoxDecoration(
-                color: Colors.white.withValues(alpha: 0.03),
+                color: _c.surfaceInset,
                 borderRadius: BorderRadius.circular(8),
               ),
-              child: const Text(
+              child: Text(
                 'Conecta un dispositivo BLE para inspeccionar su árbol de servicios, UUIDs y permisos.',
                 style: TextStyle(
-                  color: AppColors.textSecondary,
+                  color: _c.textSecondary,
                   fontSize: 11.5,
                 ),
               ),
             )
           else if (_gattServices.isEmpty)
-            const Text(
+            Text(
               'Leyendo servicios GATT del dispositivo...',
-              style: TextStyle(color: AppColors.primaryGold, fontSize: 11.5),
+              style: TextStyle(color: _c.gold, fontSize: 11.5),
             )
           else
             Column(
@@ -2859,17 +2862,17 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
                   margin: const EdgeInsets.only(top: 8),
                   padding: const EdgeInsets.all(10),
                   decoration: BoxDecoration(
-                    color: Colors.white.withValues(alpha: 0.04),
+                    color: _c.surfaceInset,
                     borderRadius: BorderRadius.circular(8),
-                    border: Border.all(color: Colors.white12),
+                    border: Border.all(color: _c.border),
                   ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
                         'Servicio UUID: ${service.uuid}',
-                        style: const TextStyle(
-                          color: AppColors.secondaryCyan,
+                        style: TextStyle(
+                          color: _c.accent,
                           fontSize: 11.5,
                           fontWeight: FontWeight.bold,
                           fontFamily: 'monospace',
@@ -2881,8 +2884,8 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
                           padding: const EdgeInsets.only(left: 8, bottom: 4),
                           child: Text(
                             '• Char: ${char.uuid}\n  [${char.propertiesSummary}]',
-                            style: const TextStyle(
-                              color: Colors.white70,
+                            style: TextStyle(
+                              color: _c.textSecondary,
                               fontSize: 10,
                               fontFamily: 'monospace',
                             ),
@@ -2908,28 +2911,28 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: AppColors.backgroundCard,
+        color: _c.cardBg,
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: AppColors.cardBorder),
+        border: Border.all(color: _c.border),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              const Icon(
+              Icon(
                 Icons.record_voice_over_rounded,
-                color: AppColors.secondaryCyan,
+                color: _c.accent,
                 size: 18,
               ),
               const SizedBox(width: 8),
-              const Expanded(
+              Expanded(
                 child: Text(
                   'Motor de Voz TTS',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    color: AppColors.textPrimary,
+                    color: _c.textPrimary,
                     fontSize: 14,
                     fontWeight: FontWeight.bold,
                   ),
@@ -2960,8 +2963,8 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
           Text(
             vs?.statusMessage ??
                 'Permite verificar que el sintetizador pronuncie español correctamente antes de salir a carretera.',
-            style: const TextStyle(
-              color: AppColors.textSecondary,
+            style: TextStyle(
+              color: _c.textSecondary,
               fontSize: 11.5,
               height: 1.3,
             ),
@@ -2971,8 +2974,8 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
             children: [
               ElevatedButton.icon(
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: AppColors.secondaryCyan,
-                  foregroundColor: Colors.black,
+                  backgroundColor: _c.accent,
+                  foregroundColor: _c.onAccent,
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(10),
                   ),
@@ -3001,12 +3004,12 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
                 OutlinedButton.icon(
                   style: OutlinedButton.styleFrom(
                     foregroundColor: vs.isMuted
-                        ? Colors.white70
-                        : AppColors.secondaryCyan,
+                        ? _c.textSecondary
+                        : _c.accent,
                     side: BorderSide(
                       color: vs.isMuted
-                          ? Colors.white24
-                          : AppColors.secondaryCyan,
+                          ? _c.borderStrong
+                          : _c.accent,
                     ),
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(10),
@@ -3035,9 +3038,9 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
             const SizedBox(height: 8),
             Text(
               _voiceTestResult!,
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 11,
-                color: AppColors.primaryGold,
+                color: _c.gold,
               ),
             ),
           ],
@@ -3064,15 +3067,15 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
   Color _getVoiceStatusColor(VoiceServiceStatus s) {
     switch (s) {
       case VoiceServiceStatus.ready:
-        return Colors.greenAccent;
+        return _c.success;
       case VoiceServiceStatus.muted:
-        return AppColors.primaryGold;
+        return _c.gold;
       case VoiceServiceStatus.initializing:
-        return AppColors.secondaryCyan;
+        return _c.accent;
       case VoiceServiceStatus.error:
-        return Colors.redAccent;
+        return _c.danger;
       case VoiceServiceStatus.uninitialized:
-        return Colors.white54;
+        return _c.textSecondary;
     }
   }
 
@@ -3083,25 +3086,25 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: AppColors.backgroundCard,
+        color: _c.cardBg,
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: AppColors.cardBorder),
+        border: Border.all(color: _c.border),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Row(
+          Row(
             children: [
               Icon(
                 Icons.checklist_rounded,
-                color: AppColors.secondaryCyan,
+                color: _c.accent,
                 size: 18,
               ),
               SizedBox(width: 8),
               Text(
                 'Fases de Validación — Royal Enfield Tripper',
                 style: TextStyle(
-                  color: AppColors.textPrimary,
+                  color: _c.textPrimary,
                   fontSize: 14,
                   fontWeight: FontWeight.bold,
                 ),
@@ -3119,7 +3122,7 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
                 : (_devices.isNotEmpty ? 'DISPOSITIVOS' : 'PENDIENTE'),
             isSuccess: _devices.isNotEmpty,
           ),
-          const Divider(color: Colors.white12, height: 16),
+          Divider(color: _c.border, height: 16),
           _buildStageRow(
             stageNum: '2',
             title: 'Conexión GATT (Wireless UART)',
@@ -3128,7 +3131,7 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
             status: isConnected ? 'ENLAZADO' : 'PENDIENTE',
             isSuccess: isConnected,
           ),
-          const Divider(color: Colors.white12, height: 16),
+          Divider(color: _c.border, height: 16),
           _buildStageRow(
             stageNum: '3',
             title: 'Handshake, Reloj & Keepalive',
@@ -3139,7 +3142,7 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
                 : 'PENDIENTE',
             isSuccess: _connectionState.isReadyForNavigation,
           ),
-          const Divider(color: Colors.white12, height: 16),
+          Divider(color: _c.border, height: 16),
           _buildStageRow(
             stageNum: '4',
             title: 'Protocolo de Navegación 20B',
@@ -3149,7 +3152,7 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
                 ? 'TRANSMISIÓN PROBADA'
                 : 'LISTO PARA ENVÍO',
             isSuccess: widget.bleService.lastTransmissionResult != null,
-            highlightColor: AppColors.primaryGold,
+            highlightColor: _c.gold,
           ),
           const SizedBox(height: 12),
           Container(
@@ -3159,12 +3162,12 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
               borderRadius: BorderRadius.circular(8),
               border: Border.all(color: Colors.amber.withValues(alpha: 0.3)),
             ),
-            child: const Row(
+            child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Icon(
                   Icons.shield_outlined,
-                  color: AppColors.primaryGold,
+                  color: _c.gold,
                   size: 18,
                 ),
                 SizedBox(width: 8),
@@ -3172,7 +3175,7 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
                   child: Text(
                     'REstellar opera en modo de diagnóstico seguro no destructivo. No emite tramas de bytes especulativas ni altera la ECU o el velocímetro de la motocicleta.',
                     style: TextStyle(
-                      color: Colors.white70,
+                      color: _c.textSecondary,
                       fontSize: 11,
                       height: 1.3,
                     ),
@@ -3203,17 +3206,17 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
           alignment: Alignment.center,
           decoration: BoxDecoration(
             color: isSuccess
-                ? Colors.greenAccent.withValues(alpha: 0.2)
-                : Colors.white10,
+                ? _c.success.withValues(alpha: 0.2)
+                : _c.surfaceInset,
             shape: BoxShape.circle,
             border: Border.all(
-              color: isSuccess ? Colors.greenAccent : Colors.white24,
+              color: isSuccess ? _c.success : _c.borderStrong,
             ),
           ),
           child: Text(
             stageNum,
             style: TextStyle(
-              color: isSuccess ? Colors.greenAccent : Colors.white70,
+              color: isSuccess ? _c.success : _c.textSecondary,
               fontSize: 11,
               fontWeight: FontWeight.bold,
             ),
@@ -3228,8 +3231,8 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
                 children: [
                   Text(
                     title,
-                    style: const TextStyle(
-                      color: AppColors.textPrimary,
+                    style: TextStyle(
+                      color: _c.textPrimary,
                       fontSize: 12.5,
                       fontWeight: FontWeight.bold,
                     ),
@@ -3244,8 +3247,8 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
                       color:
                           (highlightColor ??
                                   (isSuccess
-                                      ? Colors.greenAccent
-                                      : Colors.white24))
+                                      ? _c.success
+                                      : _c.borderStrong))
                               .withValues(alpha: 0.15),
                       borderRadius: BorderRadius.circular(4),
                     ),
@@ -3254,7 +3257,7 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
                       style: TextStyle(
                         color:
                             highlightColor ??
-                            (isSuccess ? Colors.greenAccent : Colors.white60),
+                            (isSuccess ? _c.success : Colors.white60),
                         fontSize: 9,
                         fontWeight: FontWeight.bold,
                       ),
@@ -3265,8 +3268,8 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
               const SizedBox(height: 2),
               Text(
                 description,
-                style: const TextStyle(
-                  color: AppColors.textSecondary,
+                style: TextStyle(
+                  color: _c.textSecondary,
                   fontSize: 11,
                 ),
               ),
@@ -3281,40 +3284,40 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: AppColors.backgroundCard,
+        color: _c.cardBg,
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: AppColors.cardBorder),
+        border: Border.all(color: _c.border),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              const Icon(
+              Icon(
                 Icons.terminal_rounded,
-                color: AppColors.primaryGold,
+                color: _c.gold,
                 size: 18,
               ),
               const SizedBox(width: 8),
-              const Text(
+              Text(
                 'Consola de Diagnóstico en Vivo',
                 style: TextStyle(
-                  color: AppColors.textPrimary,
+                  color: _c.textPrimary,
                   fontSize: 14,
                   fontWeight: FontWeight.bold,
                 ),
               ),
               const Spacer(),
               TextButton.icon(
-                icon: const Icon(
+                icon: Icon(
                   Icons.delete_sweep_outlined,
                   size: 16,
-                  color: AppColors.textSecondary,
+                  color: _c.textSecondary,
                 ),
-                label: const Text(
+                label: Text(
                   'Limpiar',
                   style: TextStyle(
-                    color: AppColors.textSecondary,
+                    color: _c.textSecondary,
                     fontSize: 11,
                   ),
                 ),
@@ -3330,13 +3333,13 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
             decoration: BoxDecoration(
               color: Colors.black.withValues(alpha: 0.7),
               borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: Colors.white10),
+              border: Border.all(color: _c.surfaceInset),
             ),
             child: _logs.isEmpty
-                ? const Text(
+                ? Text(
                     'Esperando eventos de navegación y Bluetooth...',
                     style: TextStyle(
-                      color: Colors.white38,
+                      color: _c.textMuted,
                       fontSize: 11,
                       fontFamily: 'monospace',
                     ),
@@ -3346,21 +3349,21 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
                     itemCount: _logs.length,
                     itemBuilder: (context, i) {
                       final log = _logs[i];
-                      Color logColor = Colors.white70;
+                      Color logColor = _c.textSecondary;
                       if (log.contains('TEST_TX_REJECTED') ||
                           log.contains('TEST_TX_WRITE_FAILED') ||
                           log.contains('Error') ||
                           log.contains('desactivado')) {
-                        logColor = Colors.redAccent;
+                        logColor = _c.danger;
                       } else if (log.contains('TEST_TX_WRITE_SUCCESS')) {
-                        logColor = Colors.greenAccent;
+                        logColor = _c.success;
                       } else if (log.contains('TEST_TX_') ||
                           log.contains('CANDIDATO') ||
                           log.contains('VALIDADA')) {
-                        logColor = AppColors.primaryGold;
+                        logColor = _c.gold;
                       } else if (log.contains('MANIOBRA') ||
                           log.contains('UUID')) {
-                        logColor = AppColors.secondaryCyan;
+                        logColor = _c.accent;
                       }
                       return Text(
                         log,
@@ -3379,8 +3382,8 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
             width: double.infinity,
             child: OutlinedButton.icon(
               style: OutlinedButton.styleFrom(
-                foregroundColor: AppColors.textPrimary,
-                side: const BorderSide(color: Colors.white24),
+                foregroundColor: _c.textPrimary,
+                side: BorderSide(color: _c.borderStrong),
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(8),
                 ),
@@ -3407,7 +3410,7 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
       child: Container(
         padding: const EdgeInsets.all(8),
         decoration: BoxDecoration(
-          color: Colors.white.withValues(alpha: 0.04),
+          color: _c.surfaceInset,
           borderRadius: BorderRadius.circular(8),
         ),
         child: Column(
@@ -3415,15 +3418,15 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
           children: [
             Row(
               children: [
-                Icon(icon, size: 12, color: AppColors.textSecondary),
+                Icon(icon, size: 12, color: _c.textSecondary),
                 const SizedBox(width: 4),
                 Expanded(
                   child: Text(
                     label,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      color: AppColors.textSecondary,
+                    style: TextStyle(
+                      color: _c.textSecondary,
                       fontSize: 10,
                     ),
                   ),
@@ -3435,8 +3438,8 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
               value,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                color: AppColors.textPrimary,
+              style: TextStyle(
+                color: _c.textPrimary,
                 fontSize: 12,
                 fontWeight: FontWeight.bold,
               ),

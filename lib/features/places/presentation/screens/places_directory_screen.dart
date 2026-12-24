@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../../../app/theme/app_colors.dart';
+import '../../../../app/theme/app_adaptive_colors.dart';
 import '../../../../app/theme/app_typography.dart';
 import '../../../../core/network/estela_api_client.dart';
 import '../../domain/services/divipola_service.dart';
@@ -31,6 +32,7 @@ class PlacesDirectoryScreen extends StatefulWidget {
 }
 
 class _PlacesDirectoryScreenState extends State<PlacesDirectoryScreen> {
+  AppAdaptiveColors get _c => AppAdaptiveColors.of(context);
   static const MethodChannel _controlChannel = MethodChannel(
     'es.estela/bridge_controls',
   );
@@ -144,10 +146,10 @@ class _PlacesDirectoryScreenState extends State<PlacesDirectoryScreen> {
         : null;
 
     return Scaffold(
-      backgroundColor: AppColors.nightBlue,
+      backgroundColor: _c.pageBg,
       appBar: AppBar(
-        backgroundColor: AppColors.stormNavy,
-        foregroundColor: AppColors.whiteSurface,
+        backgroundColor: _c.appBarBg,
+        foregroundColor: _c.appBarFg,
         elevation: 0,
         title: const Text(
           'Directorio Motero',
@@ -157,12 +159,12 @@ class _PlacesDirectoryScreenState extends State<PlacesDirectoryScreen> {
           IconButton(
             tooltip: 'Actualizar directorio',
             icon: _service.isLoading
-                ? const SizedBox(
+                ? SizedBox(
                     width: 18,
                     height: 18,
                     child: CircularProgressIndicator(
                       strokeWidth: 2,
-                      color: AppColors.cyanLuminous,
+                      color: _c.accent,
                     ),
                   )
                 : const Icon(Icons.refresh_rounded),
@@ -176,7 +178,7 @@ class _PlacesDirectoryScreenState extends State<PlacesDirectoryScreen> {
           children: [
             // Buscador + filtros en cascada DIVIPOLA + categorías
             Container(
-              color: AppColors.stormNavy.withValues(alpha: 0.7),
+              color: _c.cardBg,
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -184,26 +186,26 @@ class _PlacesDirectoryScreenState extends State<PlacesDirectoryScreen> {
                   TextField(
                     key: const Key('places_search_field'),
                     controller: _searchCtrl,
-                    style: const TextStyle(color: AppColors.whiteSurface),
+                    style: TextStyle(color: _c.textPrimary),
                     onChanged: _service.setSearchQuery,
                     decoration: InputDecoration(
                       hintText:
                           'Buscar taller, municipio, Royal Enfield, hotel...',
-                      hintStyle: const TextStyle(
-                        color: AppColors.secondaryTextDark,
+                      hintStyle: TextStyle(
+                        color: _c.textMuted,
                         fontSize: 13,
                       ),
-                      prefixIcon: const Icon(
+                      prefixIcon: Icon(
                         Icons.search_rounded,
-                        color: AppColors.cyanLuminous,
+                        color: _c.accent,
                         size: 20,
                       ),
                       suffixIcon: _searchCtrl.text.isNotEmpty
                           ? IconButton(
                               tooltip: 'Limpiar búsqueda',
-                              icon: const Icon(
+                              icon: Icon(
                                 Icons.close_rounded,
-                                color: AppColors.silver,
+                                color: _c.textSecondary,
                                 size: 18,
                               ),
                               onPressed: () {
@@ -213,23 +215,23 @@ class _PlacesDirectoryScreenState extends State<PlacesDirectoryScreen> {
                             )
                           : null,
                       filled: true,
-                      fillColor: AppColors.nightBlue.withValues(alpha: 0.8),
+                      fillColor: _c.fieldBg,
                       contentPadding: const EdgeInsets.symmetric(
                         horizontal: 12,
                         vertical: 10,
                       ),
                       border: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(12),
-                        borderSide: const BorderSide(color: Color(0xFF2B4B68)),
+                        borderSide: BorderSide(color: _c.borderStrong),
                       ),
                       enabledBorder: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(12),
-                        borderSide: const BorderSide(color: Color(0xFF2B4B68)),
+                        borderSide: BorderSide(color: _c.borderStrong),
                       ),
                       focusedBorder: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(12),
-                        borderSide: const BorderSide(
-                          color: AppColors.cyanLuminous,
+                        borderSide: BorderSide(
+                          color: _c.accent,
                         ),
                       ),
                     ),
@@ -268,8 +270,8 @@ class _PlacesDirectoryScreenState extends State<PlacesDirectoryScreen> {
                                       const SizedBox(width: 4),
                                       Text(
                                         '($count)',
-                                        style: const TextStyle(
-                                          color: AppColors.primaryGold,
+                                        style: TextStyle(
+                                          color: _c.gold,
                                           fontSize: 11,
                                           fontWeight: FontWeight.w700,
                                         ),
@@ -318,8 +320,8 @@ class _PlacesDirectoryScreenState extends State<PlacesDirectoryScreen> {
                                       const SizedBox(width: 4),
                                       Text(
                                         '($count)',
-                                        style: const TextStyle(
-                                          color: AppColors.cyanLuminous,
+                                        style: TextStyle(
+                                          color: _c.accent,
                                           fontSize: 11,
                                           fontWeight: FontWeight.w700,
                                         ),
@@ -364,7 +366,7 @@ class _PlacesDirectoryScreenState extends State<PlacesDirectoryScreen> {
                       itemCount: PlacesDirectoryService.categoryOptions.length,
                       separatorBuilder: (_, _) => const SizedBox(width: 8),
                       itemBuilder: (context, index) {
-                        const selectedChipTextColor = Color(0xFF0B1220);
+                        final selectedChipTextColor = _c.chipSelectedFg;
                         final opt =
                             PlacesDirectoryService.categoryOptions[index];
                         final selected = _service.selectedCategory == opt.key;
@@ -377,7 +379,7 @@ class _PlacesDirectoryScreenState extends State<PlacesDirectoryScreen> {
                               fontWeight: FontWeight.w800,
                               color: selected
                                   ? selectedChipTextColor
-                                  : AppColors.whiteSurface,
+                                  : _c.textPrimary,
                             ),
                           ),
                           labelStyle: TextStyle(
@@ -385,17 +387,17 @@ class _PlacesDirectoryScreenState extends State<PlacesDirectoryScreen> {
                             fontWeight: FontWeight.w800,
                             color: selected
                                 ? selectedChipTextColor
-                                : AppColors.whiteSurface,
+                                : _c.textPrimary,
                           ),
                           checkmarkColor: selectedChipTextColor,
                           surfaceTintColor: Colors.transparent,
                           selected: selected,
-                          selectedColor: AppColors.cyanLuminous,
-                          backgroundColor: AppColors.surfaceNavy,
+                          selectedColor: _c.accent,
+                          backgroundColor: _c.surfaceInset,
                           side: BorderSide(
                             color: selected
-                                ? AppColors.cyanLuminous
-                                : const Color(0xFF2B4B68),
+                                ? _c.accent
+                                : _c.borderStrong,
                           ),
                           visualDensity: VisualDensity.compact,
                           onSelected: (_) =>
@@ -411,24 +413,24 @@ class _PlacesDirectoryScreenState extends State<PlacesDirectoryScreen> {
             if (_service.statusMessage != null)
               Container(
                 width: double.infinity,
-                color: AppColors.primaryGold.withValues(alpha: 0.14),
+                color: _c.gold.withValues(alpha: 0.14),
                 padding: const EdgeInsets.symmetric(
                   horizontal: 16,
                   vertical: 8,
                 ),
                 child: Row(
                   children: [
-                    const Icon(
+                    Icon(
                       Icons.cloud_off_rounded,
-                      color: AppColors.primaryGold,
+                      color: _c.gold,
                       size: 16,
                     ),
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
                         _service.statusMessage!,
-                        style: const TextStyle(
-                          color: AppColors.primaryGold,
+                        style: TextStyle(
+                          color: _c.gold,
                           fontSize: 11.5,
                           fontWeight: FontWeight.w600,
                         ),
@@ -452,7 +454,7 @@ class _PlacesDirectoryScreenState extends State<PlacesDirectoryScreen> {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: AppTypography.badgeLabel.copyWith(
-                        color: AppColors.silver,
+                        color: _c.textSecondary,
                         letterSpacing: 1.0,
                       ),
                     ),
@@ -464,10 +466,10 @@ class _PlacesDirectoryScreenState extends State<PlacesDirectoryScreen> {
                         _searchCtrl.clear();
                         _service.clearFilters();
                       },
-                      child: const Text(
+                      child: Text(
                         'Limpiar filtros',
                         style: TextStyle(
-                          color: AppColors.cyanLuminous,
+                          color: _c.accent,
                           fontSize: 11.5,
                           fontWeight: FontWeight.w700,
                         ),
@@ -480,15 +482,15 @@ class _PlacesDirectoryScreenState extends State<PlacesDirectoryScreen> {
             // Lista principal con paginación de 10 en 10
             Expanded(
               child: _service.isLoading && _service.allPlaces.isEmpty
-                  ? const Center(
+                  ? Center(
                       child: CircularProgressIndicator(
-                        color: AppColors.cyanLuminous,
+                        color: _c.accent,
                       ),
                     )
                   : filtered.isEmpty
                   ? _buildEmptyState(hasActiveFilters: hasActiveFilters)
                   : RefreshIndicator(
-                      color: AppColors.cyanLuminous,
+                      color: _c.accent,
                       onRefresh: _refreshAll,
                       child: ListView.separated(
                         padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
@@ -499,9 +501,9 @@ class _PlacesDirectoryScreenState extends State<PlacesDirectoryScreen> {
                             return OutlinedButton.icon(
                               key: const Key('places_load_more_button'),
                               style: OutlinedButton.styleFrom(
-                                foregroundColor: AppColors.cyanLuminous,
+                                foregroundColor: _c.accent,
                                 side: BorderSide(
-                                  color: AppColors.cyanLuminous.withValues(
+                                  color: _c.accent.withValues(
                                     alpha: 0.55,
                                   ),
                                 ),
@@ -551,22 +553,22 @@ class _PlacesDirectoryScreenState extends State<PlacesDirectoryScreen> {
     return InputDecorator(
       decoration: InputDecoration(
         labelText: label,
-        labelStyle: const TextStyle(
-          color: AppColors.silver,
+        labelStyle: TextStyle(
+          color: _c.textSecondary,
           fontSize: 11.5,
           fontWeight: FontWeight.w700,
         ),
         filled: true,
-        fillColor: AppColors.nightBlue.withValues(alpha: 0.85),
+        fillColor: _c.fieldBg,
         contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
         isDense: true,
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(10),
-          borderSide: const BorderSide(color: Color(0xFF2B4B68)),
+          borderSide: BorderSide(color: _c.borderStrong),
         ),
         enabledBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(10),
-          borderSide: const BorderSide(color: Color(0xFF2B4B68)),
+          borderSide: BorderSide(color: _c.borderStrong),
         ),
       ),
       child: DropdownButtonHideUnderline(
@@ -575,10 +577,10 @@ class _PlacesDirectoryScreenState extends State<PlacesDirectoryScreen> {
           value: value,
           isExpanded: true,
           isDense: true,
-          dropdownColor: AppColors.stormNavy,
-          iconEnabledColor: AppColors.cyanLuminous,
-          style: const TextStyle(
-            color: AppColors.whiteSurface,
+          dropdownColor: _c.sheetBg,
+          iconEnabledColor: _c.accent,
+          style: TextStyle(
+            color: _c.textPrimary,
             fontSize: 12.5,
             fontWeight: FontWeight.w700,
           ),
@@ -599,7 +601,7 @@ class _PlacesDirectoryScreenState extends State<PlacesDirectoryScreen> {
           children: [
             Icon(
               isGrua ? Icons.local_shipping_outlined : Icons.storefront_outlined,
-              color: AppColors.cyanLuminous,
+              color: _c.accent,
               size: 42,
             ),
             const SizedBox(height: 12),
@@ -610,8 +612,8 @@ class _PlacesDirectoryScreenState extends State<PlacesDirectoryScreen> {
                         ? 'Sin resultados para estos filtros'
                         : 'Directorio vacío'),
               textAlign: TextAlign.center,
-              style: const TextStyle(
-                color: AppColors.whiteSurface,
+              style: TextStyle(
+                color: _c.textPrimary,
                 fontSize: 15.5,
                 fontWeight: FontWeight.w800,
               ),
@@ -624,8 +626,8 @@ class _PlacesDirectoryScreenState extends State<PlacesDirectoryScreen> {
                         ? 'Prueba con otro departamento, municipio, categoría o palabra clave.'
                         : 'Toca actualizar para descargar el directorio comunitario.'),
               textAlign: TextAlign.center,
-              style: const TextStyle(
-                color: AppColors.silver,
+              style: TextStyle(
+                color: _c.textSecondary,
                 fontSize: 12.5,
                 height: 1.35,
               ),
@@ -651,12 +653,12 @@ class _PlacesDirectoryScreenState extends State<PlacesDirectoryScreen> {
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: AppColors.stormNavy,
+        color: _c.cardBg,
         borderRadius: BorderRadius.circular(14),
         border: Border.all(
           color: place.isRoyalEnfieldSpecialist
-              ? AppColors.cyanLuminous.withValues(alpha: 0.4)
-              : const Color(0xFF223C54),
+              ? _c.accent.withValues(alpha: 0.4)
+              : _c.border,
         ),
       ),
       child: Column(
@@ -668,8 +670,8 @@ class _PlacesDirectoryScreenState extends State<PlacesDirectoryScreen> {
               Expanded(
                 child: Text(
                   place.name,
-                  style: const TextStyle(
-                    color: AppColors.whiteSurface,
+                  style: TextStyle(
+                    color: _c.textPrimary,
                     fontSize: 15,
                     fontWeight: FontWeight.w800,
                   ),
@@ -679,13 +681,13 @@ class _PlacesDirectoryScreenState extends State<PlacesDirectoryScreen> {
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                 decoration: BoxDecoration(
-                  color: AppColors.cyanLuminous.withValues(alpha: 0.14),
+                  color: _c.accent.withValues(alpha: 0.14),
                   borderRadius: BorderRadius.circular(6),
                 ),
                 child: Text(
                   catLabel,
-                  style: const TextStyle(
-                    color: AppColors.cyanLuminous,
+                  style: TextStyle(
+                    color: _c.accent,
                     fontSize: 10.5,
                     fontWeight: FontWeight.w800,
                   ),
@@ -703,17 +705,17 @@ class _PlacesDirectoryScreenState extends State<PlacesDirectoryScreen> {
                 Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    const Icon(
+                    Icon(
                       Icons.location_on_outlined,
                       size: 14,
-                      color: AppColors.primaryGold,
+                      color: _c.gold,
                     ),
                     const SizedBox(width: 3),
                     Flexible(
                       child: Text(
                         locationLabel,
-                        style: const TextStyle(
-                          color: AppColors.primaryGold,
+                        style: TextStyle(
+                          color: _c.gold,
                           fontSize: 12,
                           fontWeight: FontWeight.w700,
                         ),
@@ -728,16 +730,16 @@ class _PlacesDirectoryScreenState extends State<PlacesDirectoryScreen> {
                     vertical: 2,
                   ),
                   decoration: BoxDecoration(
-                    color: const Color(0xFFE05A6D).withValues(alpha: 0.16),
+                    color: _c.dangerMuted.withValues(alpha: 0.16),
                     borderRadius: BorderRadius.circular(6),
                     border: Border.all(
-                      color: const Color(0xFFE05A6D).withValues(alpha: 0.45),
+                      color: _c.dangerMuted.withValues(alpha: 0.45),
                     ),
                   ),
-                  child: const Text(
+                  child: Text(
                     'Especialista RE',
                     style: TextStyle(
-                      color: Color(0xFFE05A6D),
+                      color: _c.dangerMuted,
                       fontSize: 10,
                       fontWeight: FontWeight.w800,
                     ),
@@ -749,8 +751,8 @@ class _PlacesDirectoryScreenState extends State<PlacesDirectoryScreen> {
             const SizedBox(height: 6),
             Text(
               place.address!,
-              style: const TextStyle(
-                color: AppColors.whiteSurface,
+              style: TextStyle(
+                color: _c.textPrimary,
                 fontSize: 12,
                 fontWeight: FontWeight.w600,
               ),
@@ -760,8 +762,8 @@ class _PlacesDirectoryScreenState extends State<PlacesDirectoryScreen> {
             const SizedBox(height: 6),
             Text(
               place.description!,
-              style: const TextStyle(
-                color: AppColors.silver,
+              style: TextStyle(
+                color: _c.textSecondary,
                 fontSize: 12.5,
                 height: 1.35,
               ),
@@ -773,25 +775,25 @@ class _PlacesDirectoryScreenState extends State<PlacesDirectoryScreen> {
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
               decoration: BoxDecoration(
-                color: const Color(0xFF4CD97B).withValues(alpha: 0.12),
+                color: _c.success.withValues(alpha: 0.12),
                 borderRadius: BorderRadius.circular(8),
                 border: Border.all(
-                  color: const Color(0xFF4CD97B).withValues(alpha: 0.4),
+                  color: _c.success.withValues(alpha: 0.4),
                 ),
               ),
               child: Row(
                 children: [
-                  const Icon(
+                  Icon(
                     Icons.local_offer_outlined,
                     size: 14,
-                    color: Color(0xFF4CD97B),
+                    color: _c.success,
                   ),
                   const SizedBox(width: 6),
                   Expanded(
                     child: Text(
                       place.benefitSummary!,
-                      style: const TextStyle(
-                        color: Color(0xFF4CD97B),
+                      style: TextStyle(
+                        color: _c.success,
                         fontSize: 11.5,
                         fontWeight: FontWeight.w700,
                       ),
@@ -809,9 +811,9 @@ class _PlacesDirectoryScreenState extends State<PlacesDirectoryScreen> {
               if (place.hasPhone)
                 OutlinedButton.icon(
                   style: OutlinedButton.styleFrom(
-                    foregroundColor: AppColors.cyanLuminous,
+                    foregroundColor: _c.accent,
                     side: BorderSide(
-                      color: AppColors.cyanLuminous.withValues(alpha: 0.55),
+                      color: _c.accent.withValues(alpha: 0.55),
                     ),
                     visualDensity: VisualDensity.compact,
                     padding: const EdgeInsets.symmetric(
@@ -840,9 +842,9 @@ class _PlacesDirectoryScreenState extends State<PlacesDirectoryScreen> {
               if (waDigits != null)
                 OutlinedButton.icon(
                   style: OutlinedButton.styleFrom(
-                    foregroundColor: const Color(0xFF4CD97B),
+                    foregroundColor: _c.success,
                     side: BorderSide(
-                      color: const Color(0xFF4CD97B).withValues(alpha: 0.55),
+                      color: _c.success.withValues(alpha: 0.55),
                     ),
                     visualDensity: VisualDensity.compact,
                     padding: const EdgeInsets.symmetric(
@@ -867,9 +869,9 @@ class _PlacesDirectoryScreenState extends State<PlacesDirectoryScreen> {
               if (mapUrl != null)
                 OutlinedButton.icon(
                   style: OutlinedButton.styleFrom(
-                    foregroundColor: AppColors.primaryGold,
+                    foregroundColor: _c.gold,
                     side: BorderSide(
-                      color: AppColors.primaryGold.withValues(alpha: 0.55),
+                      color: _c.gold.withValues(alpha: 0.55),
                     ),
                     visualDensity: VisualDensity.compact,
                     padding: const EdgeInsets.symmetric(
@@ -887,9 +889,9 @@ class _PlacesDirectoryScreenState extends State<PlacesDirectoryScreen> {
               if (webUrl != null)
                 OutlinedButton.icon(
                   style: OutlinedButton.styleFrom(
-                    foregroundColor: AppColors.silver,
+                    foregroundColor: _c.textSecondary,
                     side: BorderSide(
-                      color: AppColors.silver.withValues(alpha: 0.45),
+                      color: _c.textSecondary.withValues(alpha: 0.45),
                     ),
                     visualDensity: VisualDensity.compact,
                     padding: const EdgeInsets.symmetric(

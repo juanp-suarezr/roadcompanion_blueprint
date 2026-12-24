@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../../../app/state/app_settings_state.dart';
+import '../../../../app/theme/app_adaptive_colors.dart';
 import '../../../../app/theme/app_colors.dart';
 import '../../../../app/theme/app_typography.dart';
 import '../../../entitlements/domain/entities/feature_key.dart';
@@ -189,6 +190,7 @@ class _SoloCockpitScreenState extends State<SoloCockpitScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final c = context.adaptiveColors;
     final isBleConnected = _bleState.isReadyForNavigation;
     final hasTripAccess = _tripTracker.hasTrackingAccess;
     final hasAnalyticsAccess = _tripTracker.entitlementService.hasAccess(
@@ -204,10 +206,10 @@ class _SoloCockpitScreenState extends State<SoloCockpitScreen> {
     final nextMaintenance = _resolveNextMaintenance();
 
     return Scaffold(
-      backgroundColor: const Color(0xFF050B14),
+      backgroundColor: c.isDark ? const Color(0xFF050B14) : c.pageBg,
       appBar: AppBar(
-        backgroundColor: AppColors.nightBlue,
-        foregroundColor: AppColors.whiteSurface,
+        backgroundColor: c.appBarBg,
+        foregroundColor: c.appBarFg,
         elevation: 0,
         title: const Text(
           'Cockpit',
@@ -260,12 +262,9 @@ class _SoloCockpitScreenState extends State<SoloCockpitScreen> {
     required String modeLabel,
     required bool isRecording,
   }) {
-    final bleColor = isBleConnected
-        ? const Color(0xFF4CD97B)
-        : AppColors.silver;
-    final modeColor = isRecording
-        ? AppColors.cyanLuminous
-        : AppColors.secondaryTextDark;
+    final c = context.adaptiveColors;
+    final bleColor = isBleConnected ? c.success : c.textSecondary;
+    final modeColor = isRecording ? c.accent : c.textMuted;
 
     return Row(
       children: [
@@ -273,7 +272,7 @@ class _SoloCockpitScreenState extends State<SoloCockpitScreen> {
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
             decoration: BoxDecoration(
-              color: AppColors.stormNavy,
+              color: c.cardBg,
               borderRadius: BorderRadius.circular(12),
               border: Border.all(color: bleColor.withValues(alpha: 0.45)),
             ),
@@ -307,7 +306,7 @@ class _SoloCockpitScreenState extends State<SoloCockpitScreen> {
         Container(
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
           decoration: BoxDecoration(
-            color: AppColors.stormNavy,
+            color: c.cardBg,
             borderRadius: BorderRadius.circular(12),
             border: Border.all(color: modeColor.withValues(alpha: 0.45)),
           ),
@@ -336,6 +335,7 @@ class _SoloCockpitScreenState extends State<SoloCockpitScreen> {
   }
 
   Widget _buildOdometerHeaderBar() {
+    final c = context.adaptiveColors;
     final odoKm = _analytics.estimatedOdometerKm;
     final activeMotoName =
         AppSettingsScope.maybeOf(context)?.activeMotorcycle.displayName;
@@ -346,36 +346,30 @@ class _SoloCockpitScreenState extends State<SoloCockpitScreen> {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
         decoration: BoxDecoration(
-          color: AppColors.stormNavy,
+          color: c.cardBg,
           borderRadius: BorderRadius.circular(14),
-          border: Border.all(
-            color: AppColors.cyanLuminous.withValues(alpha: 0.4),
-          ),
+          border: Border.all(color: c.accent.withValues(alpha: 0.4)),
         ),
         child: Row(
           children: [
-            const Icon(
-              Icons.speed_rounded,
-              color: AppColors.cyanLuminous,
-              size: 20,
-            ),
+            Icon(Icons.speed_rounded, color: c.accent, size: 20),
             const SizedBox(width: 10),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text(
+                  Text(
                     'Odómetro estimado',
                     style: TextStyle(
-                      color: AppColors.secondaryTextDark,
+                      color: c.textMuted,
                       fontSize: 11,
                       fontWeight: FontWeight.w600,
                     ),
                   ),
                   Text(
                     '${odoKm.toStringAsFixed(1)} km',
-                    style: const TextStyle(
-                      color: AppColors.whiteSurface,
+                    style: TextStyle(
+                      color: c.textPrimary,
                       fontSize: 18,
                       fontWeight: FontWeight.w800,
                     ),
@@ -389,22 +383,22 @@ class _SoloCockpitScreenState extends State<SoloCockpitScreen> {
                 children: [
                   Flexible(
                     child: Text(
-                      activeMotoName != null && activeMotoName.isNotEmpty
-                          ? '$activeMotoName · Motocicleta'
+                      activeMotoName != null && activeMotoName.trim().isNotEmpty
+                          ? activeMotoName.trim()
                           : 'Motocicleta',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: AppColors.silver,
-                        fontSize: 11.5,
+                      style: TextStyle(
+                        color: c.textSecondary,
+                        fontSize: 12,
                         fontWeight: FontWeight.w700,
                       ),
                     ),
                   ),
                   const SizedBox(width: 2),
-                  const Icon(
+                  Icon(
                     Icons.chevron_right_rounded,
-                    color: AppColors.silver,
+                    color: c.textSecondary,
                     size: 16,
                   ),
                 ],
@@ -420,17 +414,17 @@ class _SoloCockpitScreenState extends State<SoloCockpitScreen> {
     required double speedKmh,
     required TripMotionState motionState,
   }) {
-    final motionColor = _colorForMotion(motionState);
+    final c = context.adaptiveColors;
+    final motionColor = _colorForMotion(motionState, c);
     final motionIcon = _iconForMotion(motionState);
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
       decoration: BoxDecoration(
         gradient: LinearGradient(
-          colors: [
-            AppColors.stormNavy,
-            AppColors.nightBlue.withValues(alpha: 0.96),
-          ],
+          colors: c.isDark
+              ? [AppColors.stormNavy, AppColors.nightBlue.withValues(alpha: 0.96)]
+              : c.headerGradient,
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
         ),
@@ -449,20 +443,20 @@ class _SoloCockpitScreenState extends State<SoloCockpitScreen> {
             children: [
               Text(
                 speedKmh.round().toString(),
-                style: const TextStyle(
-                  color: AppColors.whiteSurface,
+                style: TextStyle(
+                  color: c.textPrimary,
                   fontSize: 72,
                   fontWeight: FontWeight.w900,
                   height: 1.0,
                   letterSpacing: -2.0,
-                  fontFeatures: [FontFeature.tabularFigures()],
+                  fontFeatures: const [FontFeature.tabularFigures()],
                 ),
               ),
               const SizedBox(width: 8),
-              const Text(
+              Text(
                 'km/h',
                 style: TextStyle(
-                  color: AppColors.cyanLuminous,
+                  color: c.accent,
                   fontSize: 18,
                   fontWeight: FontWeight.w800,
                 ),
@@ -474,7 +468,7 @@ class _SoloCockpitScreenState extends State<SoloCockpitScreen> {
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
             decoration: BoxDecoration(
-              color: motionColor.withValues(alpha: 0.10),
+              color: motionColor.withValues(alpha: c.isDark ? 0.10 : 0.12),
               borderRadius: BorderRadius.circular(20),
             ),
             child: Row(
@@ -504,6 +498,7 @@ class _SoloCockpitScreenState extends State<SoloCockpitScreen> {
     required bool isRecording,
     required bool isBleConnected,
   }) {
+    final c = context.adaptiveColors;
     final distanceKm = _tripTracker.activeDistanceKm;
     final durationStr = _formatDuration(_tripTracker.activeDurationSeconds);
     final diagnosticText = _buildGpsDiagnosticLine();
@@ -516,9 +511,9 @@ class _SoloCockpitScreenState extends State<SoloCockpitScreen> {
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: AppColors.stormNavy,
+        color: c.cardBg,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: const Color(0xFF223C54)),
+        border: Border.all(color: c.border),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -526,7 +521,7 @@ class _SoloCockpitScreenState extends State<SoloCockpitScreen> {
           Text(
             'TRAMO ACTUAL',
             style: AppTypography.badgeLabel.copyWith(
-              color: AppColors.silver,
+              color: c.textSecondary,
               letterSpacing: 1.1,
             ),
           ),
@@ -553,25 +548,23 @@ class _SoloCockpitScreenState extends State<SoloCockpitScreen> {
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
               decoration: BoxDecoration(
-                color: const Color(0xFF4CD97B).withValues(alpha: 0.12),
+                color: c.success.withValues(alpha: 0.12),
                 borderRadius: BorderRadius.circular(10),
-                border: Border.all(
-                  color: const Color(0xFF4CD97B).withValues(alpha: 0.45),
-                ),
+                border: Border.all(color: c.success.withValues(alpha: 0.45)),
               ),
-              child: const Row(
+              child: Row(
                 children: [
                   Icon(
                     Icons.bluetooth_connected_rounded,
-                    color: Color(0xFF4CD97B),
+                    color: c.success,
                     size: 17,
                   ),
-                  SizedBox(width: 8),
+                  const SizedBox(width: 8),
                   Expanded(
                     child: Text(
                       'Auto-activo con tu Tripper · No necesitas iniciar el tramo',
                       style: TextStyle(
-                        color: Color(0xFF4CD97B),
+                        color: c.success,
                         fontSize: 12,
                         fontWeight: FontWeight.w700,
                       ),
@@ -585,8 +578,8 @@ class _SoloCockpitScreenState extends State<SoloCockpitScreen> {
             const SizedBox(height: 10),
             Text(
               diagnosticText,
-              style: const TextStyle(
-                color: AppColors.secondaryTextDark,
+              style: TextStyle(
+                color: c.textMuted,
                 fontSize: 11.5,
                 fontWeight: FontWeight.w600,
               ),
@@ -596,10 +589,8 @@ class _SoloCockpitScreenState extends State<SoloCockpitScreen> {
           if (!hasTripAccess)
             OutlinedButton.icon(
               style: OutlinedButton.styleFrom(
-                foregroundColor: AppColors.cyanLuminous,
-                side: BorderSide(
-                  color: AppColors.cyanLuminous.withValues(alpha: 0.55),
-                ),
+                foregroundColor: c.accent,
+                side: BorderSide(color: c.accent.withValues(alpha: 0.55)),
                 padding: const EdgeInsets.symmetric(vertical: 14),
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(12),
@@ -615,10 +606,8 @@ class _SoloCockpitScreenState extends State<SoloCockpitScreen> {
           else if (isAutoTripper)
             OutlinedButton.icon(
               style: OutlinedButton.styleFrom(
-                foregroundColor: const Color(0xFFFF6B6B),
-                side: BorderSide(
-                  color: const Color(0xFFFF6B6B).withValues(alpha: 0.55),
-                ),
+                foregroundColor: c.danger,
+                side: BorderSide(color: c.danger.withValues(alpha: 0.55)),
                 padding: const EdgeInsets.symmetric(vertical: 13),
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(12),
@@ -636,10 +625,8 @@ class _SoloCockpitScreenState extends State<SoloCockpitScreen> {
               style: ElevatedButton.styleFrom(
                 backgroundColor: isRecording
                     ? const Color(0xFFFF5C5C)
-                    : AppColors.cyanLuminous,
-                foregroundColor: isRecording
-                    ? AppColors.whiteSurface
-                    : AppColors.nightBlue,
+                    : c.accent,
+                foregroundColor: isRecording ? Colors.white : c.onAccent,
                 padding: const EdgeInsets.symmetric(vertical: 15),
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(12),
@@ -669,14 +656,15 @@ class _SoloCockpitScreenState extends State<SoloCockpitScreen> {
     required bool hasAnalyticsAccess,
     required MaintenanceEvaluation? nextMaintenance,
   }) {
+    final c = context.adaptiveColors;
     final rangeKm = _analytics.estimatedRangeKm;
 
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: AppColors.stormNavy,
+        color: c.cardBg,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: const Color(0xFF223C54)),
+        border: Border.all(color: c.border),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -684,7 +672,7 @@ class _SoloCockpitScreenState extends State<SoloCockpitScreen> {
           Text(
             'ESTADO DE LA MOTO',
             style: AppTypography.badgeLabel.copyWith(
-              color: AppColors.silver,
+              color: c.textSecondary,
               letterSpacing: 1.1,
             ),
           ),
@@ -705,20 +693,22 @@ class _SoloCockpitScreenState extends State<SoloCockpitScreen> {
                       vertical: 10,
                     ),
                     decoration: BoxDecoration(
-                      color: AppColors.nightBlue.withValues(alpha: 0.7),
+                      color: c.isDark
+                          ? AppColors.nightBlue.withValues(alpha: 0.7)
+                          : c.surfaceInset,
                       borderRadius: BorderRadius.circular(10),
                       border: Border.all(
-                        color: AppColors.cyanLuminous.withValues(alpha: 0.35),
+                        color: c.accent.withValues(alpha: 0.35),
                       ),
                     ),
-                    child: const Row(
+                    child: Row(
                       children: [
                         Icon(
                           Icons.lock_outline_rounded,
-                          color: AppColors.cyanLuminous,
+                          color: c.accent,
                           size: 16,
                         ),
-                        SizedBox(width: 8),
+                        const SizedBox(width: 8),
                         Expanded(
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
@@ -726,16 +716,16 @@ class _SoloCockpitScreenState extends State<SoloCockpitScreen> {
                               Text(
                                 'Autonomía · Pro',
                                 style: TextStyle(
-                                  color: AppColors.cyanLuminous,
+                                  color: c.accent,
                                   fontSize: 11.5,
                                   fontWeight: FontWeight.w700,
                                 ),
                               ),
-                              SizedBox(height: 2),
+                              const SizedBox(height: 2),
                               Text(
                                 'Ver REstellar Pro',
                                 style: TextStyle(
-                                  color: AppColors.whiteSurface,
+                                  color: c.textPrimary,
                                   fontSize: 13.5,
                                   fontWeight: FontWeight.w800,
                                 ),
@@ -745,7 +735,7 @@ class _SoloCockpitScreenState extends State<SoloCockpitScreen> {
                         ),
                         Icon(
                           Icons.chevron_right_rounded,
-                          color: AppColors.cyanLuminous,
+                          color: c.accent,
                           size: 18,
                         ),
                       ],
@@ -756,12 +746,9 @@ class _SoloCockpitScreenState extends State<SoloCockpitScreen> {
           if (nextMaintenance != null)
             _buildNextMaintenanceBar(nextMaintenance)
           else
-            const Text(
+            Text(
               'Sin recordatorios de mantenimiento activos.',
-              style: TextStyle(
-                color: AppColors.secondaryTextDark,
-                fontSize: 12,
-              ),
+              style: TextStyle(color: c.textMuted, fontSize: 12),
             ),
         ],
       ),
@@ -769,7 +756,8 @@ class _SoloCockpitScreenState extends State<SoloCockpitScreen> {
   }
 
   Widget _buildNextMaintenanceBar(MaintenanceEvaluation eval) {
-    final color = _colorForMaintenanceStatus(eval.status);
+    final c = context.adaptiveColors;
+    final color = _colorForMaintenanceStatus(eval.status, c);
     final detail = eval.remainingKm != null
         ? (eval.remainingKm! <= 0
               ? 'Pasado por ${eval.remainingKm!.abs().toStringAsFixed(0)} km'
@@ -783,7 +771,9 @@ class _SoloCockpitScreenState extends State<SoloCockpitScreen> {
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: AppColors.nightBlue.withValues(alpha: 0.7),
+        color: c.isDark
+            ? AppColors.nightBlue.withValues(alpha: 0.7)
+            : c.surfaceInset,
         borderRadius: BorderRadius.circular(12),
         border: Border.all(color: color.withValues(alpha: 0.45)),
       ),
@@ -798,8 +788,8 @@ class _SoloCockpitScreenState extends State<SoloCockpitScreen> {
                 child: Text(
                   eval.reminder.title,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    color: AppColors.whiteSurface,
+                  style: TextStyle(
+                    color: c.textPrimary,
                     fontSize: 13,
                     fontWeight: FontWeight.w800,
                   ),
@@ -821,7 +811,7 @@ class _SoloCockpitScreenState extends State<SoloCockpitScreen> {
             child: LinearProgressIndicator(
               value: eval.progress.clamp(0.0, 1.0),
               minHeight: 6,
-              backgroundColor: AppColors.stormNavy,
+              backgroundColor: c.cardBg,
               valueColor: AlwaysStoppedAnimation<Color>(color),
             ),
           ),
@@ -831,28 +821,28 @@ class _SoloCockpitScreenState extends State<SoloCockpitScreen> {
   }
 
   Widget _buildCompactMetric({required String label, required String value}) {
+    final c = context.adaptiveColors;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       decoration: BoxDecoration(
-        color: AppColors.nightBlue.withValues(alpha: 0.7),
+        color: c.isDark
+            ? AppColors.nightBlue.withValues(alpha: 0.7)
+            : c.surfaceInset,
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: const Color(0xFF223C54)),
+        border: Border.all(color: c.border),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
             label,
-            style: const TextStyle(
-              color: AppColors.secondaryTextDark,
-              fontSize: 11,
-            ),
+            style: TextStyle(color: c.textMuted, fontSize: 11),
           ),
           const SizedBox(height: 3),
           Text(
             value,
-            style: const TextStyle(
-              color: AppColors.whiteSurface,
+            style: TextStyle(
+              color: c.textPrimary,
               fontSize: 16,
               fontWeight: FontWeight.w800,
             ),
@@ -891,15 +881,15 @@ class _SoloCockpitScreenState extends State<SoloCockpitScreen> {
     return '${minutes.toString().padLeft(2, '0')}:${seconds.toString().padLeft(2, '0')}';
   }
 
-  Color _colorForMotion(TripMotionState state) {
+  Color _colorForMotion(TripMotionState state, AppAdaptiveColors c) {
     switch (state) {
       case TripMotionState.straight:
-        return AppColors.cyanLuminous;
+        return c.accent;
       case TripMotionState.turningLeft:
       case TripMotionState.turningRight:
         return AppColors.electricBlue;
       case TripMotionState.paused:
-        return AppColors.silver;
+        return c.textSecondary;
     }
   }
 
@@ -916,14 +906,17 @@ class _SoloCockpitScreenState extends State<SoloCockpitScreen> {
     }
   }
 
-  Color _colorForMaintenanceStatus(MaintenanceStatus status) {
+  Color _colorForMaintenanceStatus(
+    MaintenanceStatus status,
+    AppAdaptiveColors c,
+  ) {
     switch (status) {
       case MaintenanceStatus.ok:
-        return const Color(0xFF4CD97B);
+        return c.success;
       case MaintenanceStatus.upcoming:
-        return AppColors.primaryGold;
+        return c.gold;
       case MaintenanceStatus.overdue:
-        return const Color(0xFFFF6B6B);
+        return c.danger;
     }
   }
 }

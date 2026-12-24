@@ -13,6 +13,8 @@ import 'package:road_companion/core/network/auth_service.dart';
 import 'package:road_companion/core/network/device_identity_service.dart';
 import 'package:road_companion/core/network/estela_api_client.dart';
 import 'package:road_companion/core/network/sync_service.dart';
+import 'package:road_companion/core/services/app_build_info_service.dart';
+import 'package:road_companion/core/services/app_diagnostic_report_service.dart';
 import 'package:road_companion/features/entitlements/domain/entities/entitlement_snapshot.dart';
 import 'package:road_companion/features/entitlements/domain/entities/user_tier.dart';
 import 'package:road_companion/features/entitlements/domain/repositories/entitlement_repository.dart';
@@ -37,6 +39,32 @@ class _FakeHttpClient extends http.BaseClient {
       headers: res.headers,
       request: request,
     );
+  }
+}
+
+class _FakeGoogleAccountProvider implements GoogleSignInAccountProvider {
+  GoogleSignInAccountResult? nextAccount;
+  int signOutCalls = 0;
+
+  _FakeGoogleAccountProvider({this.nextAccount});
+
+  @override
+  Future<GoogleSignInAccountResult?> requestAccount({
+    required String serverClientId,
+  }) async => nextAccount;
+
+  @override
+  Future<GoogleSignInAccountResult?> restoreSilently({
+    required String serverClientId,
+  }) async => null;
+
+  @override
+  Future<String?> requestIdToken({required String serverClientId}) async =>
+      nextAccount?.idToken;
+
+  @override
+  Future<void> signOut() async {
+    signOutCalls++;
   }
 }
 
@@ -491,6 +519,113 @@ void main() {
         expect(find.text('Continuar con Google'), findsOneWidget);
         expect(settings.garage.length, equals(2));
         expect(tracker.sessions.length, equals(2));
+      },
+    );
+
+    testWidgets(
+      'Muestra tarjeta de cuenta Google incluso en MODO LOCAL (servidor caído) y ofrece reporte global de diagnóstico',
+      (tester) async {
+        tester.view.physicalSize = const Size(1080, 2400);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        SharedPreferences.setMockInitialValues({});
+        final prefs = await SharedPreferences.getInstance();
+        final settings = AppSettingsState(AppSettingsService(prefs));
+        final deviceIdentity = DeviceIdentityService(prefs: prefs);
+
+        // Servidor siempre inaccesible -> MODO LOCAL
+        final offlineHttp = _FakeHttpClient(
+          (_) async => http.Response('{"ok":false}', 503),
+        );
+        final apiClient = EstelaApiClient(httpClient: offlineHttp);
+        final syncService = SyncService(
+          apiClient: apiClient,
+          deviceIdentityService: deviceIdentity,
+          prefs: prefs,
+        );
+        await syncService.initialize(fetchRemoteStatus: false);
+        addTearDown(syncService.dispose);
+
+        final accountProvider = _FakeGoogleAccountProvider(
+          nextAccount: const GoogleSignInAccountResult(
+            idToken: 'offline-id-token',
+            email: 'juanc@restellar.app',
+            displayName: 'Juan Carlos',
+          ),
+        );
+        final authService = AuthService(
+          apiClient: apiClient,
+          deviceIdentityService: deviceIdentity,
+          tokenProvider: accountProvider,
+          prefs: prefs,
+        );
+        await authService.initialize();
+        addTearDown(authService.dispose);
+
+        await tester.pumpWidget(
+          AppSettingsScope(
+            settings: settings,
+            child: MaterialApp(
+              home: SettingsScreen(
+                voiceService: _NoopVoiceService(),
+                syncService: syncService,
+                authService: authService,
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('MODO LOCAL'), findsOneWidget);
+        await tester.tap(find.byKey(const Key('settings_google_signin_button')));
+        await tester.pumpAndSettle();
+
+        // Aunque el badge siga en MODO LOCAL, se muestra la cuenta Google (y NO "Continuar con Google")
+        expect(find.text('MODO LOCAL'), findsOneWidget);
+        expect(find.text('Continuar con Google'), findsNothing);
+        expect(find.text('Juan Carlos'), findsOneWidget);
+        expect(find.text('juanc@restellar.app'), findsOneWidget);
+        expect(find.text('JC'), findsOneWidget);
+        expect(find.text('Sincronizar ahora'), findsOneWidget);
+        expect(find.text('Cerrar sesión'), findsOneWidget);
+
+        // Verifica que la sección SOPORTE Y DIAGNÓSTICO y el reporte global están presentes
+        final mainScrollable = find
+            .descendant(
+              of: find.byType(ListView),
+              matching: find.byType(Scrollable),
+            )
+            .first;
+        final exportBtn = find.byKey(
+          const Key('settings_export_global_diagnostic_button'),
+        );
+        await tester.scrollUntilVisible(
+          exportBtn,
+          300,
+          scrollable: mainScrollable,
+        );
+        expect(find.text('SOPORTE Y DIAGNÓSTICO'), findsOneWidget);
+        expect(find.text('Exportar reporte de diagnóstico'), findsOneWidget);
+
+        // Validar contenido consolidado del reporte global
+        final reportText = await AppDiagnosticReportService.buildFullReport(
+          settings: settings,
+          authService: authService,
+          syncService: syncService,
+          buildInfoOverride: const AppBuildInfo(
+            buildTime: null,
+            buildMode: 'RELEASE',
+          ),
+        );
+        expect(reportText, contains('REstellar · REPORTE GLOBAL DE DIAGNÓSTICO'));
+        expect(reportText, contains('Juan Carlos <juanc@restellar.app>'));
+        expect(reportText, contains('GPS Y SEGUIMIENTO DE VIAJES'));
+        expect(reportText, contains('MAPA INTERNO / EXTERNO Y PUENTE'));
+        expect(reportText, contains('TRIPPER POD / BLE'));
       },
     );
   });

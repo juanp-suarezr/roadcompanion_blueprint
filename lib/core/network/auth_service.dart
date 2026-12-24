@@ -35,6 +35,8 @@ class EstelaUserSession {
     return '${parts.first[0]}${parts[1][0]}'.toUpperCase();
   }
 
+  bool get hasCloudToken => bearerToken.trim().isNotEmpty;
+
   Map<String, dynamic> toJson() => {
     'user_id': userId,
     'email': email,
@@ -48,12 +50,15 @@ class EstelaUserSession {
     final rawToken = (json['bearer_token'] as String? ?? '').trim();
     final rawEmail = (json['email'] as String? ?? '').trim();
     final rawName = (json['display_name'] as String? ?? '').trim();
-    final rawPhoto =
-        (json['photo_url'] ?? json['avatar_url']) as String?;
+    final rawPhoto = (json['photo_url'] ?? json['avatar_url']) as String?;
     final signedInRaw = json['signed_in_at'] as String?;
+    final rawId = json['user_id'] ?? json['id'];
+    final parsedUserId = rawId is num
+        ? rawId.toInt()
+        : int.tryParse(rawId?.toString() ?? '') ?? 0;
 
     return EstelaUserSession(
-      userId: (json['user_id'] ?? json['id'] as num?)?.toInt() ?? 0,
+      userId: parsedUserId,
       email: rawEmail,
       displayName: rawName.isNotEmpty ? rawName : rawEmail,
       photoUrl: (rawPhoto != null && rawPhoto.trim().isNotEmpty)
@@ -67,6 +72,21 @@ class EstelaUserSession {
   }
 }
 
+/// Resultado de autenticación obtenido del cliente nativo de Google Sign-In.
+class GoogleSignInAccountResult {
+  final String? idToken;
+  final String email;
+  final String? displayName;
+  final String? photoUrl;
+
+  const GoogleSignInAccountResult({
+    this.idToken,
+    required this.email,
+    this.displayName,
+    this.photoUrl,
+  });
+}
+
 /// Contrato desacoplado para obtener un `idToken` de Google Sign-In.
 abstract class GoogleSignInTokenProvider {
   /// Inicia el flujo interactivo de Google Sign-In y retorna el `idToken` OAuth,
@@ -77,8 +97,22 @@ abstract class GoogleSignInTokenProvider {
   Future<void> signOut();
 }
 
+/// Extensión opcional de [GoogleSignInTokenProvider] que además expone el
+/// perfil básico devuelto por Google (`email`, `displayName`, `photoUrl`) y
+/// restauración silenciosa (`signInSilently`).
+abstract class GoogleSignInAccountProvider
+    implements GoogleSignInTokenProvider {
+  Future<GoogleSignInAccountResult?> requestAccount({
+    required String serverClientId,
+  });
+
+  Future<GoogleSignInAccountResult?> restoreSilently({
+    required String serverClientId,
+  });
+}
+
 /// Implementación productiva sobre `google_sign_in`.
-class DefaultGoogleSignInTokenProvider implements GoogleSignInTokenProvider {
+class DefaultGoogleSignInTokenProvider implements GoogleSignInAccountProvider {
   GoogleSignIn? _googleSignIn;
 
   GoogleSignIn _resolveClient(String serverClientId) {
@@ -90,14 +124,54 @@ class DefaultGoogleSignInTokenProvider implements GoogleSignInTokenProvider {
     );
   }
 
+  Future<GoogleSignInAccountResult?> _extractAccountResult(
+    GoogleSignInAccount? account,
+  ) async {
+    if (account == null) return null;
+    String? token;
+    try {
+      final auth = await account.authentication;
+      final raw = auth.idToken?.trim();
+      if (raw != null && raw.isNotEmpty) {
+        token = raw;
+      }
+    } catch (_) {
+      token = null;
+    }
+    return GoogleSignInAccountResult(
+      idToken: token,
+      email: account.email.trim(),
+      displayName: account.displayName?.trim(),
+      photoUrl: account.photoUrl?.trim(),
+    );
+  }
+
   @override
-  Future<String?> requestIdToken({required String serverClientId}) async {
+  Future<GoogleSignInAccountResult?> requestAccount({
+    required String serverClientId,
+  }) async {
     final client = _resolveClient(serverClientId);
     final account = await client.signIn();
-    if (account == null) return null;
-    final auth = await account.authentication;
-    final token = auth.idToken?.trim();
-    return (token != null && token.isNotEmpty) ? token : null;
+    return _extractAccountResult(account);
+  }
+
+  @override
+  Future<GoogleSignInAccountResult?> restoreSilently({
+    required String serverClientId,
+  }) async {
+    try {
+      final client = _resolveClient(serverClientId);
+      final account = await client.signInSilently();
+      return await _extractAccountResult(account);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  @override
+  Future<String?> requestIdToken({required String serverClientId}) async {
+    final res = await requestAccount(serverClientId: serverClientId);
+    return res?.idToken;
   }
 
   @override
@@ -171,9 +245,16 @@ class AuthService extends ChangeNotifier {
   bool get isInitialized => _initialized;
   bool get isBusy => _isBusy;
   bool get isSignedIn =>
-      _session != null && _session!.bearerToken.trim().isNotEmpty;
+      _session != null &&
+      (_session!.bearerToken.trim().isNotEmpty ||
+          _session!.email.trim().isNotEmpty);
+  bool get hasCloudToken => _session?.hasCloudToken ?? false;
   EstelaUserSession? get session => _session;
-  String? get bearerToken => _session?.bearerToken;
+  String? get bearerToken {
+    final t = _session?.bearerToken.trim();
+    return (t != null && t.isNotEmpty) ? t : null;
+  }
+
   String? get lastErrorMessage => _lastErrorMessage;
   String get serverClientId => _serverClientId;
 
@@ -190,6 +271,8 @@ class AuthService extends ChangeNotifier {
   }
 
   /// Restaura la sesión local guardada en `SharedPreferences` sin bloquear el arranque.
+  /// Si aún no hay sesión guardada, intenta restaurar silenciosamente la cuenta
+  /// de Google activa en el dispositivo (si el proveedor lo soporta).
   Future<void> initialize() async {
     if (_isDisposed) return;
 
@@ -202,7 +285,7 @@ class AuthService extends ChangeNotifier {
           final parsed = EstelaUserSession.fromJson(
             Map<String, dynamic>.from(decoded),
           );
-          if (parsed.bearerToken.isNotEmpty && parsed.email.isNotEmpty) {
+          if (parsed.bearerToken.isNotEmpty || parsed.email.isNotEmpty) {
             _session = parsed;
           }
         }
@@ -211,6 +294,132 @@ class AuthService extends ChangeNotifier {
 
     _initialized = true;
     _safeNotifyListeners();
+
+    if (_session == null && _tokenProvider is GoogleSignInAccountProvider) {
+      unawaited(tryRestoreSilentSession());
+    }
+  }
+
+  /// Intenta restaurar silenciosamente una cuenta Google ya autenticada en el
+  /// dispositivo (sin abrir ningún diálogo interactivo).
+  Future<bool> tryRestoreSilentSession() async {
+    if (_isDisposed || _isBusy || isSignedIn) return isSignedIn;
+    final provider = _tokenProvider;
+    if (provider is! GoogleSignInAccountProvider) return false;
+
+    try {
+      final account = await provider.restoreSilently(
+        serverClientId: _serverClientId,
+      );
+      if (_isDisposed || account == null || account.email.isEmpty) {
+        return false;
+      }
+      return await _completeSessionFromAccount(account);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Garantiza contar con un Bearer token válido del backend antes de sincronizar.
+  /// Si la sesión estaba en modo local (autenticada en Google sin token nube aún),
+  /// solicita un nuevo `idToken` silencioso y lo intercambia en `POST /api/auth/google`.
+  Future<String?> ensureCloudToken() async {
+    final existing = bearerToken;
+    if (existing != null && existing.isNotEmpty) return existing;
+    if (_isDisposed || _session == null) return null;
+
+    final provider = _tokenProvider;
+    if (provider is GoogleSignInAccountProvider) {
+      final silent = await provider.restoreSilently(
+        serverClientId: _serverClientId,
+      );
+      if (silent != null &&
+          silent.idToken != null &&
+          silent.idToken!.trim().isNotEmpty) {
+        await _completeSessionFromAccount(silent);
+        return bearerToken;
+      }
+    }
+    return bearerToken;
+  }
+
+  Future<bool> _completeSessionFromAccount(
+    GoogleSignInAccountResult account,
+  ) async {
+    final idToken = account.idToken?.trim();
+    GoogleAuthResponse? authRes;
+
+    if (idToken != null && idToken.isNotEmpty) {
+      final deviceUuid = await _deviceIdentityService.getOrCreateDeviceUuid();
+      if (_isDisposed) return false;
+      authRes = await _apiClient.authWithGoogle(
+        idToken: idToken,
+        deviceUuid: deviceUuid,
+        appVersion: _appVersion,
+      );
+      if (_isDisposed) return false;
+    }
+
+    if (authRes != null && authRes.ok && authRes.token.isNotEmpty) {
+      final userMap = authRes.user;
+      final rawId = userMap['id'];
+      final userId = rawId is num
+          ? rawId.toInt()
+          : int.tryParse(rawId?.toString() ?? '') ?? 0;
+      final serverEmail = (userMap['email'] as String? ?? '').trim();
+      final serverName = (userMap['display_name'] as String? ?? '').trim();
+      final serverPhoto = (userMap['avatar_url'] as String?)?.trim();
+
+      final email = serverEmail.isNotEmpty ? serverEmail : account.email;
+      final displayName = serverName.isNotEmpty
+          ? serverName
+          : ((account.displayName != null && account.displayName!.isNotEmpty)
+                ? account.displayName!
+                : email);
+      final photoUrl = (serverPhoto != null && serverPhoto.isNotEmpty)
+          ? serverPhoto
+          : account.photoUrl;
+
+      _session = EstelaUserSession(
+        userId: userId,
+        email: email,
+        displayName: displayName,
+        photoUrl: photoUrl,
+        bearerToken: authRes.token,
+        signedInAt: _clock().toUtc(),
+      );
+      _lastErrorMessage = null;
+      await _persistSession();
+      _safeNotifyListeners();
+      return true;
+    }
+
+    // Modo local-first: Google autenticó correctamente la cuenta del usuario,
+    // así que mostramos y persistimos su cuenta aunque el servidor esté temporalmente
+    // sin conexión (el token de nube se renueva al sincronizar con internet).
+    if (account.email.isNotEmpty) {
+      final displayName =
+          (account.displayName != null && account.displayName!.isNotEmpty)
+          ? account.displayName!
+          : account.email;
+      _session = EstelaUserSession(
+        userId: _session?.userId ?? 0,
+        email: account.email,
+        displayName: displayName,
+        photoUrl: account.photoUrl,
+        bearerToken: _session?.bearerToken ?? '',
+        signedInAt: _clock().toUtc(),
+      );
+      _lastErrorMessage = null;
+      await _persistSession();
+      _safeNotifyListeners();
+      return true;
+    }
+
+    _lastErrorMessage =
+        'No se pudo validar tu cuenta en el servidor. Verifica tu conexión e intenta nuevamente.';
+    _safeNotifyListeners();
+    return false;
   }
 
   /// Ejecuta Google Sign-In interactivo, valida el `idToken` en `POST /api/auth/google`
@@ -223,7 +432,20 @@ class AuthService extends ChangeNotifier {
     _safeNotifyListeners();
 
     try {
-      final idToken = await _tokenProvider.requestIdToken(
+      final provider = _tokenProvider;
+      if (provider is GoogleSignInAccountProvider) {
+        final account = await provider.requestAccount(
+          serverClientId: _serverClientId,
+        );
+        if (_isDisposed) return false;
+        if (account == null) {
+          _lastErrorMessage = 'Inicio de sesión con Google cancelado.';
+          return false;
+        }
+        return await _completeSessionFromAccount(account);
+      }
+
+      final idToken = await provider.requestIdToken(
         serverClientId: _serverClientId,
       );
       if (_isDisposed) return false;
@@ -250,7 +472,10 @@ class AuthService extends ChangeNotifier {
       }
 
       final userMap = authRes.user;
-      final userId = (userMap['id'] as num?)?.toInt() ?? 0;
+      final rawId = userMap['id'];
+      final userId = rawId is num
+          ? rawId.toInt()
+          : int.tryParse(rawId?.toString() ?? '') ?? 0;
       final email = (userMap['email'] as String? ?? '').trim();
       final displayName = (userMap['display_name'] as String? ?? '').trim();
       final photoUrl = (userMap['avatar_url'] as String?)?.trim();

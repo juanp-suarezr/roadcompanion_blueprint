@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import '../../../app/state/app_settings_state.dart';
 import '../../../app/theme/app_colors.dart';
+import '../../../app/theme/app_adaptive_colors.dart';
 import '../../../app/theme/app_typography.dart';
 import '../../fuel_tracker/domain/services/fuel_analytics_service.dart';
 import '../../fuel_tracker/presentation/widgets/adjust_odometer_sheet.dart';
@@ -34,6 +35,7 @@ class MotorcycleScreen extends StatefulWidget {
 }
 
 class _MotorcycleScreenState extends State<MotorcycleScreen> {
+  AppAdaptiveColors get _c => AppAdaptiveColors.of(context);
   static const String _otherBrandOption = '__other_brand__';
 
   late final FuelAnalyticsService _analytics;
@@ -477,18 +479,18 @@ class _MotorcycleScreenState extends State<MotorcycleScreen> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: AppColors.stormNavy,
-        title: const Text(
+        backgroundColor: _c.cardBg,
+        title: Text(
           'Eliminar motocicleta',
           style: TextStyle(
-            color: AppColors.whiteSurface,
+            color: _c.textPrimary,
             fontSize: 16,
             fontWeight: FontWeight.w800,
           ),
         ),
         content: Text(
           '¿Deseas quitar "${moto.shortLabel}" de tu garaje? Los viajes ya guardados no se borrarán.',
-          style: const TextStyle(color: AppColors.silver, fontSize: 13),
+          style: TextStyle(color: _c.textSecondary, fontSize: 13),
         ),
         actions: [
           TextButton(
@@ -497,7 +499,7 @@ class _MotorcycleScreenState extends State<MotorcycleScreen> {
           ),
           ElevatedButton(
             style: ElevatedButton.styleFrom(
-              backgroundColor: const Color(0xFFE05A6D),
+              backgroundColor: _c.dangerMuted,
               foregroundColor: Colors.white,
             ),
             onPressed: () => Navigator.of(ctx).pop(true),
@@ -566,10 +568,10 @@ class _MotorcycleScreenState extends State<MotorcycleScreen> {
         _preset == MotoBrandPreset.other || _expandReIntervals;
 
     return Scaffold(
-      backgroundColor: AppColors.nightBlue,
+      backgroundColor: _c.pageBg,
       appBar: AppBar(
-        backgroundColor: AppColors.stormNavy,
-        foregroundColor: AppColors.whiteSurface,
+        backgroundColor: _c.appBarBg,
+        foregroundColor: _c.appBarFg,
         elevation: 0,
         title: const Text(
           'Motocicleta',
@@ -603,9 +605,9 @@ class _MotorcycleScreenState extends State<MotorcycleScreen> {
       key: const Key('motorcycle_garage_section'),
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: AppColors.stormNavy,
+        color: _c.cardBg,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: const Color(0xFF223C54)),
+        border: Border.all(color: _c.border),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -616,7 +618,7 @@ class _MotorcycleScreenState extends State<MotorcycleScreen> {
                 child: Text(
                   'TU GARAJE (${garage.length})',
                   style: AppTypography.badgeLabel.copyWith(
-                    color: AppColors.cyanLuminous,
+                    color: _c.accent,
                     letterSpacing: 1.1,
                   ),
                 ),
@@ -624,9 +626,9 @@ class _MotorcycleScreenState extends State<MotorcycleScreen> {
               OutlinedButton.icon(
                 key: const Key('garage_add_moto_button'),
                 style: OutlinedButton.styleFrom(
-                  foregroundColor: AppColors.cyanLuminous,
+                  foregroundColor: _c.accent,
                   side: BorderSide(
-                    color: AppColors.cyanLuminous.withValues(alpha: 0.55),
+                    color: _c.accent.withValues(alpha: 0.55),
                   ),
                   visualDensity: VisualDensity.compact,
                   padding: const EdgeInsets.symmetric(
@@ -647,174 +649,204 @@ class _MotorcycleScreenState extends State<MotorcycleScreen> {
             ],
           ),
           const SizedBox(height: 10),
-          SizedBox(
-            height: 138,
-            child: ListView.separated(
-              scrollDirection: Axis.horizontal,
-              itemCount: garage.length,
-              separatorBuilder: (_, _) => const SizedBox(width: 10),
-              itemBuilder: (_, idx) {
-                final moto = garage[idx];
-                final isActive = moto.id == activeId;
-                final yearPart = moto.modelYear != null
-                    ? ' · ${moto.modelYear}'
-                    : '';
-                return InkWell(
-                  key: ValueKey('garage_moto_card_${moto.id}'),
-                  onTap: isActive
-                      ? null
-                      : () => unawaited(_activateMoto(settings, moto)),
-                  borderRadius: BorderRadius.circular(14),
-                  child: Container(
-                    width: 230,
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: isActive
-                          ? AppColors.cardNavy
-                          : AppColors.surfaceNavy,
-                      borderRadius: BorderRadius.circular(14),
-                      border: Border.all(
-                        color: isActive
-                            ? AppColors.cyanLuminous
-                            : const Color(0xFF223C54),
-                        width: isActive ? 1.5 : 1.0,
-                      ),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                moto.displayName,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  color: AppColors.whiteSurface,
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w800,
-                                ),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: IntrinsicHeight(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (int idx = 0; idx < garage.length; idx++) ...[
+                    if (idx > 0) const SizedBox(width: 10),
+                    Builder(
+                      builder: (_) {
+                        final moto = garage[idx];
+                        final isActive = moto.id == activeId;
+                        final yearPart = moto.modelYear != null
+                            ? ' · ${moto.modelYear}'
+                            : '';
+                        final showFooterRow = !isActive || garage.length > 1;
+                        return InkWell(
+                          key: ValueKey('garage_moto_card_${moto.id}'),
+                          onTap: isActive
+                              ? null
+                              : () => unawaited(_activateMoto(settings, moto)),
+                          borderRadius: BorderRadius.circular(14),
+                          child: Container(
+                            width: 230,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 10,
+                            ),
+                            decoration: BoxDecoration(
+                              color: isActive
+                                  ? _c.border
+                                  : _c.cardBg,
+                              borderRadius: BorderRadius.circular(14),
+                              border: Border.all(
+                                color: isActive
+                                    ? _c.accent
+                                    : _c.border,
+                                width: isActive ? 1.5 : 1.0,
                               ),
                             ),
-                            if (isActive)
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 7,
-                                  vertical: 2,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: AppColors.cyanLuminous,
-                                  borderRadius: BorderRadius.circular(6),
-                                ),
-                                child: const Text(
-                                  'Activa',
-                                  style: TextStyle(
-                                    color: Color(0xFF0B1220),
-                                    fontSize: 10,
-                                    fontWeight: FontWeight.w800,
-                                  ),
-                                ),
-                              ),
-                          ],
-                        ),
-                        const SizedBox(height: 3),
-                        Text(
-                          '${moto.brand} ${moto.modelName}$yearPart',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            color: AppColors.silver,
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                        if (moto.hasTripperMac) ...[
-                          const SizedBox(height: 4),
-                          Row(
-                            children: [
-                              const Icon(
-                                Icons.bluetooth_connected_rounded,
-                                size: 12,
-                                color: AppColors.primaryGold,
-                              ),
-                              const SizedBox(width: 4),
-                              Expanded(
-                                child: Text(
-                                  moto.tripperMacAddress!,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    color: AppColors.primaryGold,
-                                    fontSize: 10.5,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ],
-                        const Spacer(),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: Align(
-                                alignment: Alignment.centerLeft,
-                                child: !isActive
-                                    ? TextButton(
-                                        key: ValueKey(
-                                          'garage_activate_${moto.id}',
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: Text(
+                                        moto.displayName,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          color: _c.textPrimary,
+                                          fontSize: 14,
+                                          fontWeight: FontWeight.w800,
                                         ),
-                                        style: TextButton.styleFrom(
-                                          foregroundColor:
-                                              AppColors.cyanLuminous,
-                                          visualDensity: VisualDensity.compact,
-                                          tapTargetSize:
-                                              MaterialTapTargetSize.shrinkWrap,
-                                          padding: EdgeInsets.zero,
-                                          minimumSize: const Size(0, 28),
+                                      ),
+                                    ),
+                                    if (isActive) ...[
+                                      const SizedBox(width: 6),
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 7,
+                                          vertical: 2,
                                         ),
-                                        onPressed: () => unawaited(
-                                          _activateMoto(settings, moto),
+                                        decoration: BoxDecoration(
+                                          color: _c.accent,
+                                          borderRadius: BorderRadius.circular(
+                                            6,
+                                          ),
                                         ),
                                         child: const Text(
-                                          'Usar esta moto',
-                                          overflow: TextOverflow.ellipsis,
+                                          'Activa',
                                           style: TextStyle(
-                                            fontSize: 11.5,
+                                            color: Color(0xFF0B1220),
+                                            fontSize: 10,
                                             fontWeight: FontWeight.w800,
                                           ),
                                         ),
-                                      )
-                                    : const SizedBox.shrink(),
-                              ),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                                const SizedBox(height: 3),
+                                Text(
+                                  '${moto.brand} ${moto.modelName}$yearPart',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: _c.textSecondary,
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                if (moto.hasTripperMac) ...[
+                                  const SizedBox(height: 4),
+                                  Row(
+                                    children: [
+                                      Icon(
+                                        Icons.bluetooth_connected_rounded,
+                                        size: 12,
+                                        color: _c.gold,
+                                      ),
+                                      const SizedBox(width: 4),
+                                      Expanded(
+                                        child: Text(
+                                          moto.tripperMacAddress!,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            color: _c.gold,
+                                            fontSize: 10.5,
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ],
+                                if (showFooterRow) ...[
+                                  const SizedBox(height: 6),
+                                  Row(
+                                    children: [
+                                      Expanded(
+                                        child: Align(
+                                          alignment: Alignment.centerLeft,
+                                          child: !isActive
+                                              ? TextButton(
+                                                  key: ValueKey(
+                                                    'garage_activate_${moto.id}',
+                                                  ),
+                                                  style: TextButton.styleFrom(
+                                                    foregroundColor:
+                                                        _c.accent,
+                                                    visualDensity:
+                                                        VisualDensity.compact,
+                                                    tapTargetSize:
+                                                        MaterialTapTargetSize
+                                                            .shrinkWrap,
+                                                    padding: EdgeInsets.zero,
+                                                    minimumSize: const Size(
+                                                      0,
+                                                      26,
+                                                    ),
+                                                  ),
+                                                  onPressed: () => unawaited(
+                                                    _activateMoto(
+                                                      settings,
+                                                      moto,
+                                                    ),
+                                                  ),
+                                                  child: const Text(
+                                                    'Usar esta moto',
+                                                    overflow:
+                                                        TextOverflow.ellipsis,
+                                                    style: TextStyle(
+                                                      fontSize: 11.5,
+                                                      fontWeight:
+                                                          FontWeight.w800,
+                                                    ),
+                                                  ),
+                                                )
+                                              : const SizedBox.shrink(),
+                                        ),
+                                      ),
+                                      if (garage.length > 1)
+                                        IconButton(
+                                          key: ValueKey(
+                                            'garage_delete_${moto.id}',
+                                          ),
+                                          tooltip: 'Eliminar moto',
+                                          visualDensity: VisualDensity.compact,
+                                          padding: EdgeInsets.zero,
+                                          constraints: const BoxConstraints(
+                                            minWidth: 26,
+                                            minHeight: 26,
+                                          ),
+                                          icon: Icon(
+                                            Icons.delete_outline_rounded,
+                                            size: 17,
+                                            color: _c.textMuted,
+                                          ),
+                                          onPressed: () => unawaited(
+                                            _confirmDeleteMoto(settings, moto),
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                ],
+                              ],
                             ),
-                            if (garage.length > 1)
-                              IconButton(
-                                key: ValueKey('garage_delete_${moto.id}'),
-                                tooltip: 'Eliminar moto',
-                                visualDensity: VisualDensity.compact,
-                                padding: EdgeInsets.zero,
-                                constraints: const BoxConstraints(
-                                  minWidth: 28,
-                                  minHeight: 28,
-                                ),
-                                icon: const Icon(
-                                  Icons.delete_outline_rounded,
-                                  size: 17,
-                                  color: AppColors.secondaryTextDark,
-                                ),
-                                onPressed: () => unawaited(
-                                  _confirmDeleteMoto(settings, moto),
-                                ),
-                              ),
-                          ],
-                        ),
-                      ],
+                          ),
+                        );
+                      },
                     ),
-                  ),
-                );
-              },
+                  ],
+                ],
+              ),
             ),
           ),
         ],
@@ -830,16 +862,13 @@ class _MotorcycleScreenState extends State<MotorcycleScreen> {
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
         gradient: LinearGradient(
-          colors: [
-            AppColors.stormNavy,
-            AppColors.cardNavy.withValues(alpha: 0.95),
-          ],
+          colors: _c.headerGradient,
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
         ),
         borderRadius: BorderRadius.circular(16),
         border: Border.all(
-          color: AppColors.cyanLuminous.withValues(alpha: 0.45),
+          color: _c.accent.withValues(alpha: 0.45),
           width: 1.2,
         ),
       ),
@@ -853,7 +882,7 @@ class _MotorcycleScreenState extends State<MotorcycleScreen> {
                 child: Text(
                   'ODÓMETRO ACTUAL',
                   style: AppTypography.badgeLabel.copyWith(
-                    color: AppColors.cyanLuminous,
+                    color: _c.accent,
                     letterSpacing: 1.1,
                   ),
                 ),
@@ -862,9 +891,9 @@ class _MotorcycleScreenState extends State<MotorcycleScreen> {
               OutlinedButton.icon(
                 key: const Key('motorcycle_edit_odometer_button'),
                 style: OutlinedButton.styleFrom(
-                  foregroundColor: AppColors.cyanLuminous,
+                  foregroundColor: _c.accent,
                   side: BorderSide(
-                    color: AppColors.cyanLuminous.withValues(alpha: 0.55),
+                    color: _c.accent.withValues(alpha: 0.55),
                   ),
                   visualDensity: VisualDensity.compact,
                   padding: const EdgeInsets.symmetric(
@@ -887,8 +916,8 @@ class _MotorcycleScreenState extends State<MotorcycleScreen> {
           const SizedBox(height: 6),
           Text(
             '${odoKm.toStringAsFixed(1)} km',
-            style: const TextStyle(
-              color: AppColors.whiteSurface,
+            style: TextStyle(
+              color: _c.textPrimary,
               fontSize: 30,
               fontWeight: FontWeight.w800,
             ),
@@ -898,8 +927,8 @@ class _MotorcycleScreenState extends State<MotorcycleScreen> {
             extraTripsKm > 0
                 ? 'Incluye +${extraTripsKm.toStringAsFixed(1)} km en tramos registrados. Ajusta aquí el kilometraje real de tu tablero sin alterar tu promedio de consumo.'
                 : 'Sincroniza aquí el kilometraje real del tablero. Se refleja automáticamente en Combustible, Mantenimiento y Cockpit.',
-            style: const TextStyle(
-              color: AppColors.silver,
+            style: TextStyle(
+              color: _c.textSecondary,
               fontSize: 12,
               height: 1.35,
             ),
@@ -920,9 +949,9 @@ class _MotorcycleScreenState extends State<MotorcycleScreen> {
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: AppColors.stormNavy,
+        color: _c.cardBg,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: const Color(0xFF223C54)),
+        border: Border.all(color: _c.border),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -930,7 +959,7 @@ class _MotorcycleScreenState extends State<MotorcycleScreen> {
           Text(
             'FICHA DE TU MOTOCICLETA',
             style: AppTypography.badgeLabel.copyWith(
-              color: AppColors.cyanLuminous,
+              color: _c.accent,
               letterSpacing: 1.1,
             ),
           ),
@@ -938,7 +967,7 @@ class _MotorcycleScreenState extends State<MotorcycleScreen> {
           TextField(
             key: const Key('motorcycle_nickname_field'),
             controller: _customNameCtrl,
-            style: const TextStyle(color: AppColors.whiteSurface),
+            style: TextStyle(color: _c.textPrimary),
             decoration: _inputDecoration(
               'Apodo / Nombre de la moto',
               hint: 'Ej. StormBlue',
@@ -950,21 +979,21 @@ class _MotorcycleScreenState extends State<MotorcycleScreen> {
             child: DropdownButtonFormField<String>(
               key: _brandFieldKey,
               initialValue: dropdownValue,
-              dropdownColor: AppColors.stormNavy,
-              style: const TextStyle(
-                color: AppColors.whiteSurface,
+              dropdownColor: _c.sheetBg,
+              style: TextStyle(
+                color: _c.textPrimary,
                 fontSize: 15,
               ),
               decoration: _inputDecoration('Marca'),
               items: [
                 for (final brand in brandOptions)
                   DropdownMenuItem<String>(value: brand, child: Text(brand)),
-                const DropdownMenuItem<String>(
+                DropdownMenuItem<String>(
                   value: _otherBrandOption,
                   child: Text(
                     'Otra marca...',
                     style: TextStyle(
-                      color: AppColors.cyanLuminous,
+                      color: _c.accent,
                       fontWeight: FontWeight.w700,
                     ),
                   ),
@@ -984,7 +1013,7 @@ class _MotorcycleScreenState extends State<MotorcycleScreen> {
             TextField(
               key: const Key('motorcycle_custom_brand_field'),
               controller: _customBrandCtrl,
-              style: const TextStyle(color: AppColors.whiteSurface),
+              style: TextStyle(color: _c.textPrimary),
               onChanged: (_) {
                 if (_identityError != null) {
                   setState(() => _identityError = null);
@@ -1000,7 +1029,7 @@ class _MotorcycleScreenState extends State<MotorcycleScreen> {
           TextField(
             key: const Key('motorcycle_model_field'),
             controller: _identityModelCtrl,
-            style: const TextStyle(color: AppColors.whiteSurface),
+            style: TextStyle(color: _c.textPrimary),
             decoration: _inputDecoration('Modelo', hint: 'Ej. Meteor 350'),
           ),
           const SizedBox(height: 10),
@@ -1011,7 +1040,7 @@ class _MotorcycleScreenState extends State<MotorcycleScreen> {
                 child: TextField(
                   key: const Key('motorcycle_color_field'),
                   controller: _colorCtrl,
-                  style: const TextStyle(color: AppColors.whiteSurface),
+                  style: TextStyle(color: _c.textPrimary),
                   decoration: _inputDecoration(
                     'Color',
                     hint: 'Ej. Stellar Blue',
@@ -1025,7 +1054,7 @@ class _MotorcycleScreenState extends State<MotorcycleScreen> {
                   key: const Key('motorcycle_year_field'),
                   controller: _yearCtrl,
                   keyboardType: TextInputType.number,
-                  style: const TextStyle(color: AppColors.whiteSurface),
+                  style: TextStyle(color: _c.textPrimary),
                   decoration: _inputDecoration('Año', hint: 'Ej. 2027'),
                 ),
               ),
@@ -1039,7 +1068,7 @@ class _MotorcycleScreenState extends State<MotorcycleScreen> {
                   key: const Key('motorcycle_tripper_mac_field'),
                   controller: _tripperMacCtrl,
                   textCapitalization: TextCapitalization.characters,
-                  style: const TextStyle(color: AppColors.whiteSurface),
+                  style: TextStyle(color: _c.textPrimary),
                   decoration: _inputDecoration(
                     'MAC Tripper (opcional)',
                     hint: 'Ej. 00:60:37:C8:F3:AD',
@@ -1050,9 +1079,9 @@ class _MotorcycleScreenState extends State<MotorcycleScreen> {
               OutlinedButton.icon(
                 key: const Key('motorcycle_capture_mac_button'),
                 style: OutlinedButton.styleFrom(
-                  foregroundColor: AppColors.primaryGold,
+                  foregroundColor: _c.gold,
                   side: BorderSide(
-                    color: AppColors.primaryGold.withValues(alpha: 0.55),
+                    color: _c.gold.withValues(alpha: 0.55),
                   ),
                   padding: const EdgeInsets.symmetric(
                     horizontal: 10,
@@ -1095,15 +1124,15 @@ class _MotorcycleScreenState extends State<MotorcycleScreen> {
             const SizedBox(height: 10),
             Text(
               _identityError!,
-              style: const TextStyle(color: Color(0xFFFF6B6B), fontSize: 12),
+              style: TextStyle(color: _c.danger, fontSize: 12),
             ),
           ],
           const SizedBox(height: 14),
           ElevatedButton.icon(
             key: const Key('motorcycle_save_identity_button'),
             style: ElevatedButton.styleFrom(
-              backgroundColor: AppColors.cyanLuminous,
-              foregroundColor: AppColors.nightBlue,
+              backgroundColor: _c.accent,
+              foregroundColor: _c.onAccent,
               padding: const EdgeInsets.symmetric(vertical: 13),
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(12),
@@ -1140,9 +1169,9 @@ class _MotorcycleScreenState extends State<MotorcycleScreen> {
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: AppColors.stormNavy,
+        color: _c.cardBg,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: const Color(0xFF223C54)),
+        border: Border.all(color: _c.border),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1150,7 +1179,7 @@ class _MotorcycleScreenState extends State<MotorcycleScreen> {
           Text(
             'PERFIL E INTERVALOS DE REVISIÓN',
             style: AppTypography.badgeLabel.copyWith(
-              color: AppColors.cyanLuminous,
+              color: _c.accent,
               letterSpacing: 1.1,
             ),
           ),
@@ -1178,10 +1207,10 @@ class _MotorcycleScreenState extends State<MotorcycleScreen> {
             Container(
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
-                color: AppColors.nightBlue.withValues(alpha: 0.65),
+                color: _c.surfaceInset,
                 borderRadius: BorderRadius.circular(12),
                 border: Border.all(
-                  color: AppColors.cyanLuminous.withValues(alpha: 0.3),
+                  color: _c.accent.withValues(alpha: 0.3),
                 ),
               ),
               child: Column(
@@ -1191,8 +1220,8 @@ class _MotorcycleScreenState extends State<MotorcycleScreen> {
                     _hasFirstService
                         ? '1.ª revisión: $firstText km → cada $recurringText km · Cadena: $chainText km'
                         : 'Revisiones cada $recurringText km · Cadena: $chainText km',
-                    style: const TextStyle(
-                      color: AppColors.whiteSurface,
+                    style: TextStyle(
+                      color: _c.textPrimary,
                       fontSize: 12.5,
                       fontWeight: FontWeight.w700,
                     ),
@@ -1203,7 +1232,7 @@ class _MotorcycleScreenState extends State<MotorcycleScreen> {
                     child: TextButton.icon(
                       key: const Key('motorcycle_toggle_intervals_button'),
                       style: TextButton.styleFrom(
-                        foregroundColor: AppColors.cyanLuminous,
+                        foregroundColor: _c.accent,
                         visualDensity: VisualDensity.compact,
                         padding: EdgeInsets.zero,
                       ),
@@ -1238,7 +1267,7 @@ class _MotorcycleScreenState extends State<MotorcycleScreen> {
             TextField(
               key: const Key('moto_profile_model_field'),
               controller: _profileModelCtrl,
-              style: const TextStyle(color: AppColors.whiteSurface),
+              style: TextStyle(color: _c.textPrimary),
               onChanged: (_) => _hasEditedProfile = true,
               decoration: _inputDecoration(
                 'Modelo de referencia',
@@ -1250,10 +1279,10 @@ class _MotorcycleScreenState extends State<MotorcycleScreen> {
               type: MaterialType.transparency,
               child: SwitchListTile(
                 contentPadding: EdgeInsets.zero,
-                activeThumbColor: AppColors.cyanLuminous,
-                title: const Text(
+                activeThumbColor: _c.accent,
+                title: Text(
                   'Incluir 1.ª revisión inicial',
-                  style: TextStyle(color: AppColors.whiteSurface, fontSize: 13.5),
+                  style: TextStyle(color: _c.textPrimary, fontSize: 13.5),
                 ),
                 value: _hasFirstService,
                 onChanged: (v) => setState(() {
@@ -1269,7 +1298,7 @@ class _MotorcycleScreenState extends State<MotorcycleScreen> {
                 keyboardType: const TextInputType.numberWithOptions(
                   decimal: true,
                 ),
-                style: const TextStyle(color: AppColors.whiteSurface),
+                style: TextStyle(color: _c.textPrimary),
                 onChanged: (_) => _hasEditedProfile = true,
                 decoration: _inputDecoration('1.ª revisión (km)', suffix: 'km'),
               ),
@@ -1281,7 +1310,7 @@ class _MotorcycleScreenState extends State<MotorcycleScreen> {
               keyboardType: const TextInputType.numberWithOptions(
                 decimal: true,
               ),
-              style: const TextStyle(color: AppColors.whiteSurface),
+              style: TextStyle(color: _c.textPrimary),
               onChanged: (_) => _hasEditedProfile = true,
               decoration: _inputDecoration(
                 'Intervalo de revisiones',
@@ -1295,7 +1324,7 @@ class _MotorcycleScreenState extends State<MotorcycleScreen> {
               keyboardType: const TextInputType.numberWithOptions(
                 decimal: true,
               ),
-              style: const TextStyle(color: AppColors.whiteSurface),
+              style: TextStyle(color: _c.textPrimary),
               onChanged: (_) => _hasEditedProfile = true,
               decoration: _inputDecoration(
                 'Intervalo de cadena',
@@ -1307,16 +1336,16 @@ class _MotorcycleScreenState extends State<MotorcycleScreen> {
             const SizedBox(height: 10),
             Text(
               _profileError!,
-              style: const TextStyle(color: Color(0xFFFF6B6B), fontSize: 12),
+              style: TextStyle(color: _c.danger, fontSize: 12),
             ),
           ],
           const SizedBox(height: 14),
           OutlinedButton.icon(
             key: const Key('motorcycle_save_profile_button'),
             style: OutlinedButton.styleFrom(
-              foregroundColor: AppColors.cyanLuminous,
+              foregroundColor: _c.accent,
               side: BorderSide(
-                color: AppColors.cyanLuminous.withValues(alpha: 0.55),
+                color: _c.accent.withValues(alpha: 0.55),
               ),
               padding: const EdgeInsets.symmetric(vertical: 13),
               shape: RoundedRectangleBorder(
@@ -1344,21 +1373,21 @@ class _MotorcycleScreenState extends State<MotorcycleScreen> {
       labelText: label,
       hintText: hint,
       suffixText: suffix,
-      labelStyle: const TextStyle(color: AppColors.silver),
-      hintStyle: const TextStyle(color: AppColors.secondaryTextDark),
+      labelStyle: TextStyle(color: _c.textSecondary),
+      hintStyle: TextStyle(color: _c.textMuted),
       filled: true,
-      fillColor: AppColors.nightBlue.withValues(alpha: 0.65),
+      fillColor: _c.fieldBg,
       border: OutlineInputBorder(
         borderRadius: BorderRadius.circular(10),
-        borderSide: const BorderSide(color: Color(0xFF2B4B68)),
+        borderSide: BorderSide(color: _c.borderStrong),
       ),
       enabledBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(10),
-        borderSide: const BorderSide(color: Color(0xFF2B4B68)),
+        borderSide: BorderSide(color: _c.borderStrong),
       ),
       focusedBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(10),
-        borderSide: const BorderSide(color: AppColors.cyanLuminous),
+        borderSide: BorderSide(color: _c.accent),
       ),
     );
   }
@@ -1379,6 +1408,7 @@ class _AddMotorcycleSheet extends StatefulWidget {
 }
 
 class _AddMotorcycleSheetState extends State<_AddMotorcycleSheet> {
+  AppAdaptiveColors get _c => AppAdaptiveColors.of(context);
   static const String _otherBrandOption = '__other_brand__';
 
   late final TextEditingController _nickCtrl;
@@ -1489,17 +1519,17 @@ class _AddMotorcycleSheetState extends State<_AddMotorcycleSheet> {
   InputDecoration _dec(String label, {String? hint}) => InputDecoration(
     labelText: label,
     hintText: hint,
-    labelStyle: const TextStyle(color: AppColors.silver),
-    hintStyle: const TextStyle(color: AppColors.secondaryTextDark),
+    labelStyle: TextStyle(color: _c.textSecondary),
+    hintStyle: TextStyle(color: _c.textMuted),
     filled: true,
-    fillColor: AppColors.nightBlue,
+    fillColor: _c.fieldBg,
     border: OutlineInputBorder(
       borderRadius: BorderRadius.circular(10),
-      borderSide: const BorderSide(color: Color(0xFF2B4B68)),
+      borderSide: BorderSide(color: _c.borderStrong),
     ),
     enabledBorder: OutlineInputBorder(
       borderRadius: BorderRadius.circular(10),
-      borderSide: const BorderSide(color: Color(0xFF2B4B68)),
+      borderSide: BorderSide(color: _c.borderStrong),
     ),
   );
 
@@ -1515,10 +1545,10 @@ class _AddMotorcycleSheetState extends State<_AddMotorcycleSheet> {
 
     return Container(
       padding: EdgeInsets.fromLTRB(20, 18, 20, 20 + bottomInset),
-      decoration: const BoxDecoration(
-        color: AppColors.stormNavy,
+      decoration: BoxDecoration(
+        color: _c.cardBg,
         borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
-        border: Border(top: BorderSide(color: Color(0xFF2B4B68))),
+        border: Border(top: BorderSide(color: _c.borderStrong)),
       ),
       child: SafeArea(
         top: false,
@@ -1527,10 +1557,10 @@ class _AddMotorcycleSheetState extends State<_AddMotorcycleSheet> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const Text(
+              Text(
                 'Agregar motocicleta al garaje',
                 style: TextStyle(
-                  color: AppColors.whiteSurface,
+                  color: _c.textPrimary,
                   fontSize: 16.5,
                   fontWeight: FontWeight.w800,
                 ),
@@ -1539,28 +1569,28 @@ class _AddMotorcycleSheetState extends State<_AddMotorcycleSheet> {
               TextField(
                 key: const Key('add_moto_nickname_field'),
                 controller: _nickCtrl,
-                style: const TextStyle(color: AppColors.whiteSurface),
+                style: TextStyle(color: _c.textPrimary),
                 decoration: _dec('Apodo (opcional)', hint: 'Ej. La Negra'),
               ),
               const SizedBox(height: 10),
               DropdownButtonFormField<String>(
                 key: const Key('add_moto_brand_dropdown'),
                 initialValue: dropdownValue,
-                dropdownColor: AppColors.stormNavy,
-                style: const TextStyle(
-                  color: AppColors.whiteSurface,
+                dropdownColor: _c.sheetBg,
+                style: TextStyle(
+                  color: _c.textPrimary,
                   fontSize: 15,
                 ),
                 decoration: _dec('Marca'),
                 items: [
                   for (final brand in brandOptions)
                     DropdownMenuItem<String>(value: brand, child: Text(brand)),
-                  const DropdownMenuItem<String>(
+                  DropdownMenuItem<String>(
                     value: _otherBrandOption,
                     child: Text(
                       'Otra marca...',
                       style: TextStyle(
-                        color: AppColors.cyanLuminous,
+                        color: _c.accent,
                         fontWeight: FontWeight.w700,
                       ),
                     ),
@@ -1576,7 +1606,7 @@ class _AddMotorcycleSheetState extends State<_AddMotorcycleSheet> {
                 TextField(
                   key: const Key('add_moto_custom_brand_field'),
                   controller: _customBrandCtrl,
-                  style: const TextStyle(color: AppColors.whiteSurface),
+                  style: TextStyle(color: _c.textPrimary),
                   decoration: _dec(
                     'Escribe la nueva marca',
                     hint: 'Ej. Voge, Zontes',
@@ -1587,7 +1617,7 @@ class _AddMotorcycleSheetState extends State<_AddMotorcycleSheet> {
               TextField(
                 key: const Key('add_moto_model_field'),
                 controller: _modelCtrl,
-                style: const TextStyle(color: AppColors.whiteSurface),
+                style: TextStyle(color: _c.textPrimary),
                 decoration: _dec('Modelo', hint: 'Ej. Himalayan 450, MT-03'),
               ),
               const SizedBox(height: 10),
@@ -1598,7 +1628,7 @@ class _AddMotorcycleSheetState extends State<_AddMotorcycleSheet> {
                     child: TextField(
                       key: const Key('add_moto_color_field'),
                       controller: _colorCtrl,
-                      style: const TextStyle(color: AppColors.whiteSurface),
+                      style: TextStyle(color: _c.textPrimary),
                       decoration: _dec('Color', hint: 'Ej. Negro mate'),
                     ),
                   ),
@@ -1609,7 +1639,7 @@ class _AddMotorcycleSheetState extends State<_AddMotorcycleSheet> {
                       key: const Key('add_moto_year_field'),
                       controller: _yearCtrl,
                       keyboardType: TextInputType.number,
-                      style: const TextStyle(color: AppColors.whiteSurface),
+                      style: TextStyle(color: _c.textPrimary),
                       decoration: _dec('Año', hint: '2026'),
                     ),
                   ),
@@ -1623,7 +1653,7 @@ class _AddMotorcycleSheetState extends State<_AddMotorcycleSheet> {
                       key: const Key('add_moto_mac_field'),
                       controller: _macCtrl,
                       textCapitalization: TextCapitalization.characters,
-                      style: const TextStyle(color: AppColors.whiteSurface),
+                      style: TextStyle(color: _c.textPrimary),
                       decoration: _dec(
                         'MAC Tripper (opcional)',
                         hint: '00:60:37:C8:F3:AD',
@@ -1634,9 +1664,9 @@ class _AddMotorcycleSheetState extends State<_AddMotorcycleSheet> {
                   OutlinedButton(
                     key: const Key('add_moto_capture_mac_btn'),
                     style: OutlinedButton.styleFrom(
-                      foregroundColor: AppColors.primaryGold,
+                      foregroundColor: _c.gold,
                       side: BorderSide(
-                        color: AppColors.primaryGold.withValues(alpha: 0.55),
+                        color: _c.gold.withValues(alpha: 0.55),
                       ),
                       padding: const EdgeInsets.symmetric(
                         horizontal: 10,
@@ -1664,11 +1694,11 @@ class _AddMotorcycleSheetState extends State<_AddMotorcycleSheet> {
                 type: MaterialType.transparency,
                 child: SwitchListTile(
                   contentPadding: EdgeInsets.zero,
-                  activeThumbColor: AppColors.cyanLuminous,
-                  title: const Text(
+                  activeThumbColor: _c.accent,
+                  title: Text(
                     'Seleccionar como moto activa',
                     style: TextStyle(
-                      color: AppColors.whiteSurface,
+                      color: _c.textPrimary,
                       fontSize: 13,
                       fontWeight: FontWeight.w600,
                     ),
@@ -1680,8 +1710,8 @@ class _AddMotorcycleSheetState extends State<_AddMotorcycleSheet> {
               if (_error != null) ...[
                 Text(
                   _error!,
-                  style: const TextStyle(
-                    color: Color(0xFFFF6B6B),
+                  style: TextStyle(
+                    color: _c.danger,
                     fontSize: 12,
                   ),
                 ),
@@ -1692,8 +1722,8 @@ class _AddMotorcycleSheetState extends State<_AddMotorcycleSheet> {
                   Expanded(
                     child: OutlinedButton(
                       style: OutlinedButton.styleFrom(
-                        foregroundColor: AppColors.silver,
-                        side: const BorderSide(color: Color(0xFF2B4B68)),
+                        foregroundColor: _c.textSecondary,
+                        side: BorderSide(color: _c.borderStrong),
                         padding: const EdgeInsets.symmetric(vertical: 12),
                       ),
                       onPressed: () => Navigator.of(context).pop(),
@@ -1705,8 +1735,8 @@ class _AddMotorcycleSheetState extends State<_AddMotorcycleSheet> {
                     child: ElevatedButton(
                       key: const Key('add_moto_submit_button'),
                       style: ElevatedButton.styleFrom(
-                        backgroundColor: AppColors.cyanLuminous,
-                        foregroundColor: const Color(0xFF0B1220),
+                        backgroundColor: _c.accent,
+                        foregroundColor: _c.onAccent,
                         padding: const EdgeInsets.symmetric(vertical: 12),
                       ),
                       onPressed: _saving ? null : _submit,
