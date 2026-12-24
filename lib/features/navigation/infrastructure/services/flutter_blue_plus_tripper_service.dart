@@ -63,10 +63,16 @@ class FlutterBluePlusTripperService implements TripperBleService {
   bool _isLocalDisconnectRequested = false;
   DateTime? _connectedSince;
   int _disconnectCount = 0;
+  static const String code19AuthErrorStage = 'autenticacion_codigo_19';
+  static const String code19CycleSwitchGuidance =
+      'El Tripper Pod cerró la conexión en frío (Código 19). '
+      'Apaga el switch de la moto ~15 segundos y vuelve a encenderlo para liberar la sesión retenida.';
+
   String? _lastPacketSentHex;
   String? _lastTransmissionResult;
   String? _lastErrorStage;
   String? _lastErrorDetail;
+  int? _lastDisconnectCode;
 
   final List<_QueuedPacket> _packetQueue = [];
   bool _isProcessingQueue = false;
@@ -142,6 +148,14 @@ class FlutterBluePlusTripperService implements TripperBleService {
 
   @visibleForTesting
   Stream<BluetoothBondState>? testBondStateStream;
+
+  @visibleForTesting
+  DisconnectReason? Function(BluetoothDevice bleDevice)?
+  testDisconnectReasonOverride;
+
+  /// Enfriamiento tras liberar handle GATT antes del reintento único ante Código 19 en autenticación.
+  @visibleForTesting
+  Duration code19AuthRetryDelay = const Duration(milliseconds: 1800);
 
   Future<void> startLocalGattServer() async {
     await _ensureLocalGattServerStarted();
@@ -697,6 +711,9 @@ class FlutterBluePlusTripperService implements TripperBleService {
         : -1;
 
     _disconnectCount++;
+    if (reason?.code != null) {
+      _lastDisconnectCode = reason!.code;
+    }
     _probeRetentionTimer?.cancel();
     _probeRetentionTimer = null;
     _keepAliveTimer?.cancel();
@@ -784,6 +801,11 @@ class FlutterBluePlusTripperService implements TripperBleService {
 
     _isConnecting = true;
     _isCancelRequested = false;
+    _lastDisconnectCode = null;
+    if (retryAttempt == 0) {
+      _lastErrorStage = null;
+      _lastErrorDetail = null;
+    }
     _connectionAttemptId++;
     final attemptId = _connectionAttemptId;
     _gattSessionEpoch++;
@@ -916,7 +938,9 @@ class FlutterBluePlusTripperService implements TripperBleService {
         final isEpochValid = (sessionEpoch == currentEpoch);
         DisconnectReason? reason;
         try {
-          reason = bleDevice.disconnectReason;
+          reason = testDisconnectReasonOverride != null
+              ? testDisconnectReasonOverride!(bleDevice)
+              : bleDevice.disconnectReason;
         } catch (_) {}
         final reasonCode = reason?.code;
         final reasonDesc = reason?.description;
@@ -1095,7 +1119,9 @@ class FlutterBluePlusTripperService implements TripperBleService {
           !isStillConnected) {
         DisconnectReason? reason;
         try {
-          reason = bleDevice.disconnectReason;
+          reason = testDisconnectReasonOverride != null
+              ? testDisconnectReasonOverride!(bleDevice)
+              : bleDevice.disconnectReason;
         } catch (_) {}
         _log(
           '[+${stopwatch.elapsedMilliseconds}ms] [BLE-CONNECT-EARLY-DISCONNECT] El enlace GATT se desconectó durante la estabilización inicial (antes de descubrir servicios). '
@@ -1290,6 +1316,75 @@ class FlutterBluePlusTripperService implements TripperBleService {
       _currentConnectionPhase = 'autenticacion';
       _setState(TripperConnectionState.authPending);
 
+      Future<bool> abortAuthAndMaybeRetryCode19({
+        required String abortLog,
+        required String disconnectReasonLabel,
+        required bool setCancelledPhaseOnNonCode19,
+      }) async {
+        DisconnectReason? reason;
+        try {
+          reason = testDisconnectReasonOverride != null
+              ? testDisconnectReasonOverride!(bleDevice)
+              : bleDevice.disconnectReason;
+        } catch (_) {}
+        final effectiveCode = reason?.code ?? _lastDisconnectCode;
+        final isCode19 = effectiveCode == 19;
+
+        _log(abortLog);
+        await safeDisconnect(disconnectReasonLabel);
+        _writeCharacteristic = null;
+        _connectedDevice = null;
+        _activeBleDevice = null;
+        _currentConnectionPhase =
+            (!isCode19 && setCancelledPhaseOnNonCode19)
+                ? 'cancelado'
+                : 'desconectado';
+        _isConnecting = false;
+        if (_currentState != TripperConnectionState.disconnected &&
+            _currentState != TripperConnectionState.idle) {
+          _setState(TripperConnectionState.disconnected);
+        }
+
+        if (isCode19 && !probeOnly && !_isCancelRequested) {
+          if (retryAttempt < 1) {
+            final delayMs = code19AuthRetryDelay.inMilliseconds;
+            _log(
+              '[BLE-RETRY-CODE19] Cierre en frío Código 19 (REMOTE_USER_TERMINATED_CONNECTION) '
+              'en fase autenticacion antes de completar CMD_SET_TIME. '
+              'Esperando ${delayMs}ms de enfriamiento tras liberar handle GATT para reintento único automático (intento 2 de 2)...',
+            );
+            await Future.delayed(code19AuthRetryDelay);
+            if (_isCancelRequested) {
+              _log(
+                '[BLE-RETRY-CODE19] Reintento cancelado por el usuario durante enfriamiento.',
+              );
+              return false;
+            }
+            final retryOk = await _connectInternal(
+              device,
+              probeOnly: false,
+              retryAttempt: retryAttempt + 1,
+            );
+            _log(
+              '[BLE-RETRY-CODE19] Resultado del reintento único automático: '
+              '${retryOk ? "EXITOSO" : "FALLIDO"}',
+            );
+            return retryOk;
+          }
+
+          // Segundo intento también falló con Código 19: evitar bucle infinito y notificar acción clara al usuario.
+          _lastErrorStage = code19AuthErrorStage;
+          _lastErrorDetail = code19CycleSwitchGuidance;
+          _errorController.add(code19CycleSwitchGuidance);
+          _log(
+            '[BLE-RETRY-CODE19] El reintento único volvió a fallar con Código 19 (REMOTE_USER_TERMINATED_CONNECTION). '
+            'Deteniendo reintentos (máximo 1). Acción recomendada: $code19CycleSwitchGuidance',
+          );
+        }
+
+        return false;
+      }
+
       final isConnBeforeHandshake = testIsConnectedOverride != null
           ? testIsConnectedOverride!(bleDevice)
           : bleDevice.isConnected;
@@ -1299,12 +1394,12 @@ class FlutterBluePlusTripperService implements TripperBleService {
           !isConnBeforeHandshake ||
           _currentState == TripperConnectionState.disconnected ||
           _writeCharacteristic == null) {
-        _log('[+${stopwatch.elapsedMilliseconds}ms] Conexión cancelada, desconectada o característica no disponible antes del handshake.');
-        await safeDisconnect('fallo previo al handshake');
-        _currentConnectionPhase = 'cancelado';
-        _isConnecting = false;
-        _setState(TripperConnectionState.disconnected);
-        return false;
+        return await abortAuthAndMaybeRetryCode19(
+          abortLog:
+              '[+${stopwatch.elapsedMilliseconds}ms] Conexión cancelada, desconectada o característica no disponible antes del handshake.',
+          disconnectReasonLabel: 'fallo previo al handshake',
+          setCancelledPhaseOnNonCode19: true,
+        );
       }
 
       bool isSessionStillValid() {
@@ -1329,23 +1424,15 @@ class FlutterBluePlusTripperService implements TripperBleService {
       );
 
       if (!handshakeOk || !isSessionStillValid()) {
-        _log(
-          '[+${stopwatch.elapsedMilliseconds}ms] [BLE-CONNECT-POST-HANDSHAKE-ABORT] Sesión no válida tras HANDSHAKE_RESUME '
-          '(handshakeOk=$handshakeOk, epoch=$sessionEpoch vs $_gattSessionEpoch, state=${_currentState.name}, '
-          'hasWriteChar=${_writeCharacteristic != null}, hasBleDev=${_activeBleDevice != null}). '
-          'Abortando sin promover a authenticated/connected.',
+        return await abortAuthAndMaybeRetryCode19(
+          abortLog:
+              '[+${stopwatch.elapsedMilliseconds}ms] [BLE-CONNECT-POST-HANDSHAKE-ABORT] Sesión no válida tras HANDSHAKE_RESUME '
+              '(handshakeOk=$handshakeOk, epoch=$sessionEpoch vs $_gattSessionEpoch, state=${_currentState.name}, '
+              'hasWriteChar=${_writeCharacteristic != null}, hasBleDev=${_activeBleDevice != null}). '
+              'Abortando sin promover a authenticated/connected.',
+          disconnectReasonLabel: 'sesión no válida tras handshake',
+          setCancelledPhaseOnNonCode19: false,
         );
-        await safeDisconnect('sesión no válida tras handshake');
-        _writeCharacteristic = null;
-        _connectedDevice = null;
-        _activeBleDevice = null;
-        _currentConnectionPhase = 'desconectado';
-        _isConnecting = false;
-        if (_currentState != TripperConnectionState.disconnected &&
-            _currentState != TripperConnectionState.idle) {
-          _setState(TripperConnectionState.disconnected);
-        }
-        return false;
       }
 
       _setState(TripperConnectionState.authenticated);
@@ -1355,23 +1442,15 @@ class FlutterBluePlusTripperService implements TripperBleService {
       await Future.delayed(const Duration(milliseconds: 150));
 
       if (!isSessionStillValid()) {
-        _log(
-          '[+${stopwatch.elapsedMilliseconds}ms] [BLE-CONNECT-POST-HANDSHAKE-ABORT] Sesión perdida antes de CMD_SET_TIME '
-          '(epoch=$sessionEpoch vs $_gattSessionEpoch, state=${_currentState.name}, '
-          'hasWriteChar=${_writeCharacteristic != null}, hasBleDev=${_activeBleDevice != null}). '
-          'Abortando sin iniciar keepalive ni pasar a connected.',
+        return await abortAuthAndMaybeRetryCode19(
+          abortLog:
+              '[+${stopwatch.elapsedMilliseconds}ms] [BLE-CONNECT-POST-HANDSHAKE-ABORT] Sesión perdida antes de CMD_SET_TIME '
+              '(epoch=$sessionEpoch vs $_gattSessionEpoch, state=${_currentState.name}, '
+              'hasWriteChar=${_writeCharacteristic != null}, hasBleDev=${_activeBleDevice != null}). '
+              'Abortando sin iniciar keepalive ni pasar a connected.',
+          disconnectReasonLabel: 'desconexión post-handshake antes de CMD_SET_TIME',
+          setCancelledPhaseOnNonCode19: false,
         );
-        await safeDisconnect('desconexión post-handshake antes de CMD_SET_TIME');
-        _writeCharacteristic = null;
-        _connectedDevice = null;
-        _activeBleDevice = null;
-        _currentConnectionPhase = 'desconectado';
-        _isConnecting = false;
-        if (_currentState != TripperConnectionState.disconnected &&
-            _currentState != TripperConnectionState.idle) {
-          _setState(TripperConnectionState.disconnected);
-        }
-        return false;
       }
 
       final timePacket = TripperProtocol.buildSetTimeNowPacket();
@@ -1381,23 +1460,15 @@ class FlutterBluePlusTripperService implements TripperBleService {
       );
 
       if (!isSessionStillValid()) {
-        _log(
-          '[+${stopwatch.elapsedMilliseconds}ms] [BLE-CONNECT-POST-HANDSHAKE-ABORT] Sesión perdida durante CMD_SET_TIME '
-          '(epoch=$sessionEpoch vs $_gattSessionEpoch, state=${_currentState.name}, '
-          'hasWriteChar=${_writeCharacteristic != null}, hasBleDev=${_activeBleDevice != null}). '
-          'Abortando sin iniciar keepalive ni pasar a connected.',
+        return await abortAuthAndMaybeRetryCode19(
+          abortLog:
+              '[+${stopwatch.elapsedMilliseconds}ms] [BLE-CONNECT-POST-HANDSHAKE-ABORT] Sesión perdida durante CMD_SET_TIME '
+              '(epoch=$sessionEpoch vs $_gattSessionEpoch, state=${_currentState.name}, '
+              'hasWriteChar=${_writeCharacteristic != null}, hasBleDev=${_activeBleDevice != null}). '
+              'Abortando sin iniciar keepalive ni pasar a connected.',
+          disconnectReasonLabel: 'desconexión durante CMD_SET_TIME',
+          setCancelledPhaseOnNonCode19: false,
         );
-        await safeDisconnect('desconexión durante CMD_SET_TIME');
-        _writeCharacteristic = null;
-        _connectedDevice = null;
-        _activeBleDevice = null;
-        _currentConnectionPhase = 'desconectado';
-        _isConnecting = false;
-        if (_currentState != TripperConnectionState.disconnected &&
-            _currentState != TripperConnectionState.idle) {
-          _setState(TripperConnectionState.disconnected);
-        }
-        return false;
       }
 
       _connectedDevice = device;

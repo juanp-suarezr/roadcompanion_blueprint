@@ -214,6 +214,11 @@ class TripperReconnectionCoordinator extends ChangeNotifier {
 
       if (ok) {
         _lastReconnectMessage = null;
+      } else if (_bleService.lastErrorStage ==
+              FlutterBluePlusTripperService.code19AuthErrorStage &&
+          _bleService.lastErrorDetail != null &&
+          _bleService.lastErrorDetail!.trim().isNotEmpty) {
+        _lastReconnectMessage = _bleService.lastErrorDetail;
       } else {
         _lastReconnectMessage =
             'No se pudo conectar a ${device.displayName}. Verifica que la moto esté encendida y cerca.';
@@ -440,6 +445,17 @@ class TripperReconnectionCoordinator extends ChangeNotifier {
 
     if (!_autoReconnectEnabled || _bleService.isLocalDisconnectRequested) {
       cancelAutoReconnect();
+      return;
+    }
+
+    if (_bleService.lastErrorStage ==
+            FlutterBluePlusTripperService.code19AuthErrorStage &&
+        _bleService.lastErrorDetail != null &&
+        _bleService.lastErrorDetail!.trim().isNotEmpty) {
+      _isAutoReconnecting = false;
+      _autoReconnectExhausted = true;
+      _lastReconnectMessage = _bleService.lastErrorDetail;
+      _safeNotifyListeners();
       return;
     }
 
