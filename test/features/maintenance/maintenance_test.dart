@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -234,10 +235,14 @@ void main() {
         expect(find.text('Editar'), findsNothing);
         expect(find.text('Cambiar en Motocicleta'), findsOneWidget);
 
-        // Agregar 2 plantillas en 1 toque
+        // Agregar 2 plantillas: Revisión 500 km (1 toque) y SOAT (abre modal editable)
         await tester.tap(find.text('Revisión 500 km'));
         await tester.pumpAndSettle();
         await tester.tap(find.text('SOAT'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Configurar SOAT'), findsOneWidget);
+        await tester.tap(find.byKey(const Key('soat_save_button')));
         await tester.pumpAndSettle();
 
         expect(service.activeRemindersCount, equals(2));
@@ -249,7 +254,7 @@ void main() {
         );
 
         // Intentar un 3er recordatorio en Gratis mantiene límite en 2 y muestra banner Pro
-        await tester.tap(find.text('Tensión de cadena'));
+        await tester.tap(find.text('Cadena (revisar/lubricar)'));
         await tester.pumpAndSettle();
         expect(service.activeRemindersCount, equals(2));
         expect(find.text('REstellar Pro'), findsOneWidget);
@@ -346,6 +351,11 @@ void main() {
         final chain = await customService.addTemplate(
           MaintenanceTemplate.chainTension,
         );
+        expect(chain.title, equals('Cadena (revisar/lubricar)'));
+        expect(
+          chain.notes,
+          contains('Revisar y lubricar cada 500 km'),
+        );
         expect(chain.intervalKm, equals(500.0));
         expect(chain.nextDueKm, equals(1500.0));
 
@@ -435,6 +445,135 @@ void main() {
         expect(service.motoProfile.modelName, equals('Yamaha MT-03'));
         expect(service.motoProfile.recurringServiceIntervalKm, equals(3500.0));
         expect(service.motoProfile.chainIntervalKm, equals(600.0));
+      },
+    );
+
+    test('7. Valida formato de placa colombiana (moto ABC12D y vehículo ABC123)', () {
+      expect(MotoProfile.isValidPlate('ABC12D'), isTrue);
+      expect(MotoProfile.isValidPlate('xyz-99a'), isTrue);
+      expect(MotoProfile.isValidPlate('ABC123'), isTrue);
+      expect(MotoProfile.isValidPlate('abc 123'), isTrue);
+
+      expect(MotoProfile.isValidPlate('AB1234'), isFalse);
+      expect(MotoProfile.isValidPlate('123456'), isFalse);
+      expect(MotoProfile.isValidPlate('ABC12'), isFalse);
+      expect(MotoProfile.isValidPlate('ABCD12'), isFalse);
+      expect(MotoProfile.isValidPlate(''), isFalse);
+      expect(MotoProfile.isValidPlate(null), isFalse);
+    });
+
+    testWidgets(
+      '8. Modal SOAT editable valida placa, recalcula vencimiento y RUNT/SIMIT copian placa y abren URL oficial',
+      (tester) async {
+        SharedPreferences.setMockInitialValues({});
+        tester.view.physicalSize = const Size(1080, 2400);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        String? copiedClipboard;
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(SystemChannels.platform, (call) async {
+              if (call.method == 'Clipboard.setData') {
+                final args = call.arguments as Map<dynamic, dynamic>?;
+                copiedClipboard = args?['text'] as String?;
+                return null;
+              }
+              return null;
+            });
+        addTearDown(() {
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+              .setMockMethodCallHandler(SystemChannels.platform, null);
+        });
+
+        final openedUrls = <String>[];
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: MaintenanceScreen(
+              maintenanceService: service,
+              urlOpener: (url) async {
+                openedUrls.add(url);
+                return true;
+              },
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Abrir modal de SOAT desde el atajo rápido
+        await tester.tap(find.text('SOAT'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Configurar SOAT'), findsOneWidget);
+        expect(find.byKey(const Key('soat_mode_purchase')), findsOneWidget);
+        expect(find.byKey(const Key('soat_mode_expiry')), findsOneWidget);
+        expect(
+          find.byKey(const Key('soat_recalculated_summary')),
+          findsOneWidget,
+        );
+
+        // Validar rechazo de placa con formato inválido
+        await tester.enterText(
+          find.byKey(const Key('soat_plate_field')),
+          '12345',
+        );
+        await tester.tap(find.byKey(const Key('soat_save_button')));
+        await tester.pumpAndSettle();
+        expect(
+          find.textContaining('Formato de placa inválido'),
+          findsOneWidget,
+        );
+        expect(service.activeRemindersCount, equals(0));
+
+        // Ingresar placa válida de moto, alternar a fecha de vencimiento y guardar
+        await tester.enterText(
+          find.byKey(const Key('soat_plate_field')),
+          'abc12d',
+        );
+        await tester.tap(find.byKey(const Key('soat_mode_expiry')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('soat_save_button')));
+        await tester.pumpAndSettle();
+
+        expect(service.activeRemindersCount, equals(1));
+        final savedSoat = service.reminders.first;
+        expect(savedSoat.title, equals('SOAT'));
+        expect(savedSoat.plate, equals('ABC12D'));
+        expect(service.motoProfile.plate, equals('ABC12D'));
+        expect(
+          find.byKey(const Key('maintenance_active_plate_badge')),
+          findsOneWidget,
+        );
+
+        // Editar el recordatorio existente sin duplicarlo
+        await tester.tap(find.byKey(ValueKey('edit_reminder_${savedSoat.id}')));
+        await tester.pumpAndSettle();
+        expect(find.text('Editar recordatorio de SOAT'), findsOneWidget);
+        await tester.enterText(
+          find.byKey(const Key('soat_plate_field')),
+          'XYZ987',
+        );
+        await tester.tap(find.byKey(const Key('soat_save_button')));
+        await tester.pumpAndSettle();
+
+        expect(service.activeRemindersCount, equals(1));
+        expect(service.reminders.first.plate, equals('XYZ987'));
+        expect(service.motoProfile.plate, equals('XYZ987'));
+
+        // Probar accesos rápidos RUNT y SIMIT: copian placa y abren URL oficial
+        await tester.tap(find.byKey(const Key('maintenance_runt_button')));
+        await tester.pumpAndSettle();
+        expect(copiedClipboard, equals('XYZ987'));
+        expect(openedUrls, contains(MaintenanceScreen.runtUrl));
+
+        copiedClipboard = null;
+        await tester.tap(find.byKey(const Key('maintenance_simit_button')));
+        await tester.pumpAndSettle();
+        expect(copiedClipboard, equals('XYZ987'));
+        expect(openedUrls, contains(MaintenanceScreen.simitUrl));
       },
     );
   });

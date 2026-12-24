@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import '../../../../app/state/app_settings_state.dart';
 import '../../../../app/theme/app_adaptive_colors.dart';
+import '../../../fuel_tracker/domain/services/fuel_tracker_service.dart';
 import '../../../fuel_tracker/domain/services/trip_distance_tracker.dart';
 import '../../../maintenance/domain/entities/moto_profile.dart';
 import '../../../maintenance/domain/services/maintenance_service.dart';
@@ -133,6 +134,7 @@ class ActiveMotorcycleBar extends StatelessWidget {
     if (maint.isInitialized) {
       await maint.updateMotoProfile(selected);
     }
+    FuelTrackerService.instance.setActiveMotorcycleId(selected.id);
     final tracker = tripTracker;
     if (tracker != null && tracker.isRecording) {
       tracker.updateActiveTripMotorcycle(selected.id, selected.shortLabel);

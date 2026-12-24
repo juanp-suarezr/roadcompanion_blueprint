@@ -6,6 +6,7 @@ import '../../../app/theme/app_colors.dart';
 import '../../../app/theme/app_adaptive_colors.dart';
 import '../../../app/theme/app_typography.dart';
 import '../../fuel_tracker/domain/services/fuel_analytics_service.dart';
+import '../../fuel_tracker/domain/services/fuel_tracker_service.dart';
 import '../../fuel_tracker/presentation/widgets/adjust_odometer_sheet.dart';
 import '../../maintenance/domain/entities/moto_profile.dart';
 import '../../maintenance/domain/services/maintenance_service.dart';
@@ -61,6 +62,7 @@ class _MotorcycleScreenState extends State<MotorcycleScreen> {
   late final TextEditingController _identityModelCtrl;
   late final TextEditingController _colorCtrl;
   late final TextEditingController _yearCtrl;
+  late final TextEditingController _plateCtrl;
   late final TextEditingController _tripperMacCtrl;
   String _selectedBrandDropdown = 'Royal Enfield';
   String? _loadedActiveMotoId;
@@ -85,6 +87,7 @@ class _MotorcycleScreenState extends State<MotorcycleScreen> {
     _identityModelCtrl = TextEditingController();
     _colorCtrl = TextEditingController();
     _yearCtrl = TextEditingController();
+    _plateCtrl = TextEditingController();
     _tripperMacCtrl = TextEditingController();
 
     _syncFieldsFromProfile(_maintenance.motoProfile);
@@ -116,6 +119,7 @@ class _MotorcycleScreenState extends State<MotorcycleScreen> {
     _colorCtrl.text = settings?.motorcycleColor ?? profile.color ?? '';
     final year = settings?.motorcycleYear ?? profile.modelYear;
     _yearCtrl.text = year != null ? year.toString() : '';
+    _plateCtrl.text = settings?.motorcyclePlate ?? profile.plate ?? '';
     _tripperMacCtrl.text =
         settings?.motorcycleTripperMac ?? profile.tripperMacAddress ?? '';
 
@@ -175,8 +179,19 @@ class _MotorcycleScreenState extends State<MotorcycleScreen> {
         await _brandsService.initialize();
       }
       if (mounted && !_hasEditedProfile) {
+        final settings = AppSettingsScope.maybeRead(context);
+        final activeProfile =
+            settings?.activeMotorcycle ?? _maintenance.motoProfile;
+        if (settings != null &&
+            activeProfile.odometerKm != null &&
+            _analytics.odometerAnchor == null) {
+          await _analytics.seedOdometerFromMotoIfEmpty(
+            activeProfile.odometerKm,
+          );
+        }
+        if (!mounted) return;
         setState(() {
-          _syncFieldsFromProfile(_maintenance.motoProfile);
+          _syncFieldsFromProfile(activeProfile);
           if (_selectedBrandDropdown == _otherBrandOption &&
               _customBrandCtrl.text.trim().isNotEmpty) {
             final matched = _brandsService.matchExistingBrandName(
@@ -236,6 +251,7 @@ class _MotorcycleScreenState extends State<MotorcycleScreen> {
     _identityModelCtrl.dispose();
     _colorCtrl.dispose();
     _yearCtrl.dispose();
+    _plateCtrl.dispose();
     _tripperMacCtrl.dispose();
     super.dispose();
   }
@@ -250,6 +266,12 @@ class _MotorcycleScreenState extends State<MotorcycleScreen> {
       analyticsService: _analytics,
     );
     if (anchor != null && mounted) {
+      final settings = AppSettingsScope.maybeRead(context);
+      if (settings != null) {
+        await settings.updateMotorcycleProfile(odometerKm: anchor.odometerKm);
+        await _maintenance.updateMotoProfile(settings.activeMotorcycle);
+      }
+      if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
@@ -316,27 +338,32 @@ class _MotorcycleScreenState extends State<MotorcycleScreen> {
       return;
     }
 
-    final current = _maintenance.motoProfile;
-    final updated = current.copyWith(
-      brandPreset: _preset,
-      modelName: model,
-      hasFirstService: _hasFirstService,
-      firstServiceKm: firstKm ?? 500.0,
-      recurringServiceIntervalKm: recurringKm,
-      chainIntervalKm: chainKm,
-    );
-
-    await _maintenance.updateMotoProfile(updated);
+    final settings = AppSettingsScope.maybeRead(context);
+    if (settings != null) {
+      await settings.updateMotorcycleProfile(
+        model: model,
+        brandPreset: _preset,
+        hasFirstService: _hasFirstService,
+        firstServiceKm: firstKm ?? 500.0,
+        recurringServiceIntervalKm: recurringKm,
+        chainIntervalKm: chainKm,
+      );
+      await _maintenance.updateMotoProfile(settings.activeMotorcycle);
+    } else {
+      final current = _maintenance.motoProfile;
+      final updated = current.copyWith(
+        brandPreset: _preset,
+        modelName: model,
+        hasFirstService: _hasFirstService,
+        firstServiceKm: firstKm ?? 500.0,
+        recurringServiceIntervalKm: recurringKm,
+        chainIntervalKm: chainKm,
+      );
+      await _maintenance.updateMotoProfile(updated);
+    }
     if (!mounted) return;
-    final settings = AppSettingsScope.maybeOf(context);
-    settings?.updateMotorcycleProfile(
-      model: model,
-      brandPreset: _preset,
-      hasFirstService: _hasFirstService,
-      firstServiceKm: firstKm ?? 500.0,
-      recurringServiceIntervalKm: recurringKm,
-      chainIntervalKm: chainKm,
-    );
+    final updatedProfile =
+        settings?.activeMotorcycle ?? _maintenance.motoProfile;
     setState(() {
       _profileError = null;
       _hasEditedProfile = false;
@@ -345,7 +372,7 @@ class _MotorcycleScreenState extends State<MotorcycleScreen> {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
-          'Perfil de moto guardado (${updated.brandPreset.displayLabel} · ${updated.modelName}).',
+          'Perfil de moto guardado (${updatedProfile.brandPreset.displayLabel} · ${updatedProfile.modelName}).',
         ),
         backgroundColor: AppColors.deepBlue,
       ),
@@ -360,6 +387,7 @@ class _MotorcycleScreenState extends State<MotorcycleScreen> {
     final model = _identityModelCtrl.text.trim();
     final colorText = _colorCtrl.text.trim();
     final yearRaw = _yearCtrl.text.trim();
+    final plateNormalized = MotoProfile.normalizePlate(_plateCtrl.text);
     final macNormalized = MotoProfile.normalizeMac(_tripperMacCtrl.text);
 
     if (rawBrand.length < 2) {
@@ -385,6 +413,14 @@ class _MotorcycleScreenState extends State<MotorcycleScreen> {
       }
     }
 
+    if (plateNormalized != null && !MotoProfile.isValidPlate(plateNormalized)) {
+      setState(
+        () => _identityError =
+            'Formato de placa inválido (usa ABC12D o ABC123).',
+      );
+      return;
+    }
+
     setState(() {
       _savingIdentity = true;
       _identityError = null;
@@ -398,30 +434,35 @@ class _MotorcycleScreenState extends State<MotorcycleScreen> {
 
       if (!mounted) return;
 
-      // Sincronizar con AppSettingsState si está disponible en el árbol
-      final settings = AppSettingsScope.maybeOf(context);
-      settings?.updateMotorcycleProfile(
-        brand: finalBrand,
-        model: model,
-        customName: _customNameCtrl.text,
-        color: colorText,
-        modelYear: parsedYear,
-        clearModelYear: yearRaw.isEmpty,
-        tripperMacAddress: macNormalized,
-        clearTripperMac: macNormalized == null,
-      );
-
-      // Sincronizar también en MotoProfile persistido (conservando intervalos)
-      final currentProfile = _maintenance.motoProfile;
-      final updatedProfile = currentProfile.copyWith(
-        nickname: _customNameCtrl.text.trim(),
-        brand: finalBrand,
-        modelName: model,
-        color: colorText.isEmpty ? null : colorText,
-        modelYear: parsedYear,
-        tripperMacAddress: macNormalized,
-      );
-      await _maintenance.updateMotoProfile(updatedProfile);
+      // Sincronizar y persistir en disco la moto activa del garaje (AppSettingsState)
+      final settings = AppSettingsScope.maybeRead(context);
+      if (settings != null) {
+        await settings.updateMotorcycleProfile(
+          brand: finalBrand,
+          model: model,
+          customName: _customNameCtrl.text,
+          color: colorText,
+          modelYear: parsedYear,
+          clearModelYear: yearRaw.isEmpty,
+          plate: plateNormalized,
+          clearPlate: plateNormalized == null,
+          tripperMacAddress: macNormalized,
+          clearTripperMac: macNormalized == null,
+        );
+        await _maintenance.updateMotoProfile(settings.activeMotorcycle);
+      } else {
+        final currentProfile = _maintenance.motoProfile;
+        final updatedProfile = currentProfile.copyWith(
+          nickname: _customNameCtrl.text.trim(),
+          brand: finalBrand,
+          modelName: model,
+          color: colorText.isEmpty ? null : colorText,
+          modelYear: yearRaw.isEmpty ? null : parsedYear,
+          plate: plateNormalized,
+          tripperMacAddress: macNormalized,
+        );
+        await _maintenance.updateMotoProfile(updatedProfile);
+      }
 
       if (!mounted) return;
       setState(() {
@@ -456,6 +497,7 @@ class _MotorcycleScreenState extends State<MotorcycleScreen> {
   ) async {
     await settings.setActiveMotorcycle(moto.id);
     await _maintenance.updateMotoProfile(moto);
+    FuelTrackerService.instance.setActiveMotorcycleId(moto.id);
     if (!mounted) return;
     setState(() {
       _hasEditedProfile = false;
@@ -514,6 +556,7 @@ class _MotorcycleScreenState extends State<MotorcycleScreen> {
     if (!removed || !mounted) return;
     final nextActive = settings.activeMotorcycle;
     await _maintenance.updateMotoProfile(nextActive);
+    FuelTrackerService.instance.setActiveMotorcycleId(nextActive.id);
     if (!mounted) return;
     setState(() {
       _hasEditedProfile = false;
@@ -541,6 +584,7 @@ class _MotorcycleScreenState extends State<MotorcycleScreen> {
     );
     if (result.activate) {
       await _maintenance.updateMotoProfile(added);
+      FuelTrackerService.instance.setActiveMotorcycleId(added.id);
     }
     if (!mounted) return;
     setState(() {
@@ -1059,6 +1103,22 @@ class _MotorcycleScreenState extends State<MotorcycleScreen> {
                 ),
               ),
             ],
+          ),
+          const SizedBox(height: 10),
+          TextField(
+            key: const Key('motorcycle_plate_field'),
+            controller: _plateCtrl,
+            textCapitalization: TextCapitalization.characters,
+            style: TextStyle(color: _c.textPrimary),
+            onChanged: (_) {
+              if (_identityError != null) {
+                setState(() => _identityError = null);
+              }
+            },
+            decoration: _inputDecoration(
+              'Placa (opcional)',
+              hint: 'Ej. ABC12D o ABC123',
+            ),
           ),
           const SizedBox(height: 10),
           Row(

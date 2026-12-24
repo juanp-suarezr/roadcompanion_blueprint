@@ -108,6 +108,9 @@ class AppSettingsState extends ChangeNotifier {
   /// Año opcional del modelo de la motocicleta activa (ej. 2027).
   int? get motorcycleYear => activeMotorcycle.modelYear;
 
+  /// Placa opcional de la motocicleta activa (ej. `ABC12D` o `ABC123`).
+  String? get motorcyclePlate => activeMotorcycle.plate;
+
   /// Dirección MAC opcional del Tripper Pod vinculado a la moto activa.
   String? get motorcycleTripperMac => activeMotorcycle.tripperMacAddress;
 
@@ -165,6 +168,7 @@ class AppSettingsState extends ChangeNotifier {
     final created = moto.copyWith(
       id: candidateId,
       tripperMacAddress: normalizedMac,
+      updatedAt: moto.updatedAt ?? DateTime.now().toUtc(),
     );
     _garage.add(created);
     if (setActive) {
@@ -186,7 +190,10 @@ class AppSettingsState extends ChangeNotifier {
       _clearDuplicateMac(normalizedMac, exceptMotoId: updated.id);
     }
 
-    _garage[idx] = updated.copyWith(tripperMacAddress: normalizedMac);
+    _garage[idx] = updated.copyWith(
+      tripperMacAddress: normalizedMac,
+      updatedAt: updated.updatedAt ?? DateTime.now().toUtc(),
+    );
     notifyListeners();
     await _persistGarageAndActive();
   }
@@ -234,21 +241,25 @@ class AppSettingsState extends ChangeNotifier {
   }
 
   /// Actualiza y persiste la ficha de la motocicleta **activa** (retrocompatible).
-  void updateMotorcycleProfile({
+  /// Devuelve un [Future] que completa al terminar la escritura en disco.
+  Future<void> updateMotorcycleProfile({
     String? brand,
     String? model,
     String? customName,
     String? color,
     int? modelYear,
     bool clearModelYear = false,
+    String? plate,
+    bool clearPlate = false,
     String? tripperMacAddress,
     bool clearTripperMac = false,
+    double? odometerKm,
     MotoBrandPreset? brandPreset,
     bool? hasFirstService,
     double? firstServiceKm,
     double? recurringServiceIntervalKm,
     double? chainIntervalKm,
-  }) {
+  }) async {
     final current = activeMotorcycle;
     final newBrand = brand?.trim() ?? current.brand;
     final newModel = model?.trim() ?? current.modelName;
@@ -271,12 +282,24 @@ class AppSettingsState extends ChangeNotifier {
       resolvedYear = modelYear;
     }
 
+    String? resolvedPlate = current.plate;
+    if (clearPlate) {
+      resolvedPlate = null;
+    } else if (plate != null) {
+      resolvedPlate = MotoProfile.normalizePlate(plate);
+    }
+
     String? resolvedMac = current.tripperMacAddress;
     if (clearTripperMac) {
       resolvedMac = null;
     } else if (tripperMacAddress != null) {
       resolvedMac = MotoProfile.normalizeMac(tripperMacAddress);
     }
+
+    final resolvedOdo =
+        (odometerKm != null && odometerKm.isFinite && odometerKm >= 0)
+        ? odometerKm
+        : current.odometerKm;
 
     if (resolvedMac != null) {
       _clearDuplicateMac(resolvedMac, exceptMotoId: current.id);
@@ -290,7 +313,10 @@ class AppSettingsState extends ChangeNotifier {
         modelName: resolvedModel,
         color: resolvedColor,
         modelYear: resolvedYear,
+        plate: resolvedPlate,
         tripperMacAddress: resolvedMac,
+        odometerKm: resolvedOdo,
+        updatedAt: DateTime.now().toUtc(),
         brandPreset: brandPreset,
         hasFirstService: hasFirstService,
         firstServiceKm: firstServiceKm,
@@ -300,7 +326,7 @@ class AppSettingsState extends ChangeNotifier {
     }
 
     notifyListeners();
-    unawaited(_persistGarageAndActive());
+    await _persistGarageAndActive();
   }
 
   void _clearDuplicateMac(String normalizedMac, {required String exceptMotoId}) {
@@ -353,6 +379,15 @@ class AppSettingsScope extends InheritedNotifier<AppSettingsState> {
     return context
         .dependOnInheritedWidgetOfExactType<AppSettingsScope>()
         ?.notifier;
+  }
+
+  /// Obtiene la instancia de [AppSettingsState] sin suscribirse a reconstrucciones,
+  /// retornando `null` si no existe en el árbol.
+  static AppSettingsState? maybeRead(BuildContext context) {
+    final element = context
+        .getElementForInheritedWidgetOfExactType<AppSettingsScope>();
+    final scope = element?.widget as AppSettingsScope?;
+    return scope?.notifier;
   }
 
   /// Obtiene la instancia de [AppSettingsState] sin suscribirse a reconstrucciones.

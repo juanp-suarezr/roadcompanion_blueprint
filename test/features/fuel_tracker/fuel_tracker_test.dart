@@ -315,6 +315,24 @@ void main() {
         await tester.tap(find.text('Registrar tanqueada'));
         await tester.pumpAndSettle();
 
+        // De entrada solo son visibles Costo total y Fecha; los detalles opcionales están colapsados
+        expect(find.byKey(const Key('fuel_cost_field')), findsOneWidget);
+        expect(
+          find.byKey(const Key('fuel_date_picker_button')),
+          findsOneWidget,
+        );
+        expect(find.byKey(const Key('fuel_odometer_field')), findsNothing);
+        expect(find.byKey(const Key('fuel_volume_field')), findsNothing);
+
+        await tester.enterText(
+          find.byKey(const Key('fuel_cost_field')),
+          '38500',
+        );
+
+        // Expandir "Más detalles (opcional)" para diligenciar odómetro, volumen y estación
+        await tester.tap(find.byKey(const Key('fuel_more_details_tile')));
+        await tester.pumpAndSettle();
+
         await tester.enterText(
           find.byKey(const Key('fuel_odometer_field')),
           '12450',
@@ -322,10 +340,6 @@ void main() {
         await tester.enterText(
           find.byKey(const Key('fuel_volume_field')),
           '2.5',
-        );
-        await tester.enterText(
-          find.byKey(const Key('fuel_cost_field')),
-          '38500',
         );
         await tester.enterText(
           find.byKey(const Key('fuel_station_field')),
@@ -340,6 +354,85 @@ void main() {
         expect(find.text('12450.0 km'), findsWidgets);
         expect(find.text('2.50 gal'), findsOneWidget);
         expect(find.text('38500 COP'), findsWidgets);
+      },
+    );
+
+    testWidgets(
+      'Permite guardar una tanqueada rápida solo con Costo total y Fecha sin exigir odómetro ni volumen',
+      (tester) async {
+        tester.view.physicalSize = const Size(1080, 2400);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        final now = DateTime.now();
+        final entitlementService = EntitlementService(
+          repository: _InMemoryEntitlementRepo(),
+          clock: () => now,
+        );
+        await entitlementService.initialize();
+
+        final fuelService = FuelTrackerService(
+          repository: _InMemoryFuelRepo(),
+          entitlementService: entitlementService,
+          clock: () => now,
+        );
+        await fuelService.initialize();
+        addTearDown(() {
+          fuelService.dispose();
+          entitlementService.dispose();
+        });
+
+        // Pre-cargar una tanqueada con odómetro para verificar que el registro rápido no lo borra ni dispara regresión
+        await fuelService.addLog(
+          FuelLog(
+            id: 'f_prev',
+            timestamp: now.subtract(const Duration(days: 2)),
+            odometerKm: 8500,
+            volumeAmount: 2.2,
+            totalCost: 34000,
+            isFullTank: true,
+          ),
+        );
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: FuelTrackerScreen(fuelTrackerService: fuelService),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('Registrar tanqueada'));
+        await tester.pumpAndSettle();
+
+        // Solo Costo total y Fecha visibles por defecto
+        expect(find.byKey(const Key('fuel_cost_field')), findsOneWidget);
+        expect(
+          find.byKey(const Key('fuel_date_picker_button')),
+          findsOneWidget,
+        );
+        expect(find.text('Más detalles (opcional)'), findsOneWidget);
+        expect(find.byKey(const Key('fuel_odometer_field')), findsNothing);
+
+        // Guardar únicamente con Costo total y Fecha (hoy por defecto)
+        await tester.enterText(
+          find.byKey(const Key('fuel_cost_field')),
+          '25000',
+        );
+        await tester.tap(find.text('Guardar tanqueada'));
+        await tester.pumpAndSettle();
+
+        expect(fuelService.totalLogsCount, equals(2));
+        final savedQuick = fuelService.allLogs.first;
+        expect(savedQuick.totalCost, equals(25000.0));
+        expect(savedQuick.odometerKm, equals(0.0));
+        expect(savedQuick.volumeAmount, equals(0.0));
+        // El último odómetro válido se conserva intacto en 8500 km
+        expect(fuelService.latestOdometerKm, equals(8500.0));
+        expect(find.text('25000 COP'), findsWidgets);
+        expect(find.text('8500.0 km'), findsWidgets);
       },
     );
 

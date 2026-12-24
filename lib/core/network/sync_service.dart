@@ -4,9 +4,15 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../app/state/app_settings_state.dart';
+import '../../features/fuel_tracker/domain/entities/fuel_log.dart';
+import '../../features/fuel_tracker/domain/entities/odometer_anchor.dart';
 import '../../features/fuel_tracker/domain/entities/trip_session.dart';
+import '../../features/fuel_tracker/domain/services/fuel_analytics_service.dart';
+import '../../features/fuel_tracker/domain/services/fuel_tracker_service.dart';
 import '../../features/fuel_tracker/domain/services/trip_distance_tracker.dart';
+import '../../features/maintenance/domain/entities/maintenance_reminder.dart';
 import '../../features/maintenance/domain/entities/moto_profile.dart';
+import '../../features/maintenance/domain/services/maintenance_service.dart';
 import 'api_config.dart';
 import 'device_identity_service.dart';
 import 'estela_api_client.dart';
@@ -16,8 +22,12 @@ class CloudSyncResult {
   final bool ok;
   final int pushedMotorcycles;
   final int pushedTrips;
+  final int pushedFuelLogs;
+  final int pushedReminders;
   final int pulledMotorcycles;
   final int pulledTrips;
+  final int pulledFuelLogs;
+  final int pulledReminders;
   final DateTime? syncedAt;
   final String message;
 
@@ -25,14 +35,25 @@ class CloudSyncResult {
     required this.ok,
     this.pushedMotorcycles = 0,
     this.pushedTrips = 0,
+    this.pushedFuelLogs = 0,
+    this.pushedReminders = 0,
     this.pulledMotorcycles = 0,
     this.pulledTrips = 0,
+    this.pulledFuelLogs = 0,
+    this.pulledReminders = 0,
     this.syncedAt,
     required this.message,
   });
 
   int get totalSyncedItems =>
-      pushedMotorcycles + pushedTrips + pulledMotorcycles + pulledTrips;
+      pushedMotorcycles +
+      pushedTrips +
+      pushedFuelLogs +
+      pushedReminders +
+      pulledMotorcycles +
+      pulledTrips +
+      pulledFuelLogs +
+      pulledReminders;
 }
 
 /// Servicio local-first de estado remoto, caché de `app_config` y sincronización
@@ -275,12 +296,16 @@ class SyncService extends ChangeNotifier {
   }
 
   /// Ejecuta respaldo completo bidireccional (push local + pull de elementos faltantes)
-  /// del garaje de motocicletas y el historial de viajes GPS sin sobrescribir datos
-  /// locales más recientes.
+  /// del garaje de motocicletas, odómetros, tanqueadas (incluidas rápidas de 2 campos),
+  /// recordatorios de mantenimiento por moto e historial de viajes GPS sin sobrescribir
+  /// datos locales más recientes.
   Future<CloudSyncResult> syncGarageAndTrips({
     required String bearerToken,
     required AppSettingsState settings,
     required TripDistanceTracker tripTracker,
+    FuelAnalyticsService? analyticsService,
+    FuelTrackerService? fuelTrackerService,
+    MaintenanceService? maintenanceService,
   }) async {
     if (_isDisposed || _isSyncing || bearerToken.trim().isEmpty) {
       return const CloudSyncResult(
@@ -297,10 +322,31 @@ class SyncService extends ChangeNotifier {
           _deviceUuid ?? await _deviceIdentityService.getOrCreateDeviceUuid();
       _deviceUuid = uuid;
 
+      final analytics = analyticsService ?? FuelAnalyticsService.instance;
+      if (!analytics.isInitialized) {
+        try {
+          await analytics.initialize();
+        } catch (_) {}
+      }
+      final fuelService = fuelTrackerService ?? FuelTrackerService.instance;
+      if (!fuelService.isInitialized) {
+        try {
+          await fuelService.initialize();
+        } catch (_) {}
+      }
+      final maintService = maintenanceService ?? MaintenanceService.instance;
+      if (!maintService.isInitialized) {
+        try {
+          await maintService.initialize();
+        } catch (_) {}
+      }
+
       final nowIso = _clock().toUtc().toIso8601String();
       final activeId = settings.activeMotorcycleId;
       final localGarage = settings.garage;
       final localTrips = tripTracker.sessions;
+      final localFuelLogs = fuelService.allLogsForSync;
+      final localReminders = maintService.allReminders;
 
       final motorcyclesPayload = localGarage
           .map(
@@ -312,13 +358,110 @@ class SyncService extends ChangeNotifier {
               'model_name': m.modelName,
               'color': m.color,
               'model_year': m.modelYear,
+              'plate_number': m.plate,
+              'plate': m.plate,
+              'odometer_km': m.odometerKm ??
+                  (m.id == activeId ? analytics.odometerAnchor?.odometerKm : null),
               'has_first_service': m.hasFirstService,
               'first_service_km': m.firstServiceKm,
               'recurring_service_interval_km': m.recurringServiceIntervalKm,
               'chain_interval_km': m.chainIntervalKm,
               'paired_tripper_mac': m.tripperMacAddress,
               'is_primary': m.id == activeId,
-              'client_updated_at': nowIso,
+              'client_updated_at': (m.updatedAt ?? _clock())
+                  .toUtc()
+                  .toIso8601String(),
+            },
+          )
+          .toList(growable: false);
+
+      final odometerAnchorsPayload = <Map<String, dynamic>>[];
+      final localAnchor = analytics.odometerAnchor;
+      for (final moto in localGarage) {
+        final isUseActiveAnchor =
+            moto.id == activeId &&
+            localAnchor != null &&
+            (moto.odometerKm == null ||
+                (moto.odometerKm! - localAnchor.odometerKm).abs() < 0.01);
+        if (isUseActiveAnchor) {
+          final tsUtc = localAnchor.timestamp.toUtc();
+          odometerAnchorsPayload.add({
+            'local_uuid': 'odo_${moto.id}_${tsUtc.millisecondsSinceEpoch}',
+            'motorcycle_local_uuid': moto.id,
+            'odometer_km': localAnchor.odometerKm,
+            'source': localAnchor.source.wireValue,
+            'previous_estimated_km': localAnchor.previousEstimatedKm,
+            'delta_km': localAnchor.deltaKm,
+            'recorded_at': tsUtc.toIso8601String(),
+            'client_updated_at': tsUtc.toIso8601String(),
+          });
+          continue;
+        }
+        final motoOdo = moto.odometerKm;
+        if (motoOdo != null && motoOdo > 0) {
+          final tsUtc = (moto.updatedAt ?? _clock()).toUtc();
+          odometerAnchorsPayload.add({
+            'local_uuid': 'odo_${moto.id}_${tsUtc.millisecondsSinceEpoch}',
+            'motorcycle_local_uuid': moto.id,
+            'odometer_km': motoOdo,
+            'source': OdometerAnchorSource.initial.wireValue,
+            'recorded_at': tsUtc.toIso8601String(),
+            'client_updated_at': tsUtc.toIso8601String(),
+          });
+        }
+      }
+
+      final fuelLogsPayload = localFuelLogs
+          .map(
+            (f) => {
+              'local_uuid': f.id,
+              'motorcycle_local_uuid':
+                  (f.motorcycleId != null && f.motorcycleId!.trim().isNotEmpty)
+                  ? f.motorcycleId!.trim()
+                  : activeId,
+              'logged_at': f.timestamp.toUtc().toIso8601String(),
+              'odometer_km': f.odometerKm,
+              'volume_amount': f.volumeAmount,
+              'volume_unit': f.volumeUnit,
+              'total_cost': f.totalCost,
+              'currency': f.currency,
+              'is_full_tank': f.isFullTank,
+              'station_name': f.stationName,
+              'notes': f.notes,
+              'client_updated_at': (f.updatedAt ?? f.timestamp)
+                  .toUtc()
+                  .toIso8601String(),
+            },
+          )
+          .toList(growable: false);
+
+      final remindersPayload = localReminders
+          .map(
+            (r) => {
+              'local_uuid': r.id,
+              'motorcycle_local_uuid': r.motorcycleId.trim().isNotEmpty
+                  ? r.motorcycleId.trim()
+                  : activeId,
+              'title': r.title,
+              'category': r.category,
+              'type': r.category,
+              'trigger_type': r.triggerType,
+              'last_service_km': r.lastServiceKm,
+              'interval_km': r.intervalKm,
+              'next_due_km': r.nextDueKm,
+              'target_odometer_km': r.nextDueKm,
+              'next_override_due_km': r.nextOverrideDueKm,
+              'recurring_interval_km': r.recurringIntervalKm,
+              'purchase_date': r.purchaseDate?.toUtc().toIso8601String(),
+              'next_due_date': r.nextDueDate?.toUtc().toIso8601String(),
+              'due_date': r.nextDueDate?.toUtc().toIso8601String(),
+              'plate_number': r.plate,
+              'plate': r.plate,
+              'notes': r.notes,
+              'is_active': r.isActive,
+              'client_updated_at': (r.updatedAt ?? _clock())
+                  .toUtc()
+                  .toIso8601String(),
             },
           )
           .toList(growable: false);
@@ -352,11 +495,19 @@ class SyncService extends ChangeNotifier {
         payload: {
           'device_uuid': uuid,
           'motorcycles': motorcyclesPayload,
+          if (odometerAnchorsPayload.isNotEmpty)
+            'odometer_anchors': odometerAnchorsPayload,
+          if (fuelLogsPayload.isNotEmpty) 'fuel_logs': fuelLogsPayload,
+          if (remindersPayload.isNotEmpty)
+            'maintenance_reminders': remindersPayload,
           'trip_sessions': tripsPayload,
         },
       );
       if (_isDisposed) {
-        return const CloudSyncResult(ok: false, message: 'Sincronización cancelada.');
+        return const CloudSyncResult(
+          ok: false,
+          message: 'Sincronización cancelada.',
+        );
       }
       if (pushRes == null || !pushRes.ok) {
         _isServerReachable = false;
@@ -369,22 +520,92 @@ class SyncService extends ChangeNotifier {
           pushRes.counts['motorcycles'] ?? motorcyclesPayload.length;
       final pushedTrips =
           pushRes.counts['trip_sessions'] ?? tripsPayload.length;
+      final pushedFuel = pushRes.counts['fuel_logs'] ?? fuelLogsPayload.length;
+      final pushedReminders =
+          pushRes.counts['maintenance_reminders'] ?? remindersPayload.length;
 
-      // Descargar respaldo remoto y fusionar únicamente registros ausentes localmente
+      // Descargar respaldo remoto y fusionar sin sobrescribir cambios locales más recientes
       var pulledMotos = 0;
       var pulledTrips = 0;
+      var pulledFuel = 0;
+      var pulledReminders = 0;
       final pullRes = await _apiClient.syncPull(bearerToken: bearerToken);
       if (_isDisposed) {
-        return const CloudSyncResult(ok: false, message: 'Sincronización cancelada.');
+        return const CloudSyncResult(
+          ok: false,
+          message: 'Sincronización cancelada.',
+        );
       }
 
       if (pullRes != null && pullRes.ok) {
-        final existingMotoIds = settings.garage.map((m) => m.id).toSet();
+        final localById = <String, MotoProfile>{
+          for (final m in settings.garage) m.id: m,
+        };
         final remoteMotos = pullRes.data['motorcycles'] ?? const [];
         for (final item in remoteMotos) {
           if (item['deleted_at'] != null) continue;
           final remoteId = (item['local_uuid'] as String? ?? '').trim();
-          if (remoteId.isEmpty || existingMotoIds.contains(remoteId)) continue;
+          if (remoteId.isEmpty) continue;
+
+          final remoteColor = (item['color'] as String?)?.trim();
+          final rawYear = item['model_year'];
+          final remoteYear = rawYear is num
+              ? rawYear.toInt()
+              : (rawYear is String ? int.tryParse(rawYear.trim()) : null);
+          final remotePlate = MotoProfile.normalizePlate(
+            (item['plate_number'] ?? item['plate']) as String?,
+          );
+          final rawOdo = item['odometer_km'];
+          final remoteOdo = rawOdo is num
+              ? rawOdo.toDouble()
+              : (rawOdo is String ? double.tryParse(rawOdo.trim()) : null);
+          final remoteUpdatedRaw =
+              (item['client_updated_at'] ?? item['updated_at']) as String?;
+          final remoteUpdatedAt = remoteUpdatedRaw != null
+              ? DateTime.tryParse(remoteUpdatedRaw.trim())?.toUtc()
+              : null;
+
+          final existing = localById[remoteId];
+          if (existing != null) {
+            // Nunca sobrescribir valores locales válidos con vacíos/antiguos del servidor;
+            // solo complementar campos vacíos o aplicar cambios remotos estrictamente más recientes.
+            final isRemoteNewer =
+                remoteUpdatedAt != null &&
+                (existing.updatedAt == null ||
+                    remoteUpdatedAt.isAfter(existing.updatedAt!.toUtc()));
+            if (isRemoteNewer) {
+              final mergedColor =
+                  (remoteColor != null && remoteColor.isNotEmpty)
+                  ? remoteColor
+                  : existing.color;
+              final mergedYear =
+                  (remoteYear != null &&
+                      remoteYear >= 1950 &&
+                      remoteYear <= 2100)
+                  ? remoteYear
+                  : existing.modelYear;
+              final mergedPlate = remotePlate ?? existing.plate;
+              final mergedOdo =
+                  (remoteOdo != null && remoteOdo.isFinite && remoteOdo > 0)
+                  ? remoteOdo
+                  : existing.odometerKm;
+              if (mergedColor != existing.color ||
+                  mergedYear != existing.modelYear ||
+                  mergedPlate != existing.plate ||
+                  mergedOdo != existing.odometerKm) {
+                final updated = existing.copyWith(
+                  color: mergedColor,
+                  modelYear: mergedYear,
+                  plate: mergedPlate,
+                  odometerKm: mergedOdo,
+                  updatedAt: remoteUpdatedAt,
+                );
+                await settings.updateMotorcycle(updated);
+                localById[remoteId] = updated;
+              }
+            }
+            continue;
+          }
 
           final preset = MotoBrandPreset.fromWireValue(
             item['brand_preset'] as String?,
@@ -396,13 +617,24 @@ class SyncService extends ChangeNotifier {
             brand: (item['brand'] as String?)?.trim(),
             modelName:
                 (item['model_name'] as String?)?.trim().isNotEmpty == true
-                    ? (item['model_name'] as String).trim()
-                    : 'Motocicleta',
-            color: (item['color'] as String?)?.trim(),
-            modelYear: (item['model_year'] as num?)?.toInt(),
+                ? (item['model_name'] as String).trim()
+                : 'Motocicleta',
+            color: (remoteColor != null && remoteColor.isNotEmpty)
+                ? remoteColor
+                : null,
+            modelYear:
+                (remoteYear != null && remoteYear >= 1950 && remoteYear <= 2100)
+                ? remoteYear
+                : null,
+            plate: remotePlate,
+            odometerKm:
+                (remoteOdo != null && remoteOdo.isFinite && remoteOdo >= 0)
+                ? remoteOdo
+                : null,
             tripperMacAddress: MotoProfile.normalizeMac(
               item['paired_tripper_mac'] as String?,
             ),
+            updatedAt: remoteUpdatedAt ?? DateTime.tryParse(nowIso),
             hasFirstService: item['has_first_service'] == true,
             firstServiceKm:
                 (item['first_service_km'] as num?)?.toDouble() ?? 500.0,
@@ -413,8 +645,84 @@ class SyncService extends ChangeNotifier {
                 (item['chain_interval_km'] as num?)?.toDouble() ?? 500.0,
           );
           await settings.addMotorcycle(moto, setActive: false);
-          existingMotoIds.add(remoteId);
+          localById[remoteId] = moto;
           pulledMotos++;
+        }
+
+        // Fusionar ancla de odómetro remota solo si es estrictamente más reciente
+        final remoteAnchors = pullRes.data['odometer_anchors'] ?? const [];
+        OdometerAnchor? newestRemoteForActive;
+        for (final item in remoteAnchors) {
+          if (item['deleted_at'] != null) continue;
+          final motoUuid = (item['motorcycle_local_uuid'] as String? ?? '')
+              .trim();
+          final odoVal = (item['odometer_km'] as num?)?.toDouble();
+          if (odoVal == null || !odoVal.isFinite || odoVal <= 0) continue;
+          final recRaw =
+              (item['recorded_at'] ?? item['client_updated_at']) as String?;
+          final recAt = recRaw != null
+              ? DateTime.tryParse(recRaw.trim())?.toLocal()
+              : null;
+          if (recAt == null) continue;
+          if (motoUuid.isNotEmpty && motoUuid != settings.activeMotorcycleId) {
+            final targetMoto = localById[motoUuid];
+            if (targetMoto != null &&
+                (targetMoto.odometerKm == null || targetMoto.odometerKm == 0)) {
+              final updatedMoto = targetMoto.copyWith(odometerKm: odoVal);
+              await settings.updateMotorcycle(updatedMoto);
+              localById[motoUuid] = updatedMoto;
+            }
+            continue;
+          }
+          final candidate = OdometerAnchor(
+            odometerKm: odoVal,
+            timestamp: recAt,
+            source: OdometerAnchorSource.fromWireValue(
+              item['source'] as String?,
+            ),
+            previousEstimatedKm: (item['previous_estimated_km'] as num?)
+                ?.toDouble(),
+            deltaKm: (item['delta_km'] as num?)?.toDouble(),
+          );
+          if (newestRemoteForActive == null ||
+              candidate.timestamp.isAfter(newestRemoteForActive.timestamp)) {
+            newestRemoteForActive = candidate;
+          }
+        }
+        if (newestRemoteForActive != null) {
+          final applied = await analytics.applyRemoteOdometerAnchor(
+            newestRemoteForActive,
+          );
+          if (applied) {
+            await settings.updateMotorcycleProfile(
+              odometerKm: newestRemoteForActive.odometerKm,
+            );
+          }
+        }
+
+        // Fusionar tanqueadas remotas (incluidas tanqueadas rápidas con odómetro/volumen en 0)
+        final remoteFuelLogs = pullRes.data['fuel_logs'] ?? const [];
+        for (final item in remoteFuelLogs) {
+          if (item['deleted_at'] != null) continue;
+          final remoteId = (item['local_uuid'] as String? ?? '').trim();
+          if (remoteId.isEmpty) continue;
+          final parsed = FuelLog.fromJson(item);
+          if (parsed.id.isEmpty) continue;
+          final merged = await fuelService.mergeRemoteLog(parsed);
+          if (merged) pulledFuel++;
+        }
+
+        // Fusionar recordatorios de mantenimiento remotos por motorcycle_id (LWW)
+        final remoteReminders =
+            pullRes.data['maintenance_reminders'] ?? const [];
+        for (final item in remoteReminders) {
+          if (item['deleted_at'] != null) continue;
+          final remoteId = (item['local_uuid'] as String? ?? '').trim();
+          if (remoteId.isEmpty) continue;
+          final parsed = MaintenanceReminder.fromJson(item);
+          if (parsed.id.isEmpty) continue;
+          final merged = await maintService.mergeRemoteReminder(parsed);
+          if (merged) pulledReminders++;
         }
 
         final existingTripIds = tripTracker.sessions.map((t) => t.id).toSet();
@@ -462,8 +770,13 @@ class SyncService extends ChangeNotifier {
       _lastSyncAt = syncedAt;
       await _persistLastSyncAt();
 
-      final restoredPart = (pulledMotos > 0 || pulledTrips > 0)
-          ? ' · Restaurados: $pulledMotos motos, $pulledTrips viajes'
+      final restoredParts = <String>[];
+      if (pulledMotos > 0) restoredParts.add('$pulledMotos motos');
+      if (pulledTrips > 0) restoredParts.add('$pulledTrips viajes');
+      if (pulledFuel > 0) restoredParts.add('$pulledFuel tanqueos');
+      if (pulledReminders > 0) restoredParts.add('$pulledReminders alertas');
+      final restoredPart = restoredParts.isNotEmpty
+          ? ' · Restaurados: ${restoredParts.join(", ")}'
           : '';
       _lastSyncSummary =
           'Respaldados: $pushedMotos motos, $pushedTrips viajes$restoredPart.';
@@ -472,8 +785,12 @@ class SyncService extends ChangeNotifier {
         ok: true,
         pushedMotorcycles: pushedMotos,
         pushedTrips: pushedTrips,
+        pushedFuelLogs: pushedFuel,
+        pushedReminders: pushedReminders,
         pulledMotorcycles: pulledMotos,
         pulledTrips: pulledTrips,
+        pulledFuelLogs: pulledFuel,
+        pulledReminders: pulledReminders,
         syncedAt: syncedAt,
         message: _lastSyncSummary!,
       );

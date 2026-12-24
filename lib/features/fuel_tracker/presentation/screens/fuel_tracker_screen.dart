@@ -66,6 +66,15 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
     unawaited(_bootstrap());
   }
 
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final settings = AppSettingsScope.maybeOf(context);
+    if (settings != null) {
+      _service.setActiveMotorcycleId(settings.activeMotorcycleId);
+    }
+  }
+
   Future<void> _bootstrap() async {
     if (!_service.entitlementService.isInitialized) {
       await _service.entitlementService.initialize();
@@ -120,11 +129,18 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
   }
 
   Future<void> _openAddFuelSheet() async {
+    final settings = AppSettingsScope.maybeRead(context);
+    if (settings != null) {
+      _service.setActiveMotorcycleId(settings.activeMotorcycleId);
+    }
     final added = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (ctx) => _AddFuelLogSheet(service: _service),
+      builder: (ctx) => _AddFuelLogSheet(
+        service: _service,
+        motorcycleId: settings?.activeMotorcycleId ?? _service.activeMotorcycleId,
+      ),
     );
 
     if (added == true && mounted) {
@@ -689,9 +705,16 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
 
   Widget _buildFuelLogTile(FuelLog log) {
     final dateStr = _formatDate(log.timestamp);
+    final isQuickEntry = log.odometerKm <= 0 && log.volumeAmount <= 0;
     final station = log.stationName?.isNotEmpty == true
         ? log.stationName!
-        : 'Estación sin nombre';
+        : (isQuickEntry ? 'Tanqueada rápida' : 'Estación sin nombre');
+    final badgeLabel = isQuickEntry
+        ? 'Rápida'
+        : (log.isFullTank ? 'Lleno' : 'Parcial');
+    final badgeColor = isQuickEntry
+        ? _c.accent
+        : (log.isFullTank ? _c.accent : _c.gold);
 
     return Container(
       padding: const EdgeInsets.all(14),
@@ -718,18 +741,13 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                 decoration: BoxDecoration(
-                  color: (log.isFullTank
-                          ? _c.accent
-                          : _c.gold)
-                      .withValues(alpha: 0.16),
+                  color: badgeColor.withValues(alpha: 0.16),
                   borderRadius: BorderRadius.circular(6),
                 ),
                 child: Text(
-                  log.isFullTank ? 'Lleno' : 'Parcial',
+                  badgeLabel,
                   style: TextStyle(
-                    color: log.isFullTank
-                        ? _c.accent
-                        : _c.gold,
+                    color: badgeColor,
                     fontSize: 10.5,
                     fontWeight: FontWeight.w700,
                   ),
@@ -759,14 +777,16 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
             spacing: 14,
             runSpacing: 6,
             children: [
-              _buildInlineMetric(
-                Icons.speed_rounded,
-                '${log.odometerKm.toStringAsFixed(1)} km',
-              ),
-              _buildInlineMetric(
-                Icons.local_gas_station_rounded,
-                '${log.volumeAmount.toStringAsFixed(2)} ${log.volumeUnit}',
-              ),
+              if (log.odometerKm > 0)
+                _buildInlineMetric(
+                  Icons.speed_rounded,
+                  '${log.odometerKm.toStringAsFixed(1)} km',
+                ),
+              if (log.volumeAmount > 0)
+                _buildInlineMetric(
+                  Icons.local_gas_station_rounded,
+                  '${log.volumeAmount.toStringAsFixed(2)} ${log.volumeUnit}',
+                ),
               _buildInlineMetric(
                 Icons.payments_outlined,
                 '${log.totalCost.toStringAsFixed(0)} ${log.currency}',
@@ -1283,8 +1303,9 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
 
 class _AddFuelLogSheet extends StatefulWidget {
   final FuelTrackerService service;
+  final String? motorcycleId;
 
-  const _AddFuelLogSheet({required this.service});
+  const _AddFuelLogSheet({required this.service, this.motorcycleId});
 
   @override
   State<_AddFuelLogSheet> createState() => _AddFuelLogSheetState();
@@ -1298,6 +1319,7 @@ class _AddFuelLogSheetState extends State<_AddFuelLogSheet> {
   final _stationCtrl = TextEditingController();
   final _notesCtrl = TextEditingController();
 
+  DateTime _selectedDate = DateTime.now();
   String _volumeUnit = FuelLog.unitGallons;
   bool _isFullTank = true;
   bool _isSaving = false;
@@ -1320,32 +1342,62 @@ class _AddFuelLogSheetState extends State<_AddFuelLogSheet> {
     return double.tryParse(normalized);
   }
 
-  Future<void> _submit({bool allowOdometerReset = false}) async {
-    final odo = _parseNumber(_odometerCtrl.text);
-    final vol = _parseNumber(_volumeCtrl.text);
-    final cost = _parseNumber(_costCtrl.text);
+  Future<void> _pickDate() async {
+    final now = DateTime.now();
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: _selectedDate,
+      firstDate: DateTime(2015, 1, 1),
+      lastDate: DateTime(now.year + 1, 12, 31),
+    );
+    if (picked != null && mounted) {
+      setState(() => _selectedDate = picked);
+    }
+  }
 
-    if (odo == null || odo < 0) {
+  String _formatDateLabel(DateTime date) {
+    final now = DateTime.now();
+    final isToday =
+        date.year == now.year &&
+        date.month == now.month &&
+        date.day == now.day;
+    final formatted =
+        '${date.day.toString().padLeft(2, "0")}/${date.month.toString().padLeft(2, "0")}/${date.year}';
+    return isToday ? 'Hoy · $formatted' : formatted;
+  }
+
+  Future<void> _submit({bool allowOdometerReset = false}) async {
+    final cost = _parseNumber(_costCtrl.text);
+    final rawOdo = _odometerCtrl.text.trim();
+    final rawVol = _volumeCtrl.text.trim();
+    final parsedOdo = _parseNumber(rawOdo);
+    final parsedVol = _parseNumber(rawVol);
+
+    if (cost == null || cost <= 0) {
+      setState(() {
+        _validationError = 'Ingresa un costo total válido (COP).';
+        _pendingRegression = null;
+      });
+      return;
+    }
+    if (rawOdo.isNotEmpty && (parsedOdo == null || parsedOdo < 0)) {
       setState(() {
         _validationError = 'Ingresa un odómetro válido en kilómetros.';
         _pendingRegression = null;
       });
       return;
     }
-    if (vol == null || vol <= 0) {
+    if (rawVol.isNotEmpty && (parsedVol == null || parsedVol <= 0)) {
       setState(() {
         _validationError = 'Ingresa un volumen mayor a 0.';
         _pendingRegression = null;
       });
       return;
     }
-    if (cost == null || cost < 0) {
-      setState(() {
-        _validationError = 'Ingresa un costo total válido.';
-        _pendingRegression = null;
-      });
-      return;
-    }
+
+    final odo = parsedOdo ?? 0.0;
+    final vol = parsedVol ?? 0.0;
+    final effectiveFullTank = (odo > 0 && vol > 0) ? _isFullTank : false;
 
     setState(() {
       _isSaving = true;
@@ -1353,18 +1405,35 @@ class _AddFuelLogSheetState extends State<_AddFuelLogSheet> {
     });
 
     final now = DateTime.now();
+    final isToday =
+        _selectedDate.year == now.year &&
+        _selectedDate.month == now.month &&
+        _selectedDate.day == now.day;
+    final timestamp = isToday
+        ? now
+        : DateTime(
+            _selectedDate.year,
+            _selectedDate.month,
+            _selectedDate.day,
+            now.hour,
+            now.minute,
+            now.second,
+          );
+
     final log = FuelLog(
       id: 'fuel_${now.microsecondsSinceEpoch}',
-      timestamp: now,
+      motorcycleId: widget.motorcycleId ?? widget.service.activeMotorcycleId,
+      timestamp: timestamp,
       odometerKm: odo,
       volumeAmount: vol,
       volumeUnit: _volumeUnit,
       totalCost: cost,
-      isFullTank: _isFullTank,
+      isFullTank: effectiveFullTank,
       stationName: _stationCtrl.text.trim().isEmpty
           ? null
           : _stationCtrl.text.trim(),
       notes: _notesCtrl.text.trim().isEmpty ? null : _notesCtrl.text.trim(),
+      updatedAt: now.toUtc(),
     );
 
     try {
@@ -1409,168 +1478,248 @@ class _AddFuelLogSheetState extends State<_AddFuelLogSheet> {
         type: MaterialType.transparency,
         child: SingleChildScrollView(
           child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(
-              'Nueva tanqueada',
-              style: TextStyle(
-                color: _c.textPrimary,
-                fontSize: 18,
-                fontWeight: FontWeight.w800,
-              ),
-            ),
-            const SizedBox(height: 14),
-            TextField(
-              key: const Key('fuel_odometer_field'),
-              controller: _odometerCtrl,
-              keyboardType: const TextInputType.numberWithOptions(
-                decimal: true,
-              ),
-              style: TextStyle(color: _c.textPrimary),
-              decoration: _inputDecoration('Odómetro (km)', hint: 'Ej. 12450'),
-            ),
-            const SizedBox(height: 10),
-            Row(
-              children: [
-                Expanded(
-                  child: TextField(
-                    key: const Key('fuel_volume_field'),
-                    controller: _volumeCtrl,
-                    keyboardType: const TextInputType.numberWithOptions(
-                      decimal: true,
-                    ),
-                    style: TextStyle(color: _c.textPrimary),
-                    decoration: _inputDecoration(
-                      'Volumen ($_volumeUnit)',
-                      hint: 'Ej. 2.5',
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                SegmentedButton<String>(
-                  segments: const [
-                    ButtonSegment(value: FuelLog.unitGallons, label: Text('gal')),
-                    ButtonSegment(value: FuelLog.unitLiters, label: Text('L')),
-                  ],
-                  selected: {_volumeUnit},
-                  onSelectionChanged: (selection) {
-                    setState(() => _volumeUnit = selection.first);
-                  },
-                ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            TextField(
-              key: const Key('fuel_cost_field'),
-              controller: _costCtrl,
-              keyboardType: const TextInputType.numberWithOptions(
-                decimal: true,
-              ),
-              style: TextStyle(color: _c.textPrimary),
-              decoration: _inputDecoration(
-                'Costo total (COP)',
-                hint: 'Ej. 38000',
-              ),
-            ),
-            const SizedBox(height: 10),
-            TextField(
-              key: const Key('fuel_station_field'),
-              controller: _stationCtrl,
-              style: TextStyle(color: _c.textPrimary),
-              decoration: _inputDecoration(
-                'Estación (opcional)',
-                hint: 'Ej. Terpel El Cable',
-              ),
-            ),
-            const SizedBox(height: 10),
-            TextField(
-              key: const Key('fuel_notes_field'),
-              controller: _notesCtrl,
-              style: TextStyle(color: _c.textPrimary),
-              decoration: _inputDecoration(
-                'Notas (opcional)',
-                hint: 'Ej. Corriente / Extra',
-              ),
-            ),
-            const SizedBox(height: 8),
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              activeThumbColor: _c.accent,
-              title: Text(
-                'Tanque lleno',
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                'Nueva tanqueada',
                 style: TextStyle(
                   color: _c.textPrimary,
-                  fontWeight: FontWeight.w600,
+                  fontSize: 18,
+                  fontWeight: FontWeight.w800,
                 ),
               ),
-              subtitle: Text(
-                'Necesario para calcular el rendimiento real tanque a tanque.',
-                style: TextStyle(
-                  color: _c.textMuted,
-                  fontSize: 11.5,
+              const SizedBox(height: 14),
+              TextField(
+                key: const Key('fuel_cost_field'),
+                controller: _costCtrl,
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
+                style: TextStyle(color: _c.textPrimary),
+                decoration: _inputDecoration(
+                  'Costo total (COP)',
+                  hint: 'Ej. 38000',
                 ),
               ),
-              value: _isFullTank,
-              onChanged: (v) => setState(() => _isFullTank = v),
-            ),
-            if (_validationError != null) ...[
-              const SizedBox(height: 8),
-              Container(
-                padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(
-                  color: _c.gold.withValues(alpha: 0.14),
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(
-                    color: _c.gold.withValues(alpha: 0.5),
-                  ),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Text(
-                      _validationError!,
-                      style: TextStyle(
-                        color: _c.gold,
-                        fontSize: 12,
-                        height: 1.35,
-                      ),
-                    ),
-                    if (_pendingRegression != null) ...[
-                      const SizedBox(height: 8),
-                      OutlinedButton(
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: _c.gold,
-                          side: BorderSide(color: _c.gold),
+              const SizedBox(height: 10),
+              InkWell(
+                key: const Key('fuel_date_picker_button'),
+                onTap: _pickDate,
+                borderRadius: BorderRadius.circular(10),
+                child: InputDecorator(
+                  decoration: _inputDecoration('Fecha'),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        _formatDateLabel(_selectedDate),
+                        style: TextStyle(
+                          color: _c.textPrimary,
+                          fontSize: 15,
+                          fontWeight: FontWeight.w600,
                         ),
-                        onPressed: _isSaving
-                            ? null
-                            : () => _submit(allowOdometerReset: true),
-                        child: const Text('Confirmar reinicio de odómetro'),
+                      ),
+                      Icon(
+                        Icons.calendar_today_rounded,
+                        size: 18,
+                        color: _c.accent,
                       ),
                     ],
-                  ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 10),
+              Theme(
+                data: Theme.of(context).copyWith(
+                  dividerColor: Colors.transparent,
+                ),
+                child: Material(
+                  color: _c.surfaceInset,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    side: BorderSide(color: _c.border),
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child: ExpansionTile(
+                    key: const Key('fuel_more_details_tile'),
+                    initiallyExpanded: false,
+                    tilePadding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 2,
+                    ),
+                    childrenPadding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                    iconColor: _c.accent,
+                    collapsedIconColor: _c.textSecondary,
+                    title: Text(
+                      'Más detalles (opcional)',
+                      style: TextStyle(
+                        color: _c.textPrimary,
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    subtitle: Text(
+                      'Odómetro, volumen, estación y tanque lleno',
+                      style: TextStyle(
+                        color: _c.textMuted,
+                        fontSize: 11.5,
+                      ),
+                    ),
+                    children: [
+                      const SizedBox(height: 6),
+                      TextField(
+                        key: const Key('fuel_odometer_field'),
+                        controller: _odometerCtrl,
+                        keyboardType: const TextInputType.numberWithOptions(
+                          decimal: true,
+                        ),
+                        style: TextStyle(color: _c.textPrimary),
+                        decoration: _inputDecoration(
+                          'Odómetro (km)',
+                          hint: 'Ej. 12450',
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: TextField(
+                              key: const Key('fuel_volume_field'),
+                              controller: _volumeCtrl,
+                              keyboardType:
+                                  const TextInputType.numberWithOptions(
+                                    decimal: true,
+                                  ),
+                              style: TextStyle(color: _c.textPrimary),
+                              decoration: _inputDecoration(
+                                'Volumen ($_volumeUnit)',
+                                hint: 'Ej. 2.5',
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          SegmentedButton<String>(
+                            segments: const [
+                              ButtonSegment(
+                                value: FuelLog.unitGallons,
+                                label: Text('gal'),
+                              ),
+                              ButtonSegment(
+                                value: FuelLog.unitLiters,
+                                label: Text('L'),
+                              ),
+                            ],
+                            selected: {_volumeUnit},
+                            onSelectionChanged: (selection) {
+                              setState(() => _volumeUnit = selection.first);
+                            },
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      TextField(
+                        key: const Key('fuel_station_field'),
+                        controller: _stationCtrl,
+                        style: TextStyle(color: _c.textPrimary),
+                        decoration: _inputDecoration(
+                          'Estación (opcional)',
+                          hint: 'Ej. Terpel El Cable',
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      TextField(
+                        key: const Key('fuel_notes_field'),
+                        controller: _notesCtrl,
+                        style: TextStyle(color: _c.textPrimary),
+                        decoration: _inputDecoration(
+                          'Notas (opcional)',
+                          hint: 'Ej. Corriente / Extra',
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      SwitchListTile(
+                        key: const Key('fuel_full_tank_switch'),
+                        contentPadding: EdgeInsets.zero,
+                        activeThumbColor: _c.accent,
+                        title: Text(
+                          'Tanque lleno',
+                          style: TextStyle(
+                            color: _c.textPrimary,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        subtitle: Text(
+                          'Necesario para calcular el rendimiento real tanque a tanque.',
+                          style: TextStyle(
+                            color: _c.textMuted,
+                            fontSize: 11.5,
+                          ),
+                        ),
+                        value: _isFullTank,
+                        onChanged: (v) => setState(() => _isFullTank = v),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              if (_validationError != null) ...[
+                const SizedBox(height: 8),
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: _c.gold.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                      color: _c.gold.withValues(alpha: 0.5),
+                    ),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(
+                        _validationError!,
+                        style: TextStyle(
+                          color: _c.gold,
+                          fontSize: 12,
+                          height: 1.35,
+                        ),
+                      ),
+                      if (_pendingRegression != null) ...[
+                        const SizedBox(height: 8),
+                        OutlinedButton(
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: _c.gold,
+                            side: BorderSide(color: _c.gold),
+                          ),
+                          onPressed: _isSaving
+                              ? null
+                              : () => _submit(allowOdometerReset: true),
+                          child: const Text('Confirmar reinicio de odómetro'),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ],
+              const SizedBox(height: 14),
+              ElevatedButton(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: _c.accent,
+                  foregroundColor: _c.onAccent,
+                  minimumSize: const Size.fromHeight(48),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                ),
+                onPressed: _isSaving ? null : () => _submit(),
+                child: const Text(
+                  'Guardar tanqueada',
+                  style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5),
                 ),
               ),
             ],
-            const SizedBox(height: 14),
-            ElevatedButton(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: _c.accent,
-                foregroundColor: _c.onAccent,
-                minimumSize: const Size.fromHeight(48),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12),
-                ),
-              ),
-              onPressed: _isSaving ? null : () => _submit(),
-              child: const Text(
-                'Guardar tanqueada',
-                style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5),
-              ),
-            ),
-          ],
-        ),
+          ),
         ),
       ),
     );

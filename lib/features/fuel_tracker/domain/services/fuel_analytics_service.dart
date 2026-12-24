@@ -155,6 +155,11 @@ class FuelAnalyticsService extends ChangeNotifier {
   /// Carga la capacidad de tanque y el ancla de odómetro persistidos si existen.
   Future<void> initialize() async {
     if (_isDisposed) return;
+    if (!_fuelTrackerService.isInitialized) {
+      try {
+        await _fuelTrackerService.initialize();
+      } catch (_) {}
+    }
     final prefs = await _resolvePrefs();
     if (prefs != null) {
       final saved = prefs.getDouble(tankCapacityStorageKey);
@@ -180,6 +185,54 @@ class FuelAnalyticsService extends ChangeNotifier {
     _safeNotifyListeners();
   }
 
+  /// Siembra el ancla local desde el `odometerKm` guardado en la motocicleta activa
+  /// únicamente cuando todavía no existe un ancla persistida en `rc_odometer_anchor_v1`.
+  Future<void> seedOdometerFromMotoIfEmpty(double? motoOdometerKm) async {
+    if (_isDisposed ||
+        _odometerAnchor != null ||
+        motoOdometerKm == null ||
+        !motoOdometerKm.isFinite ||
+        motoOdometerKm <= 0) {
+      return;
+    }
+    _odometerAnchor = OdometerAnchor(
+      odometerKm: motoOdometerKm,
+      timestamp: _clock(),
+      source: OdometerAnchorSource.initial,
+    );
+    final prefs = await _resolvePrefs();
+    if (prefs != null) {
+      await prefs.setString(
+        odometerAnchorStorageKey,
+        jsonEncode(_odometerAnchor!.toJson()),
+      );
+    }
+    _safeNotifyListeners();
+  }
+
+  /// Aplica un ancla descargada desde Cloud Sync únicamente si es estrictamente
+  /// más reciente que el ancla local vigente (nunca sobrescribe cambios locales
+  /// más recientes ni reduce con valores vacíos/cero).
+  Future<bool> applyRemoteOdometerAnchor(OdometerAnchor remote) async {
+    if (_isDisposed || !remote.odometerKm.isFinite || remote.odometerKm <= 0) {
+      return false;
+    }
+    final local = _odometerAnchor;
+    if (local != null && !remote.timestamp.isAfter(local.timestamp)) {
+      return false;
+    }
+    _odometerAnchor = remote;
+    final prefs = await _resolvePrefs();
+    if (prefs != null) {
+      await prefs.setString(
+        odometerAnchorStorageKey,
+        jsonEncode(remote.toJson()),
+      );
+    }
+    _safeNotifyListeners();
+    return true;
+  }
+
   /// Actualiza la capacidad del tanque del vehículo en litros o galones.
   Future<void> setTankCapacity(
     double capacity, {
@@ -200,10 +253,16 @@ class FuelAnalyticsService extends ChangeNotifier {
   }
 
   /// Resuelve el ancla vigente tomando la más reciente entre el [OdometerAnchor]
-  /// manual/inicial y el último [FuelLog] registrado.
+  /// manual/inicial y el último [FuelLog] con odómetro registrado (> 0).
   ({double baseKm, DateTime? timestamp}) _resolveEffectiveAnchor() {
     final logs = _fuelTrackerService.allLogs;
-    final latestFuel = logs.isNotEmpty ? logs.first : null;
+    FuelLog? latestFuel;
+    for (final log in logs) {
+      if (log.odometerKm > 0) {
+        latestFuel = log;
+        break;
+      }
+    }
     final manualAnchor = _odometerAnchor;
 
     if (manualAnchor != null && latestFuel != null) {
@@ -411,10 +470,11 @@ class FuelAnalyticsService extends ChangeNotifier {
     double addedPartialAfterFull = 0.0;
 
     for (final log in logs) {
-      if (log.isFullTank) {
+      if (log.isFullTank && log.odometerKm > 0) {
         latestFull = log;
         break;
       }
+      if (log.volumeAmount <= 0) continue;
       addedPartialAfterFull += _convertVolume(
         log.volumeAmount,
         fromUnit: log.volumeUnit,
@@ -479,7 +539,9 @@ class FuelAnalyticsService extends ChangeNotifier {
     int i = 0;
 
     while (i < logs.length - 1) {
-      if (!logs[i].isFullTank) {
+      if (!logs[i].isFullTank ||
+          logs[i].odometerKm <= 0 ||
+          logs[i].volumeAmount <= 0) {
         i++;
         continue;
       }
@@ -495,10 +557,11 @@ class FuelAnalyticsService extends ChangeNotifier {
       int? olderFullIdx;
       for (int j = i + 1; j < logs.length; j++) {
         final candidate = logs[j];
-        if (candidate.isFullTank) {
+        if (candidate.isFullTank && candidate.odometerKm > 0) {
           olderFullIdx = j;
           break;
         }
+        if (candidate.volumeAmount <= 0) continue;
         accVolume += _convertVolume(
           candidate.volumeAmount,
           fromUnit: candidate.volumeUnit,

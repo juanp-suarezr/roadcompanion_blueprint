@@ -28,12 +28,12 @@ final class SyncController
                 $stmt = $pdo->prepare(
                     'INSERT INTO motorcycles (
                         local_uuid, user_id, device_id, custom_name, brand, brand_preset, model_name,
-                        color, model_year, plate_number, tank_capacity_liters, has_first_service,
+                        color, model_year, plate_number, odometer_km, tank_capacity_liters, has_first_service,
                         first_service_km, recurring_service_interval_km, chain_interval_km,
                         paired_tripper_mac, paired_tripper_name, is_primary, deleted_at, client_updated_at
                      ) VALUES (
                         :local_uuid, :user_id, :device_id, :custom_name, :brand, :brand_preset, :model_name,
-                        :color, :model_year, :plate_number, :tank_capacity_liters, :has_first_service,
+                        :color, :model_year, :plate_number, :odometer_km, :tank_capacity_liters, :has_first_service,
                         :first_service_km, :recurring_service_interval_km, :chain_interval_km,
                         :paired_tripper_mac, :paired_tripper_name, :is_primary, :deleted_at, :client_updated_at
                      )
@@ -45,6 +45,7 @@ final class SyncController
                         color = IF(user_id = VALUES(user_id) AND VALUES(client_updated_at) >= client_updated_at, VALUES(color), color),
                         model_year = IF(user_id = VALUES(user_id) AND VALUES(client_updated_at) >= client_updated_at, VALUES(model_year), model_year),
                         plate_number = IF(user_id = VALUES(user_id) AND VALUES(client_updated_at) >= client_updated_at, VALUES(plate_number), plate_number),
+                        odometer_km = IF(user_id = VALUES(user_id) AND VALUES(client_updated_at) >= client_updated_at, VALUES(odometer_km), odometer_km),
                         tank_capacity_liters = IF(user_id = VALUES(user_id) AND VALUES(client_updated_at) >= client_updated_at, VALUES(tank_capacity_liters), tank_capacity_liters),
                         has_first_service = IF(user_id = VALUES(user_id) AND VALUES(client_updated_at) >= client_updated_at, VALUES(has_first_service), has_first_service),
                         first_service_km = IF(user_id = VALUES(user_id) AND VALUES(client_updated_at) >= client_updated_at, VALUES(first_service_km), first_service_km),
@@ -72,6 +73,14 @@ final class SyncController
                     $modelYear = (is_numeric($rawYear) && (int) $rawYear >= 1950 && (int) $rawYear <= 2100)
                         ? (int) $rawYear
                         : null;
+                    $rawPlate = $item['plate_number'] ?? ($item['plate'] ?? null);
+                    $plateNumber = (is_string($rawPlate) && trim($rawPlate) !== '')
+                        ? strtoupper(substr(preg_replace('/[\s-]+/', '', trim($rawPlate)) ?? '', 0, 24))
+                        : null;
+                    $rawOdo = $item['odometer_km'] ?? null;
+                    $odometerKm = (is_numeric($rawOdo) && (float) $rawOdo >= 0)
+                        ? (float) $rawOdo
+                        : null;
 
                     $stmt->execute([
                         ':local_uuid' => substr(trim((string) $item['local_uuid']), 0, 64),
@@ -83,7 +92,8 @@ final class SyncController
                         ':model_name' => substr(trim((string) ($item['model_name'] ?? 'Meteor 350')), 0, 100),
                         ':color' => $color,
                         ':model_year' => $modelYear,
-                        ':plate_number' => isset($item['plate_number']) ? substr(trim((string) $item['plate_number']), 0, 24) : null,
+                        ':plate_number' => $plateNumber,
+                        ':odometer_km' => $odometerKm,
                         ':tank_capacity_liters' => (float) ($item['tank_capacity_liters'] ?? 15.0),
                         ':has_first_service' => !empty($item['has_first_service']) ? 1 : 0,
                         ':first_service_km' => (float) ($item['first_service_km'] ?? 500.0),
@@ -182,27 +192,32 @@ final class SyncController
                     if (!is_array($item) || empty($item['local_uuid'])) {
                         continue;
                     }
-                    $motoId = self::resolveMotoId($motoMap, $item['motorcycle_local_uuid'] ?? null);
+                    $motoId = self::resolveMotoId($motoMap, $item['motorcycle_local_uuid'] ?? ($item['motorcycle_id'] ?? null)) ?? $fallbackMotoId;
                     if ($motoId === null) {
                         $warnings[] = 'fuel_log omitido por motorcycle_local_uuid inexistente: ' . $item['local_uuid'];
                         continue;
                     }
                     $unit = strtoupper(trim((string) ($item['volume_unit'] ?? 'gal'))) === 'L' ? 'L' : 'gal';
                     $currency = strtoupper(substr(trim((string) ($item['currency'] ?? 'COP')), 0, 3)) ?: 'COP';
+                    // Aceptar tanqueadas rápidas de 2 campos (odometer_km y volume_amount/volume en null o 0)
+                    $rawOdo = $item['odometer_km'] ?? 0;
+                    $odometerKm = is_numeric($rawOdo) && (float) $rawOdo >= 0 ? (float) $rawOdo : 0.0;
+                    $rawVol = $item['volume_amount'] ?? ($item['volume'] ?? 0);
+                    $volumeAmount = is_numeric($rawVol) && (float) $rawVol >= 0 ? (float) $rawVol : 0.0;
 
                     $stmt->execute([
                         ':local_uuid' => substr(trim((string) $item['local_uuid']), 0, 64),
                         ':user_id' => $userId,
                         ':motorcycle_id' => $motoId,
-                        ':logged_at' => estela_parse_iso_to_mysql($item['logged_at'] ?? null) ?? gmdate('Y-m-d H:i:s'),
-                        ':odometer_km' => (float) ($item['odometer_km'] ?? 0),
-                        ':volume_amount' => (float) ($item['volume_amount'] ?? 0),
+                        ':logged_at' => estela_parse_iso_to_mysql($item['logged_at'] ?? ($item['timestamp'] ?? null)) ?? gmdate('Y-m-d H:i:s'),
+                        ':odometer_km' => $odometerKm,
+                        ':volume_amount' => $volumeAmount,
                         ':volume_unit' => $unit,
-                        ':total_cost' => (float) ($item['total_cost'] ?? 0),
+                        ':total_cost' => max(0.0, (float) ($item['total_cost'] ?? 0)),
                         ':currency' => $currency,
-                        ':is_full_tank' => isset($item['is_full_tank']) ? (!empty($item['is_full_tank']) ? 1 : 0) : 1,
-                        ':station_name' => isset($item['station_name']) ? substr(trim((string) $item['station_name']), 0, 120) : null,
-                        ':notes' => isset($item['notes']) ? (string) $item['notes'] : null,
+                        ':is_full_tank' => isset($item['is_full_tank']) ? (!empty($item['is_full_tank']) ? 1 : 0) : 0,
+                        ':station_name' => isset($item['station_name']) && trim((string) $item['station_name']) !== '' ? substr(trim((string) $item['station_name']), 0, 120) : null,
+                        ':notes' => isset($item['notes']) && trim((string) $item['notes']) !== '' ? (string) $item['notes'] : null,
                         ':deleted_at' => estela_parse_iso_to_mysql($item['deleted_at'] ?? null),
                         ':client_updated_at' => estela_parse_iso_to_mysql($item['client_updated_at'] ?? null) ?? gmdate('Y-m-d H:i:s'),
                     ]);
@@ -288,13 +303,16 @@ final class SyncController
                     'INSERT INTO maintenance_reminders (
                         local_uuid, user_id, motorcycle_id, title, category, trigger_type,
                         last_service_km, interval_km, next_due_km, next_override_due_km,
-                        recurring_interval_km, next_due_date, is_active, deleted_at, client_updated_at
+                        recurring_interval_km, purchase_date, next_due_date, plate_number,
+                        notes, is_active, deleted_at, client_updated_at
                      ) VALUES (
                         :local_uuid, :user_id, :motorcycle_id, :title, :category, :trigger_type,
                         :last_service_km, :interval_km, :next_due_km, :next_override_due_km,
-                        :recurring_interval_km, :next_due_date, :is_active, :deleted_at, :client_updated_at
+                        :recurring_interval_km, :purchase_date, :next_due_date, :plate_number,
+                        :notes, :is_active, :deleted_at, :client_updated_at
                      )
                      ON DUPLICATE KEY UPDATE
+                        motorcycle_id = IF(user_id = VALUES(user_id) AND VALUES(client_updated_at) >= client_updated_at, VALUES(motorcycle_id), motorcycle_id),
                         title = IF(user_id = VALUES(user_id) AND VALUES(client_updated_at) >= client_updated_at, VALUES(title), title),
                         category = IF(user_id = VALUES(user_id) AND VALUES(client_updated_at) >= client_updated_at, VALUES(category), category),
                         trigger_type = IF(user_id = VALUES(user_id) AND VALUES(client_updated_at) >= client_updated_at, VALUES(trigger_type), trigger_type),
@@ -303,7 +321,10 @@ final class SyncController
                         next_due_km = IF(user_id = VALUES(user_id) AND VALUES(client_updated_at) >= client_updated_at, VALUES(next_due_km), next_due_km),
                         next_override_due_km = IF(user_id = VALUES(user_id) AND VALUES(client_updated_at) >= client_updated_at, VALUES(next_override_due_km), next_override_due_km),
                         recurring_interval_km = IF(user_id = VALUES(user_id) AND VALUES(client_updated_at) >= client_updated_at, VALUES(recurring_interval_km), recurring_interval_km),
+                        purchase_date = IF(user_id = VALUES(user_id) AND VALUES(client_updated_at) >= client_updated_at, VALUES(purchase_date), purchase_date),
                         next_due_date = IF(user_id = VALUES(user_id) AND VALUES(client_updated_at) >= client_updated_at, VALUES(next_due_date), next_due_date),
+                        plate_number = IF(user_id = VALUES(user_id) AND VALUES(client_updated_at) >= client_updated_at, VALUES(plate_number), plate_number),
+                        notes = IF(user_id = VALUES(user_id) AND VALUES(client_updated_at) >= client_updated_at, VALUES(notes), notes),
                         is_active = IF(user_id = VALUES(user_id) AND VALUES(client_updated_at) >= client_updated_at, VALUES(is_active), is_active),
                         deleted_at = IF(user_id = VALUES(user_id) AND VALUES(client_updated_at) >= client_updated_at, VALUES(deleted_at), deleted_at),
                         client_updated_at = IF(user_id = VALUES(user_id) AND VALUES(client_updated_at) >= client_updated_at, VALUES(client_updated_at), client_updated_at)'
@@ -316,13 +337,23 @@ final class SyncController
                     if (!is_array($item) || empty($item['local_uuid'])) {
                         continue;
                     }
-                    $motoId = self::resolveMotoId($motoMap, $item['motorcycle_local_uuid'] ?? null);
+                    $motoId = self::resolveMotoId($motoMap, $item['motorcycle_local_uuid'] ?? ($item['motorcycle_id'] ?? null)) ?? $fallbackMotoId;
                     if ($motoId === null) {
                         $warnings[] = 'maintenance_reminder omitido por motorcycle_local_uuid inexistente: ' . $item['local_uuid'];
                         continue;
                     }
-                    $cat = in_array($item['category'] ?? '', $validCats, true) ? (string) $item['category'] : 'service';
+                    $rawCat = (string) ($item['category'] ?? ($item['type'] ?? 'service'));
+                    $cat = in_array($rawCat, $validCats, true) ? $rawCat : 'service';
                     $trigger = in_array($item['trigger_type'] ?? '', $validTriggers, true) ? (string) $item['trigger_type'] : 'km';
+                    $rawNextDueKm = $item['next_due_km'] ?? ($item['target_odometer_km'] ?? null);
+                    $rawDueDate = $item['next_due_date'] ?? ($item['due_date'] ?? null);
+                    $rawPlate = $item['plate_number'] ?? ($item['plate'] ?? null);
+                    $plateNumber = (is_string($rawPlate) && trim($rawPlate) !== '')
+                        ? strtoupper(substr(preg_replace('/[\s-]+/', '', trim($rawPlate)) ?? '', 0, 24))
+                        : null;
+                    $notes = isset($item['notes']) && trim((string) $item['notes']) !== ''
+                        ? (string) $item['notes']
+                        : null;
 
                     $stmt->execute([
                         ':local_uuid' => substr(trim((string) $item['local_uuid']), 0, 64),
@@ -331,12 +362,15 @@ final class SyncController
                         ':title' => substr(trim((string) ($item['title'] ?? 'Mantenimiento')), 0, 120),
                         ':category' => $cat,
                         ':trigger_type' => $trigger,
-                        ':last_service_km' => isset($item['last_service_km']) ? (float) $item['last_service_km'] : null,
-                        ':interval_km' => isset($item['interval_km']) ? (float) $item['interval_km'] : null,
-                        ':next_due_km' => isset($item['next_due_km']) ? (float) $item['next_due_km'] : null,
-                        ':next_override_due_km' => isset($item['next_override_due_km']) ? (float) $item['next_override_due_km'] : null,
-                        ':recurring_interval_km' => isset($item['recurring_interval_km']) ? (float) $item['recurring_interval_km'] : null,
-                        ':next_due_date' => estela_parse_iso_to_mysql($item['next_due_date'] ?? null),
+                        ':last_service_km' => isset($item['last_service_km']) && is_numeric($item['last_service_km']) ? (float) $item['last_service_km'] : null,
+                        ':interval_km' => isset($item['interval_km']) && is_numeric($item['interval_km']) ? (float) $item['interval_km'] : null,
+                        ':next_due_km' => is_numeric($rawNextDueKm) ? (float) $rawNextDueKm : null,
+                        ':next_override_due_km' => isset($item['next_override_due_km']) && is_numeric($item['next_override_due_km']) ? (float) $item['next_override_due_km'] : null,
+                        ':recurring_interval_km' => isset($item['recurring_interval_km']) && is_numeric($item['recurring_interval_km']) ? (float) $item['recurring_interval_km'] : null,
+                        ':purchase_date' => estela_parse_iso_to_mysql($item['purchase_date'] ?? null),
+                        ':next_due_date' => estela_parse_iso_to_mysql($rawDueDate),
+                        ':plate_number' => $plateNumber,
+                        ':notes' => $notes,
                         ':is_active' => isset($item['is_active']) ? (!empty($item['is_active']) ? 1 : 0) : 1,
                         ':deleted_at' => estela_parse_iso_to_mysql($item['deleted_at'] ?? null),
                         ':client_updated_at' => estela_parse_iso_to_mysql($item['client_updated_at'] ?? null) ?? gmdate('Y-m-d H:i:s'),
@@ -379,7 +413,7 @@ final class SyncController
         // 1. Motorcycles
         $stmtMotos = $pdo->prepare(
             "SELECT local_uuid, custom_name, brand, brand_preset, model_name, color, model_year,
-                    plate_number, tank_capacity_liters, has_first_service, first_service_km,
+                    plate_number, odometer_km, tank_capacity_liters, has_first_service, first_service_km,
                     recurring_service_interval_km, chain_interval_km, paired_tripper_mac,
                     paired_tripper_name, is_primary, deleted_at, client_updated_at, updated_at
              FROM motorcycles t
@@ -396,6 +430,8 @@ final class SyncController
             'color' => $r['color'] !== null ? (string) $r['color'] : null,
             'model_year' => $r['model_year'] !== null ? (int) $r['model_year'] : null,
             'plate_number' => $r['plate_number'],
+            'plate' => $r['plate_number'],
+            'odometer_km' => $r['odometer_km'] !== null ? (float) $r['odometer_km'] : null,
             'tank_capacity_liters' => (float) $r['tank_capacity_liters'],
             'has_first_service' => (bool) $r['has_first_service'],
             'first_service_km' => (float) $r['first_service_km'],
@@ -501,7 +537,8 @@ final class SyncController
         $stmtMaint = $pdo->prepare(
             "SELECT t.local_uuid, m.local_uuid AS motorcycle_local_uuid, t.title, t.category,
                     t.trigger_type, t.last_service_km, t.interval_km, t.next_due_km,
-                    t.next_override_due_km, t.recurring_interval_km, t.next_due_date,
+                    t.next_override_due_km, t.recurring_interval_km, t.purchase_date,
+                    t.next_due_date, t.plate_number, t.notes,
                     t.is_active, t.deleted_at, t.client_updated_at, t.updated_at
              FROM maintenance_reminders t
              INNER JOIN motorcycles m ON m.id = t.motorcycle_id
@@ -514,13 +551,20 @@ final class SyncController
             'motorcycle_local_uuid' => $r['motorcycle_local_uuid'],
             'title' => $r['title'],
             'category' => $r['category'],
+            'type' => $r['category'],
             'trigger_type' => $r['trigger_type'],
             'last_service_km' => $r['last_service_km'] !== null ? (float) $r['last_service_km'] : null,
             'interval_km' => $r['interval_km'] !== null ? (float) $r['interval_km'] : null,
             'next_due_km' => $r['next_due_km'] !== null ? (float) $r['next_due_km'] : null,
+            'target_odometer_km' => $r['next_due_km'] !== null ? (float) $r['next_due_km'] : null,
             'next_override_due_km' => $r['next_override_due_km'] !== null ? (float) $r['next_override_due_km'] : null,
             'recurring_interval_km' => $r['recurring_interval_km'] !== null ? (float) $r['recurring_interval_km'] : null,
+            'purchase_date' => estela_mysql_to_iso($r['purchase_date']),
             'next_due_date' => estela_mysql_to_iso($r['next_due_date']),
+            'due_date' => estela_mysql_to_iso($r['next_due_date']),
+            'plate_number' => $r['plate_number'],
+            'plate' => $r['plate_number'],
+            'notes' => $r['notes'],
             'is_active' => (bool) $r['is_active'],
             'deleted_at' => estela_mysql_to_iso($r['deleted_at']),
             'client_updated_at' => estela_mysql_to_iso($r['client_updated_at']),

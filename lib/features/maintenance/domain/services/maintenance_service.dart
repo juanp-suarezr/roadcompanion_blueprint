@@ -38,9 +38,18 @@ enum MaintenanceTemplate {
       case MaintenanceTemplate.oilChange:
         return 'Cambio de aceite';
       case MaintenanceTemplate.chainTension:
-        return 'Tensión de cadena';
+        return 'Cadena (revisar/lubricar)';
       case MaintenanceTemplate.soat:
         return 'SOAT';
+    }
+  }
+
+  String? get description {
+    switch (this) {
+      case MaintenanceTemplate.chainTension:
+        return 'Revisar y lubricar cada 500 km; tensionar solo si excede holgura.';
+      default:
+        return null;
     }
   }
 }
@@ -108,24 +117,49 @@ class MaintenanceService extends ChangeNotifier {
   FuelAnalyticsService? get analyticsService => _analyticsService;
   MotoProfile get motoProfile => _motoProfile;
 
+  /// ID de la motocicleta activa cuyos recordatorios se muestran y evalúan.
+  String get activeMotorcycleId => _motoProfile.id;
+
   double get currentEstimatedOdometerKm =>
       _odometerProvider?.call() ?? _analyticsService?.estimatedOdometerKm ?? 0.0;
 
   bool get hasUnlimitedReminders =>
       _entitlementService.hasAccess(FeatureKey.unlimitedMaintenance);
 
-  List<MaintenanceReminder> get reminders => List.unmodifiable(_reminders);
+  /// Todos los recordatorios de todas las motocicletas del garaje (para Cloud Sync).
+  List<MaintenanceReminder> get allReminders => List.unmodifiable(_reminders);
 
-  int get activeRemindersCount => _reminders.where((r) => r.isActive).length;
+  /// Recordatorios pertenecientes a la motocicleta activa ([activeMotorcycleId]).
+  List<MaintenanceReminder> get reminders => List.unmodifiable(
+    _reminders.where((r) => _belongsToMotorcycle(r, activeMotorcycleId)),
+  );
+
+  /// Recordatorios filtrados explícitamente para una motocicleta específica.
+  List<MaintenanceReminder> remindersForMotorcycle(String motorcycleId) =>
+      List.unmodifiable(
+        _reminders.where((r) => _belongsToMotorcycle(r, motorcycleId)),
+      );
+
+  int get activeRemindersCount => reminders.where((r) => r.isActive).length;
 
   bool get canAddActiveReminder =>
       hasUnlimitedReminders || activeRemindersCount < freeMaxActiveReminders;
 
-  /// Evaluaciones de todos los recordatorios ordenadas por urgencia (`overdue` → `upcoming` → `ok`).
+  bool _belongsToMotorcycle(MaintenanceReminder r, String motorcycleId) {
+    final remMotoId = r.motorcycleId.trim();
+    if (remMotoId.isEmpty) {
+      return motorcycleId == MotoProfile.defaultPrimaryId ||
+          motorcycleId == activeMotorcycleId;
+    }
+    return remMotoId == motorcycleId;
+  }
+
+  /// Evaluaciones de los recordatorios de la motocicleta activa ordenadas por
+  /// urgencia (`overdue` → `upcoming` → `ok`).
   List<MaintenanceEvaluation> get evaluations {
     final odo = currentEstimatedOdometerKm;
     final now = _clock();
-    final items = _reminders
+    final items = reminders
         .map((r) => evaluate(r, odometerKm: odo, now: now))
         .toList();
     items.sort((a, b) {
@@ -151,10 +185,10 @@ class MaintenanceService extends ChangeNotifier {
     }
   }
 
-  /// Carga los recordatorios y el [MotoProfile] persistidos.
+  /// Carga el [MotoProfile] y los recordatorios persistidos, migrando recordatorios
+  /// legados sin `motorcycleId` a la motocicleta activa/principal por defecto.
   Future<void> initialize() async {
     if (_isDisposed) return;
-    _reminders = List.unmodifiable(await _repository.loadAll());
 
     final prefs = await _resolvePrefs();
     if (prefs != null) {
@@ -172,6 +206,24 @@ class MaintenanceService extends ChangeNotifier {
         } catch (_) {}
       }
     }
+
+    final loaded = await _repository.loadAll();
+    final migrated = <MaintenanceReminder>[];
+    var needsMigrationSave = false;
+    for (final item in loaded) {
+      if (item.motorcycleId.trim().isEmpty) {
+        migrated.add(item.copyWith(motorcycleId: _motoProfile.id));
+        needsMigrationSave = true;
+      } else {
+        migrated.add(item);
+      }
+    }
+    if (needsMigrationSave) {
+      for (final item in migrated) {
+        await _repository.save(item);
+      }
+    }
+    _reminders = List.unmodifiable(migrated);
 
     _initialized = true;
     _safeNotifyListeners();
@@ -284,8 +336,12 @@ class MaintenanceService extends ChangeNotifier {
     );
   }
 
-  /// Agrega un nuevo recordatorio validando el límite del plan Gratis (máx. 2 activos).
-  Future<void> addReminder(MaintenanceReminder reminder) async {
+  /// Agrega o actualiza un recordatorio asociado a una motocicleta, validando
+  /// el límite del plan Gratis (máx. 2 activos por moto) y esperando la escritura en disco.
+  Future<void> addReminder(
+    MaintenanceReminder reminder, {
+    bool bypassFreeLimit = false,
+  }) async {
     if (_isDisposed) return;
     final cleanTitle = reminder.title.trim();
     if (cleanTitle.isEmpty) {
@@ -296,25 +352,68 @@ class MaintenanceService extends ChangeNotifier {
       );
     }
 
+    final targetMotoId = reminder.motorcycleId.trim().isNotEmpty
+        ? reminder.motorcycleId.trim()
+        : activeMotorcycleId;
+
     final existsActive = _reminders.any(
       (r) => r.id == reminder.id && r.isActive,
     );
-    if (reminder.isActive && !existsActive && !canAddActiveReminder) {
+    final activeForTargetMoto = _reminders
+        .where((r) => r.isActive && _belongsToMotorcycle(r, targetMotoId))
+        .length;
+    final canAddForTarget =
+        hasUnlimitedReminders || activeForTargetMoto < freeMaxActiveReminders;
+
+    if (!bypassFreeLimit &&
+        reminder.isActive &&
+        !existsActive &&
+        !canAddForTarget) {
       throw const FreeMaintenanceLimitException(
         maxFreeReminders: freeMaxActiveReminders,
       );
     }
 
-    final normalized = reminder.copyWith(title: cleanTitle);
+    final normalized = reminder.copyWith(
+      motorcycleId: targetMotoId,
+      title: cleanTitle,
+      updatedAt: reminder.updatedAt ?? _clock().toUtc(),
+    );
     await _repository.save(normalized);
     _reminders = List.unmodifiable(await _repository.loadAll());
     _safeNotifyListeners();
   }
 
-  /// Crea y guarda en 1 toque una de las plantillas rápidas comunes respetando [motoProfile].
+  /// Fusiona un recordatorio descargado desde Cloud Sync respetando el `motorcycleId`
+  /// original y resolución LWW por `updatedAt` (nunca pisa cambios locales más nuevos).
+  Future<bool> mergeRemoteReminder(MaintenanceReminder remote) async {
+    if (_isDisposed || remote.id.trim().isEmpty) return false;
+    MaintenanceReminder? existing;
+    for (final item in _reminders) {
+      if (item.id == remote.id) {
+        existing = item;
+        break;
+      }
+    }
+
+    if (existing != null) {
+      final remoteAt = remote.updatedAt?.toUtc();
+      final localAt = existing.updatedAt?.toUtc();
+      if (localAt != null && (remoteAt == null || !remoteAt.isAfter(localAt))) {
+        return false;
+      }
+    }
+
+    await addReminder(remote, bypassFreeLimit: true);
+    return true;
+  }
+
+  /// Crea y guarda en 1 toque una de las plantillas rápidas comunes respetando [motoProfile]
+  /// y asociándola explícitamente a [activeMotorcycleId].
   Future<MaintenanceReminder> addTemplate(MaintenanceTemplate template) async {
     final odo = currentEstimatedOdometerKm;
     final now = _clock();
+    final motoId = activeMotorcycleId;
     final id = 'maint_${template.name}_${now.millisecondsSinceEpoch}';
 
     final MaintenanceReminder reminder;
@@ -325,6 +424,7 @@ class MaintenanceService extends ChangeNotifier {
         if (useFirstService) {
           reminder = MaintenanceReminder(
             id: id,
+            motorcycleId: motoId,
             title: _motoProfile.firstServiceKm == 500.0
                 ? template.title
                 : '1.ª revisión (${_motoProfile.firstServiceKm.toStringAsFixed(0)} km)',
@@ -335,11 +435,13 @@ class MaintenanceService extends ChangeNotifier {
             nextDueKm: _motoProfile.firstServiceKm,
             nextOverrideDueKm: _motoProfile.recurringServiceIntervalKm,
             recurringIntervalKm: _motoProfile.recurringServiceIntervalKm,
+            updatedAt: now.toUtc(),
           );
         } else {
           final recurring = _motoProfile.recurringServiceIntervalKm;
           reminder = MaintenanceReminder(
             id: id,
+            motorcycleId: motoId,
             title: _motoProfile.hasFirstService
                 ? 'Revisión periódica'
                 : 'Revisión general',
@@ -348,6 +450,7 @@ class MaintenanceService extends ChangeNotifier {
             lastServiceKm: odo,
             intervalKm: recurring,
             nextDueKm: odo + recurring,
+            updatedAt: now.toUtc(),
           );
         }
         break;
@@ -355,33 +458,43 @@ class MaintenanceService extends ChangeNotifier {
         final oilInterval = _motoProfile.recurringServiceIntervalKm;
         reminder = MaintenanceReminder(
           id: id,
+          motorcycleId: motoId,
           title: template.title,
           category: MaintenanceReminder.categoryOil,
           triggerType: MaintenanceReminder.triggerKm,
           lastServiceKm: odo,
           intervalKm: oilInterval,
           nextDueKm: odo + oilInterval,
+          updatedAt: now.toUtc(),
         );
         break;
       case MaintenanceTemplate.chainTension:
         final chainInterval = _motoProfile.chainIntervalKm;
         reminder = MaintenanceReminder(
           id: id,
+          motorcycleId: motoId,
           title: template.title,
           category: MaintenanceReminder.categoryChain,
           triggerType: MaintenanceReminder.triggerKm,
           lastServiceKm: odo,
           intervalKm: chainInterval,
           nextDueKm: odo + chainInterval,
+          notes:
+              'Revisar y lubricar cada ${chainInterval.toStringAsFixed(0)} km; tensionar solo si excede holgura.',
+          updatedAt: now.toUtc(),
         );
         break;
       case MaintenanceTemplate.soat:
         reminder = MaintenanceReminder(
           id: id,
+          motorcycleId: motoId,
           title: template.title,
           category: MaintenanceReminder.categoryDocs,
           triggerType: MaintenanceReminder.triggerDate,
+          purchaseDate: DateTime(now.year, now.month, now.day),
           nextDueDate: DateTime(now.year + 1, now.month, now.day),
+          plate: _motoProfile.plate,
+          updatedAt: now.toUtc(),
         );
         break;
     }
@@ -453,7 +566,13 @@ class MaintenanceService extends ChangeNotifier {
       intervalKm: updatedIntervalKm,
       nextDueKm: updatedNextKm,
       clearNextOverrideDueKm: clearOverride,
+      purchaseDate:
+          (current.usesDate &&
+              current.category == MaintenanceReminder.categoryDocs)
+          ? DateTime(effectiveDate.year, effectiveDate.month, effectiveDate.day)
+          : current.purchaseDate,
       nextDueDate: updatedNextDate,
+      updatedAt: effectiveDate.toUtc(),
     );
 
     await _repository.save(updated);

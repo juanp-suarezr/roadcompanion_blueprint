@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 
 import '../../../entitlements/domain/services/entitlement_service.dart';
+import '../../../maintenance/domain/entities/moto_profile.dart';
 import '../../infrastructure/repositories/shared_preferences_fuel_log_repository.dart';
 import '../entities/fuel_log.dart';
 import '../repositories/fuel_log_repository.dart';
@@ -50,8 +51,10 @@ class FuelTrackerService extends ChangeNotifier {
 
   final FuelLogRepository _repository;
   final EntitlementService _entitlementService;
+  final DateTime Function() _clock;
 
   List<FuelLog> _logs = const [];
+  String? _activeMotorcycleId;
   bool _initialized = false;
   bool _isDisposed = false;
 
@@ -60,29 +63,76 @@ class FuelTrackerService extends ChangeNotifier {
     required EntitlementService entitlementService,
     DateTime Function()? clock,
   }) : _repository = repository,
-       _entitlementService = entitlementService {
+       _entitlementService = entitlementService,
+       _clock = clock ?? DateTime.now {
     _entitlementService.addListener(_onEntitlementChanged);
   }
 
   bool get isInitialized => _initialized;
   EntitlementService get entitlementService => _entitlementService;
+  String? get activeMotorcycleId => _activeMotorcycleId;
 
-  /// Todos los registros almacenados (ordenados del más reciente al más antiguo).
-  List<FuelLog> get allLogs => List<FuelLog>.unmodifiable(_logs);
+  /// Define la motocicleta activa para filtrar tanqueadas y cálculos por moto.
+  void setActiveMotorcycleId(String? motorcycleId) {
+    final normalized = motorcycleId?.trim();
+    final next = (normalized != null && normalized.isNotEmpty)
+        ? normalized
+        : null;
+    if (_activeMotorcycleId == next) return;
+    _activeMotorcycleId = next;
+    _safeNotifyListeners();
+  }
 
-  /// Cantidad total de registros guardados.
-  int get totalLogsCount => _logs.length;
+  bool _belongsToActiveMoto(FuelLog log) {
+    final activeId = _activeMotorcycleId;
+    if (activeId == null) return true;
+    final logMotoId = log.motorcycleId?.trim();
+    if (logMotoId == null || logMotoId.isEmpty) {
+      return activeId == MotoProfile.defaultPrimaryId;
+    }
+    return logMotoId == activeId;
+  }
 
-  /// Último odómetro registrado o `null` si no hay tanqueadas.
-  double? get latestOdometerKm =>
-      _logs.isNotEmpty ? _logs.first.odometerKm : null;
+  /// Todos los registros almacenados de TODAS las motos del garaje (para Cloud Sync).
+  List<FuelLog> get allLogsForSync => List<FuelLog>.unmodifiable(_logs);
+
+  /// Registros filtrados por la motocicleta activa (o todos si no hay filtro activo).
+  List<FuelLog> get allLogs =>
+      List<FuelLog>.unmodifiable(_logs.where(_belongsToActiveMoto));
+
+  /// Registros filtrados explícitamente para una motocicleta específica.
+  List<FuelLog> logsForMotorcycle(String motorcycleId) {
+    final target = motorcycleId.trim();
+    return List<FuelLog>.unmodifiable(
+      _logs.where((log) {
+        final logMotoId = log.motorcycleId?.trim();
+        if (logMotoId == null || logMotoId.isEmpty) {
+          return target == MotoProfile.defaultPrimaryId;
+        }
+        return logMotoId == target;
+      }),
+    );
+  }
+
+  /// Cantidad total de registros guardados para la motocicleta activa.
+  int get totalLogsCount => allLogs.length;
+
+  /// Último odómetro registrado (> 0) de la motocicleta activa, o `null` si no existe.
+  double? get latestOdometerKm => _latestOdometerFor(_activeMotorcycleId);
+
+  double? _latestOdometerFor(String? motorcycleId) {
+    final list = motorcycleId == null ? _logs : logsForMotorcycle(motorcycleId);
+    for (final log in list) {
+      if (log.odometerKm > 0) return log.odometerKm;
+    }
+    return null;
+  }
 
   /// El historial básico de tanqueadas es ilimitado para todos los planes (Gratis y Pro).
   bool get hasUnlimitedHistory => true;
 
-  /// Historial visible de tanqueadas ordenado del más reciente al más antiguo
-  /// (sin límite artificial en plan Gratis).
-  List<FuelLog> get visibleLogs => List<FuelLog>.unmodifiable(_logs);
+  /// Historial visible de tanqueadas de la motocicleta activa ordenado del más reciente al más antiguo.
+  List<FuelLog> get visibleLogs => allLogs;
 
   /// Cantidad de registros ocultos (siempre 0 al ofrecer tanqueos ilimitados en Gratis y Pro).
   int get hiddenLogsCount => 0;
@@ -93,10 +143,11 @@ class FuelTrackerService extends ChangeNotifier {
   /// Retorna `null` si el registro más reciente es parcial, si no existen dos tanqueos
   /// completos o si el delta de odómetro es `<= 0`.
   FuelConsumptionSummary? get latestConsumption {
-    if (_logs.length < 2) return null;
+    final scopedLogs = allLogs;
+    if (scopedLogs.length < 2) return null;
 
-    final latest = _logs.first;
-    if (!latest.isFullTank || latest.volumeAmount <= 0) {
+    final latest = scopedLogs.first;
+    if (!latest.isFullTank || latest.volumeAmount <= 0 || latest.odometerKm <= 0) {
       return null;
     }
 
@@ -106,12 +157,13 @@ class FuelTrackerService extends ChangeNotifier {
     double accumulatedVolume = latest.volumeAmount;
     FuelLog? previousFull;
 
-    for (int i = 1; i < _logs.length; i++) {
-      final candidate = _logs[i];
-      if (candidate.isFullTank) {
+    for (int i = 1; i < scopedLogs.length; i++) {
+      final candidate = scopedLogs[i];
+      if (candidate.isFullTank && candidate.odometerKm > 0) {
         previousFull = candidate;
         break;
       }
+      if (candidate.volumeAmount <= 0) continue;
       // Acumular eventuales recargas parciales intermedias convertidas a la unidad objetivo
       accumulatedVolume += _convertVolume(
         candidate.volumeAmount,
@@ -162,11 +214,11 @@ class FuelTrackerService extends ChangeNotifier {
         'El odómetro debe ser un número válido mayor o igual a 0.',
       );
     }
-    if (!log.volumeAmount.isFinite || log.volumeAmount <= 0) {
+    if (!log.volumeAmount.isFinite || log.volumeAmount < 0) {
       throw ArgumentError.value(
         log.volumeAmount,
         'volumeAmount',
-        'El volumen debe ser mayor a 0.',
+        'El volumen debe ser un número válido mayor o igual a 0.',
       );
     }
     if (!log.totalCost.isFinite || log.totalCost < 0) {
@@ -177,11 +229,16 @@ class FuelTrackerService extends ChangeNotifier {
       );
     }
 
-    if (_logs.isNotEmpty &&
+    final targetMotoId = log.motorcycleId?.trim().isNotEmpty == true
+        ? log.motorcycleId!.trim()
+        : _activeMotorcycleId;
+    final previousOdo = _latestOdometerFor(targetMotoId);
+    if (log.odometerKm > 0 &&
+        previousOdo != null &&
         !allowOdometerReset &&
-        log.odometerKm < _logs.first.odometerKm) {
+        log.odometerKm < previousOdo) {
       throw OdometerRegressionException(
-        previousOdometerKm: _logs.first.odometerKm,
+        previousOdometerKm: previousOdo,
         attemptedOdometerKm: log.odometerKm,
       );
     }
@@ -190,11 +247,13 @@ class FuelTrackerService extends ChangeNotifier {
         ? FuelLog.unitLiters
         : FuelLog.unitGallons;
     final cleanLog = log.copyWith(
+      motorcycleId: targetMotoId,
       volumeUnit: normalizedUnit,
       stationName: log.stationName?.trim().isEmpty == true
           ? null
           : log.stationName?.trim(),
       notes: log.notes?.trim().isEmpty == true ? null : log.notes?.trim(),
+      updatedAt: log.updatedAt ?? _clock().toUtc(),
     );
 
     await _repository.add(cleanLog);
@@ -204,6 +263,28 @@ class FuelTrackerService extends ChangeNotifier {
       ..sort((a, b) => b.timestamp.compareTo(a.timestamp));
     _logs = List<FuelLog>.unmodifiable(updated);
     _safeNotifyListeners();
+  }
+
+  /// Fusiona una tanqueada descargada desde Cloud Sync (acepta tanqueadas rápidas
+  /// con odómetro/volumen en 0 y respeta `motorcycleId` y LWW `updatedAt`).
+  Future<bool> mergeRemoteLog(FuelLog remote) async {
+    if (_isDisposed || remote.id.trim().isEmpty) return false;
+    FuelLog? existing;
+    for (final item in _logs) {
+      if (item.id == remote.id) {
+        existing = item;
+        break;
+      }
+    }
+    if (existing != null) {
+      final remoteAt = remote.updatedAt?.toUtc();
+      final localAt = existing.updatedAt?.toUtc();
+      if (localAt != null && (remoteAt == null || !remoteAt.isAfter(localAt))) {
+        return false;
+      }
+    }
+    await addLog(remote, allowOdometerReset: true);
+    return true;
   }
 
   /// Elimina una tanqueada por [id].

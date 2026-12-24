@@ -7,6 +7,7 @@ class FuelLog {
   static const Object _unset = Object();
 
   final String id;
+  final String? motorcycleId;
   final DateTime timestamp;
   final double odometerKm;
   final double volumeAmount;
@@ -18,9 +19,11 @@ class FuelLog {
   final bool isFullTank;
   final String? stationName;
   final String? notes;
+  final DateTime? updatedAt;
 
   const FuelLog({
     required this.id,
+    this.motorcycleId,
     required this.timestamp,
     required this.odometerKm,
     required this.volumeAmount,
@@ -30,6 +33,7 @@ class FuelLog {
     this.isFullTank = true,
     this.stationName,
     this.notes,
+    this.updatedAt,
   });
 
   /// Precio unitario aproximado por galón o litro.
@@ -37,6 +41,7 @@ class FuelLog {
 
   FuelLog copyWith({
     String? id,
+    Object? motorcycleId = _unset,
     DateTime? timestamp,
     double? odometerKm,
     double? volumeAmount,
@@ -46,9 +51,13 @@ class FuelLog {
     bool? isFullTank,
     Object? stationName = _unset,
     Object? notes = _unset,
+    Object? updatedAt = _unset,
   }) {
     return FuelLog(
       id: id ?? this.id,
+      motorcycleId: identical(motorcycleId, _unset)
+          ? this.motorcycleId
+          : motorcycleId as String?,
       timestamp: timestamp ?? this.timestamp,
       odometerKm: odometerKm ?? this.odometerKm,
       volumeAmount: volumeAmount ?? this.volumeAmount,
@@ -60,12 +69,17 @@ class FuelLog {
           ? this.stationName
           : stationName as String?,
       notes: identical(notes, _unset) ? this.notes : notes as String?,
+      updatedAt: identical(updatedAt, _unset)
+          ? this.updatedAt
+          : updatedAt as DateTime?,
     );
   }
 
   Map<String, dynamic> toJson() {
     return {
       'id': id,
+      if (motorcycleId != null && motorcycleId!.trim().isNotEmpty)
+        'motorcycleId': motorcycleId!.trim(),
       'timestamp': timestamp.toIso8601String(),
       'odometerKm': odometerKm,
       'volumeAmount': volumeAmount,
@@ -75,32 +89,59 @@ class FuelLog {
       'isFullTank': isFullTank,
       'stationName': stationName,
       'notes': notes,
+      if (updatedAt != null) 'updatedAt': updatedAt!.toUtc().toIso8601String(),
     };
   }
 
   factory FuelLog.fromJson(Map<String, dynamic> json) {
-    final rawUnit = (json['volumeUnit'] as String? ?? unitGallons).trim();
+    final rawUnit =
+        ((json['volumeUnit'] ?? json['volume_unit']) as String? ?? unitGallons)
+            .trim();
     final normalizedUnit = rawUnit.toUpperCase() == 'L'
         ? unitLiters
         : unitGallons;
     final rawCurrency = (json['currency'] as String? ?? defaultCurrency).trim();
-    final rawTimestamp = json['timestamp'] as String?;
+    final rawTimestamp =
+        (json['timestamp'] ?? json['logged_at']) as String?;
     final parsedTimestamp = rawTimestamp != null
         ? DateTime.tryParse(rawTimestamp) ??
               DateTime.fromMillisecondsSinceEpoch(0)
         : DateTime.fromMillisecondsSinceEpoch(0);
+    final rawMotoId =
+        (json['motorcycleId'] ??
+                json['motorcycle_local_uuid'] ??
+                json['motorcycle_id'])
+            ?.toString()
+            .trim();
+    final rawUpdated =
+        (json['updatedAt'] ?? json['client_updated_at'] ?? json['updated_at'])
+            as String?;
 
     return FuelLog(
-      id: (json['id'] as String? ?? '').trim(),
+      id: (json['id'] ?? json['local_uuid'] ?? '').toString().trim(),
+      motorcycleId: (rawMotoId != null && rawMotoId.isNotEmpty)
+          ? rawMotoId
+          : null,
       timestamp: parsedTimestamp,
-      odometerKm: (json['odometerKm'] as num?)?.toDouble() ?? 0.0,
-      volumeAmount: (json['volumeAmount'] as num?)?.toDouble() ?? 0.0,
+      odometerKm:
+          ((json['odometerKm'] ?? json['odometer_km']) as num?)?.toDouble() ??
+          0.0,
+      volumeAmount:
+          ((json['volumeAmount'] ?? json['volume_amount'] ?? json['volume'])
+                  as num?)
+              ?.toDouble() ??
+          0.0,
       volumeUnit: normalizedUnit,
-      totalCost: (json['totalCost'] as num?)?.toDouble() ?? 0.0,
+      totalCost:
+          ((json['totalCost'] ?? json['total_cost']) as num?)?.toDouble() ??
+          0.0,
       currency: rawCurrency.isNotEmpty ? rawCurrency : defaultCurrency,
-      isFullTank: json['isFullTank'] as bool? ?? true,
-      stationName: (json['stationName'] as String?)?.trim(),
+      isFullTank: (json['isFullTank'] ?? json['is_full_tank']) as bool? ?? true,
+      stationName: ((json['stationName'] ?? json['station_name']) as String?)
+          ?.trim(),
       notes: (json['notes'] as String?)?.trim(),
+      updatedAt:
+          rawUpdated != null ? DateTime.tryParse(rawUpdated)?.toUtc() : null,
     );
   }
 
@@ -109,6 +150,7 @@ class FuelLog {
     if (identical(this, other)) return true;
     return other is FuelLog &&
         other.id == id &&
+        other.motorcycleId == motorcycleId &&
         other.timestamp.isAtSameMomentAs(timestamp) &&
         other.odometerKm == odometerKm &&
         other.volumeAmount == volumeAmount &&
@@ -117,12 +159,14 @@ class FuelLog {
         other.currency == currency &&
         other.isFullTank == isFullTank &&
         other.stationName == stationName &&
-        other.notes == notes;
+        other.notes == notes &&
+        other.updatedAt == updatedAt;
   }
 
   @override
   int get hashCode => Object.hash(
     id,
+    motorcycleId,
     timestamp.millisecondsSinceEpoch,
     odometerKm,
     volumeAmount,
@@ -132,6 +176,7 @@ class FuelLog {
     isFullTank,
     stationName,
     notes,
+    updatedAt,
   );
 
   @override

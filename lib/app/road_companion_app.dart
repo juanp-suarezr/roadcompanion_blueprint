@@ -7,6 +7,8 @@ import '../core/network/auth_service.dart';
 import '../core/network/sync_service.dart';
 import '../features/entitlements/domain/entities/feature_key.dart';
 import '../features/entitlements/domain/services/entitlement_service.dart';
+import '../features/fuel_tracker/domain/services/fuel_analytics_service.dart';
+import '../features/fuel_tracker/domain/services/fuel_tracker_service.dart';
 import '../features/fuel_tracker/domain/services/trip_distance_tracker.dart';
 import '../features/home/presentation/home_screen.dart';
 import '../features/maintenance/domain/services/maintenance_service.dart';
@@ -70,6 +72,21 @@ class _RoadCompanionAppState extends State<RoadCompanionApp> {
       _syncAutoReconnectEntitlement();
       _onTripperConnectionUpdated();
       await TripDistanceTracker.instance.initialize();
+      await FuelTrackerService.instance.initialize();
+      FuelTrackerService.instance.setActiveMotorcycleId(
+        widget.settings.activeMotorcycleId,
+      );
+      await FuelAnalyticsService.instance.initialize();
+      await FuelAnalyticsService.instance.seedOdometerFromMotoIfEmpty(
+        widget.settings.activeMotorcycle.odometerKm,
+      );
+      await MaintenanceService.instance.initialize();
+      if (MaintenanceService.instance.motoProfile !=
+          widget.settings.activeMotorcycle) {
+        await MaintenanceService.instance.updateMotoProfile(
+          widget.settings.activeMotorcycle,
+        );
+      }
       unawaited(AuthService.instance.initialize());
       unawaited(SyncService.instance.initialize());
     } catch (_) {
@@ -109,6 +126,7 @@ class _RoadCompanionAppState extends State<RoadCompanionApp> {
       if (MaintenanceService.instance.isInitialized) {
         await MaintenanceService.instance.updateMotoProfile(matched);
       }
+      FuelTrackerService.instance.setActiveMotorcycleId(matched.id);
     } catch (_) {}
   }
 

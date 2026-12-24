@@ -40,6 +40,11 @@ class MotoProfile {
   static const Object _unset = Object();
   static const String defaultPrimaryId = 'moto_primary';
 
+  /// Patrón oficial colombiano de placa para moto (`ABC12D`) o vehículo (`ABC123`).
+  static final RegExp platePattern = RegExp(
+    r'^(?:[A-Z]{3}[0-9]{2}[A-Z]|[A-Z]{3}[0-9]{3})$',
+  );
+
   final String id;
   final String? nickname;
   final MotoBrandPreset brandPreset;
@@ -47,7 +52,10 @@ class MotoProfile {
   final String modelName;
   final String? color;
   final int? modelYear;
+  final String? plate;
   final String? tripperMacAddress;
+  final double? odometerKm;
+  final DateTime? updatedAt;
   final bool hasFirstService;
   final double firstServiceKm;
   final double recurringServiceIntervalKm;
@@ -61,7 +69,10 @@ class MotoProfile {
     required this.modelName,
     this.color,
     this.modelYear,
+    this.plate,
     this.tripperMacAddress,
+    this.odometerKm,
+    this.updatedAt,
     required this.hasFirstService,
     required this.firstServiceKm,
     required this.recurringServiceIntervalKm,
@@ -71,6 +82,20 @@ class MotoProfile {
            (brandPreset == MotoBrandPreset.royalEnfield
                ? 'Royal Enfield'
                : 'Otra moto');
+
+  /// Normaliza una placa eliminando espacios/guiones y pasando a mayúsculas.
+  static String? normalizePlate(String? raw) {
+    if (raw == null) return null;
+    final clean = raw.trim().replaceAll(RegExp(r'[\s-]+'), '').toUpperCase();
+    return clean.isEmpty ? null : clean;
+  }
+
+  /// Valida el formato de placa (`^[A-Z]{3}[0-9]{2}[A-Z]$` o `^[A-Z]{3}[0-9]{3}$`).
+  static bool isValidPlate(String? raw) {
+    final normalized = normalizePlate(raw);
+    if (normalized == null) return false;
+    return platePattern.hasMatch(normalized);
+  }
 
   /// Normaliza una dirección MAC Bluetooth a mayúsculas (`AA:BB:CC:DD:EE:FF`).
   static String? normalizeMac(String? raw) {
@@ -105,6 +130,7 @@ class MotoProfile {
     String modelName = 'Meteor 350',
     String? color,
     int? modelYear,
+    String? plate,
     String? tripperMacAddress,
   }) {
     return MotoProfile(
@@ -115,6 +141,7 @@ class MotoProfile {
       modelName: modelName,
       color: color,
       modelYear: modelYear,
+      plate: normalizePlate(plate),
       tripperMacAddress: normalizeMac(tripperMacAddress),
       hasFirstService: true,
       firstServiceKm: 500.0,
@@ -131,6 +158,7 @@ class MotoProfile {
     String modelName = 'Mi motocicleta',
     String? color,
     int? modelYear,
+    String? plate,
     String? tripperMacAddress,
   }) {
     return MotoProfile(
@@ -141,6 +169,7 @@ class MotoProfile {
       modelName: modelName,
       color: color,
       modelYear: modelYear,
+      plate: normalizePlate(plate),
       tripperMacAddress: normalizeMac(tripperMacAddress),
       hasFirstService: false,
       firstServiceKm: 500.0,
@@ -157,7 +186,10 @@ class MotoProfile {
     String? modelName,
     Object? color = _unset,
     Object? modelYear = _unset,
+    Object? plate = _unset,
     Object? tripperMacAddress = _unset,
+    Object? odometerKm = _unset,
+    Object? updatedAt = _unset,
     bool? hasFirstService,
     double? firstServiceKm,
     double? recurringServiceIntervalKm,
@@ -166,6 +198,9 @@ class MotoProfile {
     final nextNick = identical(nickname, _unset)
         ? this.nickname
         : nickname as String?;
+    final nextPlate = identical(plate, _unset)
+        ? this.plate
+        : normalizePlate(plate as String?);
     final nextMac = identical(tripperMacAddress, _unset)
         ? this.tripperMacAddress
         : normalizeMac(tripperMacAddress as String?);
@@ -181,7 +216,14 @@ class MotoProfile {
       modelYear: identical(modelYear, _unset)
           ? this.modelYear
           : modelYear as int?,
+      plate: nextPlate,
       tripperMacAddress: nextMac,
+      odometerKm: identical(odometerKm, _unset)
+          ? this.odometerKm
+          : odometerKm as double?,
+      updatedAt: identical(updatedAt, _unset)
+          ? this.updatedAt
+          : updatedAt as DateTime?,
       hasFirstService: hasFirstService ?? this.hasFirstService,
       firstServiceKm: firstServiceKm ?? this.firstServiceKm,
       recurringServiceIntervalKm:
@@ -199,8 +241,13 @@ class MotoProfile {
     'modelName': modelName,
     if (color != null && color!.trim().isNotEmpty) 'color': color!.trim(),
     if (modelYear != null) 'modelYear': modelYear,
+    if (plate != null && plate!.trim().isNotEmpty)
+      'plate': normalizePlate(plate),
     if (tripperMacAddress != null && tripperMacAddress!.trim().isNotEmpty)
       'tripperMacAddress': normalizeMac(tripperMacAddress),
+    if (odometerKm != null && odometerKm!.isFinite && odometerKm! >= 0)
+      'odometerKm': odometerKm,
+    if (updatedAt != null) 'updatedAt': updatedAt!.toUtc().toIso8601String(),
     'hasFirstService': hasFirstService,
     'firstServiceKm': firstServiceKm,
     'recurringServiceIntervalKm': recurringServiceIntervalKm,
@@ -219,12 +266,23 @@ class MotoProfile {
     final rawBrand = (json['brand'] as String?)?.trim();
     final rawModel = (json['modelName'] as String?)?.trim();
     final rawColor = (json['color'] as String?)?.trim();
+    final rawPlate = (json['plate'] ?? json['license_plate']) as String?;
     final rawMac =
         (json['tripperMacAddress'] ?? json['tripper_mac_address']) as String?;
     final rawYear = json['modelYear'] ?? json['model_year'];
     final parsedYear = rawYear is num
         ? rawYear.toInt()
         : (rawYear is String ? int.tryParse(rawYear.trim()) : null);
+    final rawOdo = json['odometerKm'] ?? json['odometer_km'];
+    final parsedOdo = rawOdo is num
+        ? rawOdo.toDouble()
+        : (rawOdo is String ? double.tryParse(rawOdo.trim()) : null);
+    final rawUpdatedAt =
+        (json['updatedAt'] ?? json['updated_at'] ?? json['client_updated_at'])
+            as String?;
+    final parsedUpdatedAt = rawUpdatedAt != null
+        ? DateTime.tryParse(rawUpdatedAt.trim())
+        : null;
 
     return MotoProfile(
       id: (rawId != null && rawId.isNotEmpty) ? rawId : defaultPrimaryId,
@@ -242,7 +300,12 @@ class MotoProfile {
       modelYear: (parsedYear != null && parsedYear >= 1950 && parsedYear <= 2100)
           ? parsedYear
           : null,
+      plate: normalizePlate(rawPlate),
       tripperMacAddress: normalizeMac(rawMac),
+      odometerKm: (parsedOdo != null && parsedOdo.isFinite && parsedOdo >= 0)
+          ? parsedOdo
+          : null,
+      updatedAt: parsedUpdatedAt,
       hasFirstService:
           json['hasFirstService'] as bool? ?? defaults.hasFirstService,
       firstServiceKm:
@@ -268,7 +331,10 @@ class MotoProfile {
         other.modelName == modelName &&
         other.color == color &&
         other.modelYear == modelYear &&
+        other.plate == plate &&
         other.tripperMacAddress == tripperMacAddress &&
+        other.odometerKm == odometerKm &&
+        other.updatedAt == updatedAt &&
         other.hasFirstService == hasFirstService &&
         other.firstServiceKm == firstServiceKm &&
         other.recurringServiceIntervalKm == recurringServiceIntervalKm &&
@@ -284,7 +350,10 @@ class MotoProfile {
     modelName,
     color,
     modelYear,
+    plate,
     tripperMacAddress,
+    odometerKm,
+    updatedAt,
     hasFirstService,
     firstServiceKm,
     recurringServiceIntervalKm,
