@@ -102,6 +102,10 @@ class RemoteSubscriptionStatus {
   final String provider;
   final String? productId;
   final DateTime? expiresAt;
+  final DateTime? trialStartedAt;
+  final DateTime? trialExpiresAt;
+  final int trialTripsUsed;
+  final int trialTripsLimit;
   final Map<String, bool> featureOverrides;
   final bool? explicitIsPro;
 
@@ -111,6 +115,10 @@ class RemoteSubscriptionStatus {
     this.provider = 'offline_trial',
     this.productId,
     this.expiresAt,
+    this.trialStartedAt,
+    this.trialExpiresAt,
+    this.trialTripsUsed = 0,
+    this.trialTripsLimit = 7,
     this.featureOverrides = const {},
     this.explicitIsPro,
   });
@@ -127,6 +135,10 @@ class RemoteSubscriptionStatus {
     'provider': provider,
     'product_id': productId,
     'expires_at': expiresAt?.toUtc().toIso8601String(),
+    'trial_started_at': trialStartedAt?.toUtc().toIso8601String(),
+    'trial_expires_at': trialExpiresAt?.toUtc().toIso8601String(),
+    'trial_trips_used': trialTripsUsed,
+    'trial_trips_limit': trialTripsLimit,
     'is_pro': isPro,
     'feature_overrides': featureOverrides,
   };
@@ -148,6 +160,10 @@ class RemoteSubscriptionStatus {
       provider: (json['provider'] as String? ?? 'offline_trial').trim(),
       productId: json['product_id'] as String?,
       expiresAt: _parseIsoDate(json['expires_at']),
+      trialStartedAt: _parseIsoDate(json['trial_started_at']),
+      trialExpiresAt: _parseIsoDate(json['trial_expires_at']),
+      trialTripsUsed: (json['trial_trips_used'] as num?)?.toInt() ?? 0,
+      trialTripsLimit: (json['trial_trips_limit'] as num?)?.toInt() ?? 7,
       featureOverrides: Map<String, bool>.unmodifiable(overrides),
       explicitIsPro: json['is_pro'] is bool ? json['is_pro'] as bool : null,
     );
@@ -302,12 +318,14 @@ class SyncPullResponse {
   final bool ok;
   final DateTime? serverTimeUtc;
   final DateTime? since;
+  final RemoteSubscriptionStatus? subscription;
   final Map<String, List<Map<String, dynamic>>> data;
 
   const SyncPullResponse({
     required this.ok,
     this.serverTimeUtc,
     this.since,
+    this.subscription,
     this.data = const {},
   });
 
@@ -323,10 +341,17 @@ class SyncPullResponse {
         }
       }
     }
+    RemoteSubscriptionStatus? subscription;
+    if (json['subscription'] is Map) {
+      subscription = RemoteSubscriptionStatus.fromJson(
+        Map<String, dynamic>.from(json['subscription'] as Map),
+      );
+    }
     return SyncPullResponse(
       ok: json['ok'] == true,
       serverTimeUtc: _parseIsoDate(json['server_time_utc']),
       since: _parseIsoDate(json['since']),
+      subscription: subscription,
       data: Map<String, List<Map<String, dynamic>>>.unmodifiable(parsedData),
     );
   }
@@ -632,10 +657,18 @@ class MotorcycleBrand {
 /// Todos los métodos aplican timeouts cortos y capturan errores de red, TLS,
 /// timeout o formato JSON retornando `null` en lugar de propagar excepciones a la UI.
 class EstelaApiClient {
+  static const int _maxRecentErrors = 5;
+
   final http.Client _httpClient;
   final bool _ownsClient;
   final String baseUrl;
   final Duration timeout;
+
+  String? _lastErrorDetail;
+  int? _lastHttpStatusCode;
+  String? _lastEndpoint;
+  DateTime? _lastErrorAt;
+  final List<String> _recentErrors = <String>[];
 
   EstelaApiClient({
     http.Client? httpClient,
@@ -646,6 +679,53 @@ class EstelaApiClient {
        baseUrl = (baseUrl ?? ApiConfig.baseUrl).trim();
 
   String get hostDisplayName => ApiConfig.hostFromUrl(baseUrl);
+
+  /// Detalle técnico exacto del último error HTTP o de red (para diagnóstico).
+  String? get lastErrorDetail => _lastErrorDetail;
+
+  /// Último código HTTP recibido (o `null` si falló antes de recibir respuesta).
+  int? get lastHttpStatusCode => _lastHttpStatusCode;
+
+  /// Último endpoint invocado (ej. `POST /api/sync/push`).
+  String? get lastEndpoint => _lastEndpoint;
+
+  /// Marca temporal UTC del último error de red/HTTP.
+  DateTime? get lastErrorAt => _lastErrorAt;
+
+  /// Historial corto (hasta 5) de errores recientes de red/HTTP con timestamp UTC.
+  List<String> get recentErrors => List<String>.unmodifiable(_recentErrors);
+
+  /// Limpia todo el historial en memoria de errores HTTP/red registrados.
+  void clearErrorHistory() {
+    _lastErrorDetail = null;
+    _lastHttpStatusCode = null;
+    _lastEndpoint = null;
+    _lastErrorAt = null;
+    _recentErrors.clear();
+  }
+
+  void _recordError(String detail, {int? statusCode}) {
+    final now = DateTime.now().toUtc();
+    _lastHttpStatusCode = statusCode;
+    _lastErrorDetail = detail;
+    _lastErrorAt = now;
+    final stamp = now.toIso8601String();
+    _recentErrors.add('[$stamp] $detail');
+    if (_recentErrors.length > _maxRecentErrors) {
+      _recentErrors.removeAt(0);
+    }
+  }
+
+  void _clearLastError({int? statusCode}) {
+    _lastHttpStatusCode = statusCode;
+    _lastErrorDetail = null;
+  }
+
+  String _compactSnippet(String raw, {int maxChars = 240}) {
+    final singleLine = raw.replaceAll(RegExp(r'\s+'), ' ').trim();
+    if (singleLine.length <= maxChars) return singleLine;
+    return '${singleLine.substring(0, maxChars)}…';
+  }
 
   /// Verifica disponibilidad del servidor y conexión MySQL (`GET /api/health`).
   Future<HealthCheckResponse?> checkHealth() async {
@@ -904,6 +984,8 @@ class EstelaApiClient {
     Map<String, String>? queryParameters,
     String? bearerToken,
   }) async {
+    final endpoint = 'GET $path';
+    _lastEndpoint = endpoint;
     try {
       final uri = ApiConfig.endpoint(
         path,
@@ -913,8 +995,9 @@ class EstelaApiClient {
       final response = await _httpClient
           .get(uri, headers: _buildHeaders(bearerToken: bearerToken))
           .timeout(timeout);
-      return _decodeSuccessBody(response);
-    } catch (_) {
+      return _decodeSuccessBody(response, endpoint: endpoint);
+    } catch (e) {
+      _recordError('$endpoint -> ${e.runtimeType}: ${_compactSnippet(e.toString())}');
       return null;
     }
   }
@@ -924,6 +1007,8 @@ class EstelaApiClient {
     Map<String, dynamic> body, {
     String? bearerToken,
   }) async {
+    final endpoint = 'POST $path';
+    _lastEndpoint = endpoint;
     try {
       final uri = ApiConfig.endpoint(path, base: baseUrl);
       final response = await _httpClient
@@ -936,8 +1021,9 @@ class EstelaApiClient {
             body: jsonEncode(body),
           )
           .timeout(timeout);
-      return _decodeSuccessBody(response);
-    } catch (_) {
+      return _decodeSuccessBody(response, endpoint: endpoint);
+    } catch (e) {
+      _recordError('$endpoint -> ${e.runtimeType}: ${_compactSnippet(e.toString())}');
       return null;
     }
   }
@@ -956,25 +1042,60 @@ class EstelaApiClient {
     return headers;
   }
 
-  Map<String, dynamic>? _decodeSuccessBody(http.Response response) {
+  Map<String, dynamic>? _decodeSuccessBody(
+    http.Response response, {
+    required String endpoint,
+  }) {
+    final decodedBody = response.bodyBytes.isNotEmpty
+        ? utf8.decode(response.bodyBytes, allowMalformed: true)
+        : '';
     if (response.statusCode < 200 || response.statusCode >= 300) {
+      final snippet = _compactSnippet(decodedBody);
+      _recordError(
+        '$endpoint -> HTTP ${response.statusCode}${snippet.isNotEmpty ? ": $snippet" : ""}',
+        statusCode: response.statusCode,
+      );
       return null;
     }
-    if (response.bodyBytes.isEmpty) {
-      return null;
-    }
-    final decodedBody = utf8.decode(response.bodyBytes, allowMalformed: true);
     if (decodedBody.trim().isEmpty) {
+      _recordError(
+        '$endpoint -> HTTP ${response.statusCode} (cuerpo vacío)',
+        statusCode: response.statusCode,
+      );
       return null;
     }
-    final decoded = jsonDecode(decodedBody);
-    if (decoded is Map<String, dynamic>) {
-      return decoded;
+    try {
+      final decoded = jsonDecode(decodedBody);
+      if (decoded is Map<String, dynamic>) {
+        if (decoded['ok'] == false) {
+          final err = _compactSnippet(
+            (decoded['error'] ?? decoded['message'] ?? decodedBody).toString(),
+          );
+          _recordError(
+            '$endpoint -> HTTP ${response.statusCode} ok=false: $err',
+            statusCode: response.statusCode,
+          );
+        } else {
+          _clearLastError(statusCode: response.statusCode);
+        }
+        return decoded;
+      }
+      if (decoded is Map) {
+        _clearLastError(statusCode: response.statusCode);
+        return Map<String, dynamic>.from(decoded);
+      }
+      _recordError(
+        '$endpoint -> HTTP ${response.statusCode} (JSON inesperado)',
+        statusCode: response.statusCode,
+      );
+      return null;
+    } catch (e) {
+      _recordError(
+        '$endpoint -> HTTP ${response.statusCode} JSON inválido (${e.runtimeType}): ${_compactSnippet(decodedBody, maxChars: 140)}',
+        statusCode: response.statusCode,
+      );
+      return null;
     }
-    if (decoded is Map) {
-      return Map<String, dynamic>.from(decoded);
-    }
-    return null;
   }
 
   void dispose() {

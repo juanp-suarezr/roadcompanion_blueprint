@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../../../core/network/sync_service.dart';
 import '../../../entitlements/domain/entities/feature_key.dart';
 import '../../../entitlements/domain/services/entitlement_service.dart';
 import '../../../fuel_tracker/domain/services/fuel_analytics_service.dart';
@@ -229,6 +230,15 @@ class MaintenanceService extends ChangeNotifier {
     _safeNotifyListeners();
   }
 
+  /// Recarga únicamente la lista de recordatorios desde el repositorio local sin
+  /// alterar `_motoProfile` (útil antes de construir el payload de Cloud Sync).
+  Future<void> reloadFromRepository() async {
+    if (_isDisposed) return;
+    _reminders = List.unmodifiable(await _repository.loadAll());
+    _initialized = true;
+    _safeNotifyListeners();
+  }
+
   /// Actualiza y persiste el [MotoProfile] del vehículo.
   Future<void> updateMotoProfile(MotoProfile profile) async {
     if (_isDisposed) return;
@@ -382,6 +392,9 @@ class MaintenanceService extends ChangeNotifier {
     await _repository.save(normalized);
     _reminders = List.unmodifiable(await _repository.loadAll());
     _safeNotifyListeners();
+    if (!bypassFreeLimit) {
+      SyncService.instance.scheduleAutoSync();
+    }
   }
 
   /// Fusiona un recordatorio descargado desde Cloud Sync respetando el `motorcycleId`
@@ -578,6 +591,7 @@ class MaintenanceService extends ChangeNotifier {
     await _repository.save(updated);
     _reminders = List.unmodifiable(await _repository.loadAll());
     _safeNotifyListeners();
+    SyncService.instance.scheduleAutoSync();
     return updated;
   }
 
@@ -587,6 +601,7 @@ class MaintenanceService extends ChangeNotifier {
     await _repository.delete(id);
     _reminders = List.unmodifiable(await _repository.loadAll());
     _safeNotifyListeners();
+    SyncService.instance.scheduleAutoSync();
   }
 
   void _onDependencyChanged() {

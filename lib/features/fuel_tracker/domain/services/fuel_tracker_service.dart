@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 
+import '../../../../core/network/sync_service.dart';
 import '../../../entitlements/domain/services/entitlement_service.dart';
 import '../../../maintenance/domain/entities/moto_profile.dart';
 import '../../infrastructure/repositories/shared_preferences_fuel_log_repository.dart';
@@ -201,11 +202,21 @@ class FuelTrackerService extends ChangeNotifier {
     _safeNotifyListeners();
   }
 
+  /// Recarga la lista de tanqueadas desde el repositorio local manteniendo
+  /// el filtro de motocicleta activa (útil antes de Cloud Sync).
+  Future<void> reloadFromRepository() async {
+    await initialize();
+  }
+
   /// Registra una nueva tanqueada validando integridad básica y regresión de odómetro.
   ///
   /// Si [log.odometerKm] es menor al registro más reciente, lanza [OdometerRegressionException]
   /// a menos que [allowOdometerReset] sea `true`.
-  Future<void> addLog(FuelLog log, {bool allowOdometerReset = false}) async {
+  Future<void> addLog(
+    FuelLog log, {
+    bool allowOdometerReset = false,
+    bool fromSync = false,
+  }) async {
     if (_isDisposed) return;
     if (!log.odometerKm.isFinite || log.odometerKm < 0) {
       throw ArgumentError.value(
@@ -263,6 +274,9 @@ class FuelTrackerService extends ChangeNotifier {
       ..sort((a, b) => b.timestamp.compareTo(a.timestamp));
     _logs = List<FuelLog>.unmodifiable(updated);
     _safeNotifyListeners();
+    if (!fromSync) {
+      SyncService.instance.scheduleAutoSync();
+    }
   }
 
   /// Fusiona una tanqueada descargada desde Cloud Sync (acepta tanqueadas rápidas
@@ -283,7 +297,7 @@ class FuelTrackerService extends ChangeNotifier {
         return false;
       }
     }
-    await addLog(remote, allowOdometerReset: true);
+    await addLog(remote, allowOdometerReset: true, fromSync: true);
     return true;
   }
 
@@ -294,6 +308,7 @@ class FuelTrackerService extends ChangeNotifier {
     final updated = _logs.where((item) => item.id != id).toList();
     _logs = List<FuelLog>.unmodifiable(updated);
     _safeNotifyListeners();
+    SyncService.instance.scheduleAutoSync();
   }
 
   double _convertVolume(

@@ -34,13 +34,15 @@ class RoadCompanionApp extends StatefulWidget {
 typedef REstelarApp = RoadCompanionApp;
 typedef EstelaApp = RoadCompanionApp;
 
-class _RoadCompanionAppState extends State<RoadCompanionApp> {
+class _RoadCompanionAppState extends State<RoadCompanionApp>
+    with WidgetsBindingObserver {
   late final ImportedRouteState _routeState;
   String? _lastAutoSelectedTripperMac;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _routeState = widget.routeState ?? ImportedRouteState();
     try {
       NavigationInstructionBridge.instance.start();
@@ -48,6 +50,7 @@ class _RoadCompanionAppState extends State<RoadCompanionApp> {
       // Tolerar ausencia de canal nativo o fallos no fatales al iniciar el puente global
     }
     try {
+      SyncService.instance.configureAutoSync(settings: widget.settings);
       TripDistanceTracker.instance.setActiveMotorcycleProvider(() {
         final active = widget.settings.activeMotorcycle;
         return ActiveMotorcycleSnapshot(
@@ -62,6 +65,13 @@ class _RoadCompanionAppState extends State<RoadCompanionApp> {
       unawaited(_initializeEntitlementsAndReconnection());
     } catch (_) {
       // Tolerar fallos no fatales al cargar entitlements y dispositivos emparejados
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      unawaited(SyncService.instance.triggerSyncIfStale());
     }
   }
 
@@ -87,8 +97,9 @@ class _RoadCompanionAppState extends State<RoadCompanionApp> {
           widget.settings.activeMotorcycle,
         );
       }
-      unawaited(AuthService.instance.initialize());
-      unawaited(SyncService.instance.initialize());
+      await AuthService.instance.initialize();
+      await SyncService.instance.initialize();
+      unawaited(SyncService.instance.triggerSyncIfStale());
     } catch (_) {
       // Tolerar entornos de prueba sin almacenamiento o plataforma nativa
     }
@@ -139,7 +150,9 @@ class _RoadCompanionAppState extends State<RoadCompanionApp> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     try {
+      SyncService.instance.clearAutoSyncConfiguration();
       EntitlementService.instance.removeListener(_syncAutoReconnectEntitlement);
       TripperReconnectionCoordinator.instance.removeListener(
         _onTripperConnectionUpdated,

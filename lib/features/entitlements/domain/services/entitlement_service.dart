@@ -1,5 +1,7 @@
 import 'package:flutter/foundation.dart';
 
+import '../../../../core/network/estela_api_client.dart';
+import '../../../../core/network/sync_service.dart';
 import '../../infrastructure/repositories/shared_preferences_entitlement_repository.dart';
 import '../entities/entitlement_snapshot.dart';
 import '../entities/feature_key.dart';
@@ -150,6 +152,7 @@ class EntitlementService extends ChangeNotifier {
 
     await _repository.save(_snapshot);
     _safeNotifyListeners();
+    SyncService.instance.scheduleAutoSync();
     return true;
   }
 
@@ -261,6 +264,72 @@ class EntitlementService extends ChangeNotifier {
     _snapshot = _snapshot.copyWith(featureOverrides: updated);
     await _repository.save(_snapshot);
     _safeNotifyListeners();
+  }
+
+  /// Aplica el estado de suscripción / prueba gratis de 7 días recibido desde la nube
+  /// sin degradar nunca un plan Pro/Plus local ni re-extender un trial expirado.
+  Future<bool> applyRemoteSubscription(RemoteSubscriptionStatus remote) async {
+    if (_isDisposed) return false;
+    final now = _clock();
+    final plan = remote.plan.trim().toLowerCase();
+    final isActive = remote.status.trim().toLowerCase() == 'active';
+
+    if (isActive && plan == 'plus') {
+      if (_snapshot.tier != UserTier.plus) {
+        await grantPlus(syncedAt: now);
+        return true;
+      }
+      return false;
+    }
+
+    if (isActive && plan == 'pro') {
+      if (_snapshot.tier != UserTier.pro && _snapshot.tier != UserTier.plus) {
+        await grantPro(syncedAt: now);
+        return true;
+      }
+      return false;
+    }
+
+    if (plan == 'trial' || remote.trialStartedAt != null) {
+      if (_snapshot.tier == UserTier.pro || _snapshot.tier == UserTier.plus) {
+        return false;
+      }
+      final remoteStart = remote.trialStartedAt?.toLocal();
+      final remoteEnd = (remote.trialExpiresAt ?? remote.expiresAt)?.toLocal();
+      if (remoteStart == null && remoteEnd == null) return false;
+
+      final mergedStart = _snapshot.trialStartedAt ?? remoteStart;
+      final mergedEnd = _snapshot.trialExpiresAt ?? remoteEnd;
+      final mergedTripsUsed = remote.trialTripsUsed > _snapshot.trialTripsUsed
+          ? remote.trialTripsUsed
+          : _snapshot.trialTripsUsed;
+      final mergedTripsLimit = remote.trialTripsLimit > 0
+          ? remote.trialTripsLimit
+          : _snapshot.trialTripsLimit;
+
+      var candidate = _snapshot.copyWith(
+        tier: (isActive && plan == 'trial') ? UserTier.trial : _snapshot.tier,
+        trialStartedAt: mergedStart,
+        trialExpiresAt: mergedEnd,
+        trialTripsUsed: mergedTripsUsed,
+        trialTripsLimit: mergedTripsLimit,
+        lastBillingSyncAt: now,
+      );
+      final effectiveNow = _effectiveNowFor(candidate);
+      if (candidate.tier == UserTier.trial &&
+          _isTrialExpired(candidate, effectiveNow)) {
+        candidate = candidate.copyWith(tier: UserTier.free);
+      }
+
+      if (candidate != _snapshot) {
+        _snapshot = candidate;
+        await _repository.save(_snapshot);
+        _safeNotifyListeners();
+        return true;
+      }
+    }
+
+    return false;
   }
 
   /// Evalúa si el usuario tiene acceso a [key] según overrides explícitos y su tier vigente.

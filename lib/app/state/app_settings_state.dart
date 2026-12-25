@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 
+import '../../core/network/sync_service.dart';
 import '../../features/bridge/infrastructure/services/bridge_native_channel.dart';
 import '../../features/maintenance/domain/entities/moto_profile.dart';
 import '../../features/navigation/domain/services/navigation_source.dart';
@@ -177,6 +178,7 @@ class AppSettingsState extends ChangeNotifier {
 
     notifyListeners();
     await _persistGarageAndActive();
+    SyncService.instance.scheduleAutoSync();
     return created;
   }
 
@@ -196,6 +198,7 @@ class AppSettingsState extends ChangeNotifier {
     );
     notifyListeners();
     await _persistGarageAndActive();
+    SyncService.instance.scheduleAutoSync();
   }
 
   /// Elimina una motocicleta por `id`. Impide borrar la última moto del garaje.
@@ -211,6 +214,7 @@ class AppSettingsState extends ChangeNotifier {
 
     notifyListeners();
     await _persistGarageAndActive();
+    SyncService.instance.scheduleAutoSync();
     return true;
   }
 
@@ -222,6 +226,7 @@ class AppSettingsState extends ChangeNotifier {
     _activeMotorcycleId = id;
     notifyListeners();
     await _persistGarageAndActive();
+    SyncService.instance.scheduleAutoSync();
     return true;
   }
 
@@ -327,6 +332,7 @@ class AppSettingsState extends ChangeNotifier {
 
     notifyListeners();
     await _persistGarageAndActive();
+    SyncService.instance.scheduleAutoSync();
   }
 
   void _clearDuplicateMac(String normalizedMac, {required String exceptMotoId}) {

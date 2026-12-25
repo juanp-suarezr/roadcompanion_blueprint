@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 
+import '../../../../core/network/sync_service.dart';
 import '../../../../domain/entities/coordinates.dart';
 import '../../../entitlements/domain/entities/feature_key.dart';
 import '../../../entitlements/domain/services/entitlement_service.dart';
@@ -422,6 +423,7 @@ class TripDistanceTracker extends ChangeNotifier {
     if (_isDisposed) return updated;
     _sessions = await _repository.loadAll();
     if (!_isDisposed) notifyListeners();
+    SyncService.instance.scheduleAutoSync();
     return updated;
   }
 
@@ -431,6 +433,7 @@ class TripDistanceTracker extends ChangeNotifier {
     await _repository.delete(id);
     _sessions = await _repository.loadAll();
     if (!_isDisposed) notifyListeners();
+    SyncService.instance.scheduleAutoSync();
   }
 
   /// Promueve el tramo activo a modo [TripRecordingMode.guidedBridge] cuando
@@ -1013,6 +1016,7 @@ class TripDistanceTracker extends ChangeNotifier {
     if (!_isDisposed) {
       notifyListeners();
     }
+    SyncService.instance.scheduleAutoSync();
     return session;
   }
 

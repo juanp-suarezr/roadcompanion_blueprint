@@ -13,6 +13,7 @@ import 'package:road_companion/features/entitlements/domain/entities/entitlement
 import 'package:road_companion/features/entitlements/domain/entities/user_tier.dart';
 import 'package:road_companion/features/entitlements/domain/repositories/entitlement_repository.dart';
 import 'package:road_companion/features/entitlements/domain/services/entitlement_service.dart';
+import 'package:road_companion/features/entitlements/infrastructure/repositories/shared_preferences_entitlement_repository.dart';
 import 'package:road_companion/features/fuel_tracker/domain/entities/trip_session.dart';
 import 'package:road_companion/features/fuel_tracker/domain/repositories/trip_session_repository.dart';
 import 'package:road_companion/features/fuel_tracker/domain/services/fuel_analytics_service.dart';
@@ -560,6 +561,197 @@ void main() {
       expect(cleanMaint.remindersForMotorcycle(motoB.id).length, equals(2));
       expect(cleanFuel.logsForMotorcycle(motoA.id).single.totalCost, equals(28000.0));
       expect(cleanFuel.logsForMotorcycle(motoB.id).single.totalCost, equals(42000.0));
+    },
+  );
+
+  test(
+    'Trial Pro de 7 días persiste localmente, se envía en sync push, aparece en el resumen y se restaura en dispositivo limpio mediante pull',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+
+      final entRepo = SharedPreferencesEntitlementRepository(prefs: prefs);
+      final entitlement = EntitlementService(repository: entRepo);
+      await entitlement.initialize();
+      addTearDown(entitlement.dispose);
+
+      // Activar prueba gratis de 7 días
+      final started = await entitlement.startTrial();
+      expect(started, isTrue);
+      expect(entitlement.currentTier, equals(UserTier.trial));
+      expect(entitlement.isTrialActive, isTrue);
+      expect(entitlement.trialDaysRemaining, equals(7));
+
+      // Verificar persistencia local inmediata en SharedPreferences
+      final reloadedEnt = EntitlementService(
+        repository: SharedPreferencesEntitlementRepository(prefs: prefs),
+      );
+      await reloadedEnt.initialize();
+      addTearDown(reloadedEnt.dispose);
+      expect(reloadedEnt.currentTier, equals(UserTier.trial));
+      expect(reloadedEnt.isTrialActive, isTrue);
+      expect(reloadedEnt.snapshot.trialStartedAt, isNotNull);
+      expect(reloadedEnt.snapshot.trialExpiresAt, isNotNull);
+
+      final settings = AppSettingsState(await AppSettingsService.create());
+      final fuelService = FuelTrackerService(
+        repository: SharedPreferencesFuelLogRepository(prefs: prefs),
+        entitlementService: reloadedEnt,
+      );
+      await fuelService.initialize();
+      addTearDown(fuelService.dispose);
+
+      final maintService = MaintenanceService(
+        repository: SharedPreferencesMaintenanceRepository(prefs: prefs),
+        entitlementService: reloadedEnt,
+        prefs: prefs,
+      );
+      await maintService.initialize();
+      addTearDown(maintService.dispose);
+
+      final tripTracker = TripDistanceTracker(
+        repository: _InMemoryTripRepo(),
+        entitlementService: reloadedEnt,
+        locationProvider: _NoopLocationProvider(),
+      );
+      addTearDown(tripTracker.dispose);
+
+      final analytics = FuelAnalyticsService(
+        fuelTrackerService: fuelService,
+        tripDistanceTracker: tripTracker,
+        entitlementService: reloadedEnt,
+        prefs: prefs,
+      );
+      await analytics.initialize();
+      addTearDown(analytics.dispose);
+
+      Map<String, dynamic>? capturedPush;
+      final fakeClient = _FakeHttpClient((req) async {
+        if (req.url.path.endsWith('/api/sync/push')) {
+          capturedPush =
+              jsonDecode((req as http.Request).body) as Map<String, dynamic>;
+          return http.Response(
+            jsonEncode({
+              'ok': true,
+              'counts': {
+                'motorcycles': 1,
+                'trip_sessions': 0,
+                'fuel_logs': 0,
+                'maintenance_reminders': 0,
+                'subscription': 1,
+              },
+            }),
+            200,
+          );
+        }
+        return http.Response(
+          jsonEncode({
+            'ok': true,
+            'subscription': capturedPush?['subscription'],
+            'data': {
+              'motorcycles': [],
+              'odometer_anchors': [],
+              'fuel_logs': [],
+              'maintenance_reminders': [],
+              'trip_sessions': [],
+            },
+          }),
+          200,
+        );
+      });
+
+      final syncService = SyncService(
+        apiClient: EstelaApiClient(
+          baseUrl: 'https://restelar.glbmultienvios.com',
+          httpClient: fakeClient,
+        ),
+        deviceIdentityService: DeviceIdentityService(prefs: prefs),
+        prefs: prefs,
+      );
+      await syncService.initialize(fetchRemoteStatus: false);
+      addTearDown(syncService.dispose);
+
+      final res = await syncService.syncGarageAndTrips(
+        bearerToken: 'token_trial_sync',
+        settings: settings,
+        tripTracker: tripTracker,
+        analyticsService: analytics,
+        fuelTrackerService: fuelService,
+        maintenanceService: maintService,
+        entitlementService: reloadedEnt,
+      );
+
+      expect(res.ok, isTrue);
+      expect(res.pushedSubscription, isTrue);
+      expect(capturedPush?['subscription'], isA<Map<String, dynamic>>());
+      final subPayload = capturedPush!['subscription'] as Map<String, dynamic>;
+      expect(subPayload['plan'], equals('trial'));
+      expect(subPayload['status'], equals('active'));
+      expect(subPayload['trial_started_at'], isNotNull);
+      expect(subPayload['trial_expires_at'], isNotNull);
+      expect(subPayload['trial_trips_limit'], equals(7));
+
+      // Resumen de sync incluye el desglose completo (motos, viajes, tanqueadas, alertas y plan)
+      expect(syncService.lastSyncSummary, contains('1 motos'));
+      expect(syncService.lastSyncSummary, contains('0 viajes'));
+      expect(syncService.lastSyncSummary, contains('0 tanqueadas'));
+      expect(syncService.lastSyncSummary, contains('0 alertas'));
+      expect(syncService.lastSyncSummary, contains('plan trial'));
+      expect(syncService.lastSyncSummary, contains('Recibidos:'));
+
+      // Restauración del Trial en un dispositivo limpio (tier inicial free)
+      SharedPreferences.setMockInitialValues({});
+      final cleanPrefs = await SharedPreferences.getInstance();
+      final cleanEnt = EntitlementService(
+        repository: SharedPreferencesEntitlementRepository(prefs: cleanPrefs),
+      );
+      await cleanEnt.initialize();
+      addTearDown(cleanEnt.dispose);
+      expect(cleanEnt.currentTier, equals(UserTier.free));
+
+      final cleanSync = SyncService(
+        apiClient: EstelaApiClient(
+          baseUrl: 'https://restelar.glbmultienvios.com',
+          httpClient: _FakeHttpClient((req) async {
+            if (req.url.path.endsWith('/api/sync/push')) {
+              return http.Response('{"ok":true,"counts":{}}', 200);
+            }
+            return http.Response(
+              jsonEncode({
+                'ok': true,
+                'subscription': subPayload,
+                'data': {
+                  'motorcycles': [],
+                  'odometer_anchors': [],
+                  'fuel_logs': [],
+                  'maintenance_reminders': [],
+                  'trip_sessions': [],
+                },
+              }),
+              200,
+            );
+          }),
+        ),
+        deviceIdentityService: DeviceIdentityService(prefs: cleanPrefs),
+        prefs: cleanPrefs,
+      );
+      await cleanSync.initialize(fetchRemoteStatus: false);
+      addTearDown(cleanSync.dispose);
+
+      final cleanRes = await cleanSync.syncGarageAndTrips(
+        bearerToken: 'token_trial_restore',
+        settings: AppSettingsState(await AppSettingsService.create()),
+        tripTracker: tripTracker,
+        analyticsService: analytics,
+        fuelTrackerService: fuelService,
+        maintenanceService: maintService,
+        entitlementService: cleanEnt,
+      );
+      expect(cleanRes.ok, isTrue);
+      expect(cleanRes.pulledSubscription, isTrue);
+      expect(cleanEnt.currentTier, equals(UserTier.trial));
+      expect(cleanEnt.isTrialActive, isTrue);
+      expect(cleanEnt.trialDaysRemaining, greaterThanOrEqualTo(6));
     },
   );
 }

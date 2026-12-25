@@ -7,7 +7,7 @@ final class SyncController
     {
         $claims = estela_require_auth_claims();
         $userId = (int) $claims['uid'];
-        $deviceId = isset($claims['did']) ? (int) $claims['did'] : null;
+        $deviceId = (isset($claims['did']) && (int) $claims['did'] > 0) ? (int) $claims['did'] : null;
 
         $body = estela_read_json_body();
         $pdo = estela_db();
@@ -18,6 +18,7 @@ final class SyncController
             'fuel_logs' => 0,
             'trip_sessions' => 0,
             'maintenance_reminders' => 0,
+            'subscription' => 0,
         ];
         $warnings = [];
 
@@ -38,24 +39,26 @@ final class SyncController
                         :paired_tripper_mac, :paired_tripper_name, :is_primary, :deleted_at, :client_updated_at
                      )
                      ON DUPLICATE KEY UPDATE
-                        custom_name = IF(user_id = VALUES(user_id) AND VALUES(client_updated_at) >= client_updated_at, VALUES(custom_name), custom_name),
-                        brand = IF(user_id = VALUES(user_id) AND VALUES(client_updated_at) >= client_updated_at, VALUES(brand), brand),
-                        brand_preset = IF(user_id = VALUES(user_id) AND VALUES(client_updated_at) >= client_updated_at, VALUES(brand_preset), brand_preset),
-                        model_name = IF(user_id = VALUES(user_id) AND VALUES(client_updated_at) >= client_updated_at, VALUES(model_name), model_name),
-                        color = IF(user_id = VALUES(user_id) AND VALUES(client_updated_at) >= client_updated_at, VALUES(color), color),
-                        model_year = IF(user_id = VALUES(user_id) AND VALUES(client_updated_at) >= client_updated_at, VALUES(model_year), model_year),
-                        plate_number = IF(user_id = VALUES(user_id) AND VALUES(client_updated_at) >= client_updated_at, VALUES(plate_number), plate_number),
-                        odometer_km = IF(user_id = VALUES(user_id) AND VALUES(client_updated_at) >= client_updated_at, VALUES(odometer_km), odometer_km),
-                        tank_capacity_liters = IF(user_id = VALUES(user_id) AND VALUES(client_updated_at) >= client_updated_at, VALUES(tank_capacity_liters), tank_capacity_liters),
-                        has_first_service = IF(user_id = VALUES(user_id) AND VALUES(client_updated_at) >= client_updated_at, VALUES(has_first_service), has_first_service),
-                        first_service_km = IF(user_id = VALUES(user_id) AND VALUES(client_updated_at) >= client_updated_at, VALUES(first_service_km), first_service_km),
-                        recurring_service_interval_km = IF(user_id = VALUES(user_id) AND VALUES(client_updated_at) >= client_updated_at, VALUES(recurring_service_interval_km), recurring_service_interval_km),
-                        chain_interval_km = IF(user_id = VALUES(user_id) AND VALUES(client_updated_at) >= client_updated_at, VALUES(chain_interval_km), chain_interval_km),
-                        paired_tripper_mac = IF(user_id = VALUES(user_id) AND VALUES(client_updated_at) >= client_updated_at, VALUES(paired_tripper_mac), paired_tripper_mac),
-                        paired_tripper_name = IF(user_id = VALUES(user_id) AND VALUES(client_updated_at) >= client_updated_at, VALUES(paired_tripper_name), paired_tripper_name),
-                        is_primary = IF(user_id = VALUES(user_id) AND VALUES(client_updated_at) >= client_updated_at, VALUES(is_primary), is_primary),
-                        deleted_at = IF(user_id = VALUES(user_id) AND VALUES(client_updated_at) >= client_updated_at, VALUES(deleted_at), deleted_at),
-                        client_updated_at = IF(user_id = VALUES(user_id) AND VALUES(client_updated_at) >= client_updated_at, VALUES(client_updated_at), client_updated_at)'
+                        user_id = COALESCE(user_id, VALUES(user_id)),
+                        device_id = COALESCE(VALUES(device_id), device_id),
+                        custom_name = IF((user_id = VALUES(user_id) OR user_id IS NULL) AND VALUES(client_updated_at) >= client_updated_at, VALUES(custom_name), custom_name),
+                        brand = IF((user_id = VALUES(user_id) OR user_id IS NULL) AND VALUES(client_updated_at) >= client_updated_at, VALUES(brand), brand),
+                        brand_preset = IF((user_id = VALUES(user_id) OR user_id IS NULL) AND VALUES(client_updated_at) >= client_updated_at, VALUES(brand_preset), brand_preset),
+                        model_name = IF((user_id = VALUES(user_id) OR user_id IS NULL) AND VALUES(client_updated_at) >= client_updated_at, VALUES(model_name), model_name),
+                        color = IF((user_id = VALUES(user_id) OR user_id IS NULL) AND (VALUES(client_updated_at) >= client_updated_at OR color IS NULL), COALESCE(VALUES(color), color), color),
+                        model_year = IF((user_id = VALUES(user_id) OR user_id IS NULL) AND (VALUES(client_updated_at) >= client_updated_at OR model_year IS NULL), COALESCE(VALUES(model_year), model_year), model_year),
+                        plate_number = IF((user_id = VALUES(user_id) OR user_id IS NULL) AND (VALUES(client_updated_at) >= client_updated_at OR plate_number IS NULL), COALESCE(VALUES(plate_number), plate_number), plate_number),
+                        odometer_km = IF((user_id = VALUES(user_id) OR user_id IS NULL) AND (VALUES(client_updated_at) >= client_updated_at OR odometer_km IS NULL), COALESCE(VALUES(odometer_km), odometer_km), odometer_km),
+                        tank_capacity_liters = IF((user_id = VALUES(user_id) OR user_id IS NULL) AND VALUES(client_updated_at) >= client_updated_at, VALUES(tank_capacity_liters), tank_capacity_liters),
+                        has_first_service = IF((user_id = VALUES(user_id) OR user_id IS NULL) AND VALUES(client_updated_at) >= client_updated_at, VALUES(has_first_service), has_first_service),
+                        first_service_km = IF((user_id = VALUES(user_id) OR user_id IS NULL) AND VALUES(client_updated_at) >= client_updated_at, VALUES(first_service_km), first_service_km),
+                        recurring_service_interval_km = IF((user_id = VALUES(user_id) OR user_id IS NULL) AND VALUES(client_updated_at) >= client_updated_at, VALUES(recurring_service_interval_km), recurring_service_interval_km),
+                        chain_interval_km = IF((user_id = VALUES(user_id) OR user_id IS NULL) AND VALUES(client_updated_at) >= client_updated_at, VALUES(chain_interval_km), chain_interval_km),
+                        paired_tripper_mac = IF((user_id = VALUES(user_id) OR user_id IS NULL) AND (VALUES(client_updated_at) >= client_updated_at OR paired_tripper_mac IS NULL), COALESCE(VALUES(paired_tripper_mac), paired_tripper_mac), paired_tripper_mac),
+                        paired_tripper_name = IF((user_id = VALUES(user_id) OR user_id IS NULL) AND (VALUES(client_updated_at) >= client_updated_at OR paired_tripper_name IS NULL), COALESCE(VALUES(paired_tripper_name), paired_tripper_name), paired_tripper_name),
+                        is_primary = IF((user_id = VALUES(user_id) OR user_id IS NULL) AND VALUES(client_updated_at) >= client_updated_at, VALUES(is_primary), is_primary),
+                        deleted_at = IF((user_id = VALUES(user_id) OR user_id IS NULL) AND VALUES(client_updated_at) >= client_updated_at, VALUES(deleted_at), deleted_at),
+                        client_updated_at = IF((user_id = VALUES(user_id) OR user_id IS NULL) AND VALUES(client_updated_at) >= client_updated_at, VALUES(client_updated_at), client_updated_at)'
                 );
 
                 foreach ($body['motorcycles'] as $item) {
@@ -379,7 +382,98 @@ final class SyncController
                 }
             }
 
+            // 6. Upsert subscription / prueba gratis de 7 días (sin degradar Pro/Plus verificados)
+            if (isset($body['subscription']) && is_array($body['subscription'])) {
+                $sub = $body['subscription'];
+                $validPlans = ['free', 'trial', 'pro', 'plus'];
+                $validStatuses = ['active', 'expired', 'canceled', 'pending', 'revoked'];
+                $plan = in_array($sub['plan'] ?? '', $validPlans, true) ? (string) $sub['plan'] : 'free';
+                $status = in_array($sub['status'] ?? '', $validStatuses, true) ? (string) $sub['status'] : 'active';
+                $trialStarted = estela_parse_iso_to_mysql($sub['trial_started_at'] ?? null);
+                $trialExpires = estela_parse_iso_to_mysql($sub['trial_expires_at'] ?? ($sub['expires_at'] ?? null));
+                $trialTripsUsed = max(0, (int) ($sub['trial_trips_used'] ?? 0));
+                $trialTripsLimit = max(1, (int) ($sub['trial_trips_limit'] ?? 7));
+
+                // Sincronizar trial offline si se inició/activó una prueba gratis de 7 días
+                if ($plan === 'trial' || $trialStarted !== null) {
+                    $existingSubStmt = $pdo->prepare(
+                        "SELECT id FROM subscriptions
+                         WHERE user_id = :user_id AND provider = 'offline_trial'
+                         ORDER BY id DESC LIMIT 1"
+                    );
+                    $existingSubStmt->execute([':user_id' => $userId]);
+                    $existingSubId = $existingSubStmt->fetchColumn();
+
+                    $effectivePlan = $plan === 'trial' ? 'trial' : 'free';
+                    $effectiveStatus = ($effectivePlan === 'trial' && $status === 'active') ? 'active' : 'expired';
+                    if ($trialExpires !== null && strtotime($trialExpires . ' UTC') <= time()) {
+                        $effectiveStatus = 'expired';
+                    }
+
+                    if ($existingSubId !== false) {
+                        $updSub = $pdo->prepare(
+                            'UPDATE subscriptions
+                             SET device_id = COALESCE(:device_id, device_id),
+                                 plan = :plan,
+                                 status = :status,
+                                 trial_started_at = COALESCE(trial_started_at, :trial_started_at),
+                                 trial_expires_at = COALESCE(trial_expires_at, :trial_expires_at),
+                                 trial_trips_used = GREATEST(trial_trips_used, :trial_trips_used),
+                                 trial_trips_limit = :trial_trips_limit,
+                                 expires_at = COALESCE(expires_at, :expires_at),
+                                 last_billing_sync_at = UTC_TIMESTAMP()
+                             WHERE id = :id'
+                        );
+                        $updSub->execute([
+                            ':device_id' => $deviceId,
+                            ':plan' => $effectivePlan,
+                            ':status' => $effectiveStatus,
+                            ':trial_started_at' => $trialStarted,
+                            ':trial_expires_at' => $trialExpires,
+                            ':trial_trips_used' => $trialTripsUsed,
+                            ':trial_trips_limit' => $trialTripsLimit,
+                            ':expires_at' => $trialExpires,
+                            ':id' => (int) $existingSubId,
+                        ]);
+                    } else {
+                        $insSub = $pdo->prepare(
+                            "INSERT INTO subscriptions (
+                                user_id, device_id, plan, status, provider,
+                                trial_started_at, trial_expires_at, trial_trips_used, trial_trips_limit,
+                                starts_at, expires_at, last_billing_sync_at
+                             ) VALUES (
+                                :user_id, :device_id, :plan, :status, 'offline_trial',
+                                :trial_started_at, :trial_expires_at, :trial_trips_used, :trial_trips_limit,
+                                COALESCE(:starts_at, UTC_TIMESTAMP()), :expires_at, UTC_TIMESTAMP()
+                             )"
+                        );
+                        $insSub->execute([
+                            ':user_id' => $userId,
+                            ':device_id' => $deviceId,
+                            ':plan' => $effectivePlan,
+                            ':status' => $effectiveStatus,
+                            ':trial_started_at' => $trialStarted ?? gmdate('Y-m-d H:i:s'),
+                            ':trial_expires_at' => $trialExpires,
+                            ':trial_trips_used' => $trialTripsUsed,
+                            ':trial_trips_limit' => $trialTripsLimit,
+                            ':starts_at' => $trialStarted,
+                            ':expires_at' => $trialExpires,
+                        ]);
+                    }
+                    $counts['subscription'] = 1;
+                }
+            }
+
             $pdo->commit();
+        } catch (PDOException) {
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            estela_error_response(
+                'DATABASE_ERROR',
+                'Error interno al consultar la base de datos.',
+                500
+            );
         } catch (Throwable $e) {
             if ($pdo->inTransaction()) {
                 $pdo->rollBack();
@@ -410,7 +504,8 @@ final class SyncController
             $params[':since'] = $sinceMysql;
         }
 
-        // 1. Motorcycles
+        try {
+            // 1. Motorcycles
         $stmtMotos = $pdo->prepare(
             "SELECT local_uuid, custom_name, brand, brand_preset, model_name, color, model_year,
                     plate_number, odometer_km, tank_capacity_liters, has_first_service, first_service_km,
@@ -571,10 +666,21 @@ final class SyncController
             'updated_at' => estela_mysql_to_iso($r['updated_at']),
         ], $stmtMaint->fetchAll());
 
+        // 6. Suscripción / Trial vigente del usuario
+        $subscription = estela_resolve_effective_subscription($pdo, $userId, null);
+        } catch (PDOException) {
+            estela_error_response(
+                'DATABASE_ERROR',
+                'Error interno al consultar la base de datos.',
+                500
+            );
+        }
+
         estela_json_response([
             'ok' => true,
             'server_time_utc' => estela_utc_now_iso(),
             'since' => $sinceMysql !== null ? estela_mysql_to_iso($sinceMysql) : null,
+            'subscription' => $subscription,
             'data' => [
                 'motorcycles' => $motorcycles,
                 'odometer_anchors' => $anchors,

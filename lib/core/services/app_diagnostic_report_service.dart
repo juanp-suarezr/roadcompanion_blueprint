@@ -8,6 +8,7 @@ import '../network/auth_service.dart';
 import '../network/device_identity_service.dart';
 import '../network/sync_service.dart';
 import 'app_build_info_service.dart';
+import '../../features/entitlements/domain/services/entitlement_service.dart';
 import '../../features/fuel_tracker/domain/services/trip_distance_tracker.dart';
 import '../../features/navigation/domain/services/navigation_diagnostic_logger.dart';
 import '../../features/navigation/domain/services/tripper_ble_service.dart';
@@ -35,10 +36,28 @@ class DiagnosticReportExportResult {
 class AppDiagnosticReportService {
   AppDiagnosticReportService._();
 
+  /// Limpia el historial de errores HTTP/red recientes, avisos de Auth y logs
+  /// de diagnóstico acumulados en memoria sin afectar datos locales (motos, viajes,
+  /// combustible, mantenimiento) ni la sesión BLE.
+  static void clearDiagnosticHistory({
+    AuthService? authService,
+    SyncService? syncService,
+    bool clearNavigationLogs = true,
+  }) {
+    final sync = syncService ?? SyncService.instance;
+    final auth = authService ?? AuthService.instance;
+    sync.clearErrorHistory();
+    auth.clearLastError();
+    if (clearNavigationLogs) {
+      NavigationDiagnosticLogger.clearPipelineEntries();
+    }
+  }
+
   static Future<String> buildFullReport({
     AppSettingsState? settings,
     AuthService? authService,
     SyncService? syncService,
+    EntitlementService? entitlementService,
     TripDistanceTracker? tripTracker,
     TripperBleService? bleService,
     AppBuildInfo? buildInfoOverride,
@@ -47,6 +66,7 @@ class AppDiagnosticReportService {
     final timestamp = now ?? DateTime.now();
     final auth = authService ?? AuthService.instance;
     final sync = syncService ?? SyncService.instance;
+    final entitlement = entitlementService ?? EntitlementService.instance;
     final tracker = tripTracker ?? TripDistanceTracker.instance;
     TripperBleService? ble = bleService;
     if (ble == null) {
@@ -93,6 +113,11 @@ class AppDiagnosticReportService {
         ..writeln('Motos en garaje: ${settings.garage.length}');
     }
 
+    final entSnap = entitlement.snapshot;
+    final planSummary = entitlement.isTrialActive
+        ? 'trial (activo · ${entitlement.trialDaysRemaining} días / ${entitlement.trialTripsRemaining} viajes restantes, vence ${entSnap.trialExpiresAt?.toIso8601String() ?? "N/D"})'
+        : '${entSnap.tier.name}${entSnap.trialStartedAt != null ? " (trial usado desde ${entSnap.trialStartedAt!.toIso8601String()})" : ""}';
+
     buffer
       ..writeln('')
       ..writeln('--- CUENTA GOOGLE Y SINCRONIZACIÓN ---')
@@ -100,11 +125,23 @@ class AppDiagnosticReportService {
       ..writeln(
         'Usuario: ${auth.session != null ? "${auth.session!.displayName} <${auth.session!.email}>" : "Sin sesión (modo local)"}',
       )
+      ..writeln('Plan / Trial: $planSummary')
       ..writeln('Token nube activo: ${auth.hasCloudToken}')
       ..writeln('Servidor alcanzable: ${sync.isServerReachable}')
       ..writeln('Estado sync: ${sync.connectionStatusLabel}')
       ..writeln('Última sync: ${sync.lastSyncAt?.toIso8601String() ?? "Nunca"}')
       ..writeln('Resumen sync: ${sync.lastSyncSummary ?? "N/D"}');
+    if (!sync.isServerReachable || sync.lastErrorDetail != null) {
+      buffer.writeln(
+        'Último error HTTP/Red: ${sync.lastErrorDetail ?? "Sin detalle registrado (no se ha consultado el servidor)"}',
+      );
+    }
+    if (sync.recentNetworkErrors.isNotEmpty) {
+      buffer.writeln('Historial de errores HTTP/Red recientes:');
+      for (final err in sync.recentNetworkErrors) {
+        buffer.writeln('  • $err');
+      }
+    }
     if (auth.lastErrorMessage != null) {
       buffer.writeln('Último aviso Auth: ${auth.lastErrorMessage}');
     }

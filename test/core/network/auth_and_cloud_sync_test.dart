@@ -611,7 +611,8 @@ void main() {
         expect(find.text('SOPORTE Y DIAGNÓSTICO'), findsOneWidget);
         expect(find.text('Exportar reporte de diagnóstico'), findsOneWidget);
 
-        // Validar contenido consolidado del reporte global
+        // Simular fallo de conexión (503) y verificar que el reporte muestra el error HTTP exacto
+        await syncService.testConnection();
         final reportText = await AppDiagnosticReportService.buildFullReport(
           settings: settings,
           authService: authService,
@@ -623,9 +624,46 @@ void main() {
         );
         expect(reportText, contains('REstellar · REPORTE GLOBAL DE DIAGNÓSTICO'));
         expect(reportText, contains('Juan Carlos <juanc@restellar.app>'));
+        expect(reportText, contains('Último error HTTP/Red: GET /api/health -> HTTP 503'));
+        expect(reportText, contains('Historial de errores HTTP/Red recientes:'));
         expect(reportText, contains('GPS Y SEGUIMIENTO DE VIAJES'));
         expect(reportText, contains('MAPA INTERNO / EXTERNO Y PUENTE'));
         expect(reportText, contains('TRIPPER POD / BLE'));
+
+        // Probar botón "Limpiar historial de errores" en SOPORTE Y DIAGNÓSTICO
+        final clearErrorsBtn = find.byKey(
+          const Key('settings_clear_diagnostic_errors_button'),
+        );
+        await tester.scrollUntilVisible(
+          clearErrorsBtn,
+          200,
+          scrollable: mainScrollable,
+        );
+        expect(find.text('Limpiar historial de errores'), findsOneWidget);
+        await tester.tap(clearErrorsBtn);
+        await tester.pumpAndSettle();
+
+        expect(syncService.lastErrorDetail, isNull);
+        expect(syncService.recentNetworkErrors, isEmpty);
+        expect(apiClient.lastHttpStatusCode, isNull);
+        expect(apiClient.lastEndpoint, isNull);
+        expect(apiClient.lastErrorAt, isNull);
+        expect(authService.lastErrorMessage, isNull);
+
+        final cleanedReport = await AppDiagnosticReportService.buildFullReport(
+          settings: settings,
+          authService: authService,
+          syncService: syncService,
+          buildInfoOverride: const AppBuildInfo(
+            buildTime: null,
+            buildMode: 'RELEASE',
+          ),
+        );
+        expect(cleanedReport, isNot(contains('HTTP 503')));
+        expect(
+          cleanedReport,
+          isNot(contains('Historial de errores HTTP/Red recientes:')),
+        );
       },
     );
   });

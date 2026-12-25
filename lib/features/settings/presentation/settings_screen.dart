@@ -114,6 +114,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
       final token = _authService.bearerToken;
       if (token != null && token.isNotEmpty) {
         unawaited(_syncService.refreshDeviceStatus(bearerToken: token));
+        if (_syncService.isAutoSyncConfigured) {
+          unawaited(
+            _syncService.triggerSyncIfStale(minInterval: Duration.zero),
+          );
+        }
       }
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -195,6 +200,23 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
   }
 
+  void _handleClearDiagnosticHistory() {
+    AppDiagnosticReportService.clearDiagnosticHistory(
+      authService: _authService,
+      syncService: _syncService,
+    );
+    if (!mounted) return;
+    setState(() {});
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text(
+          'Historial de errores y logs de diagnóstico limpiado.',
+        ),
+        backgroundColor: AppColors.deepBlue,
+      ),
+    );
+  }
+
   Future<void> _handleSignOut() async {
     await _authService.signOut();
     if (!mounted) return;
@@ -263,13 +285,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
   }
 
-  void _saveMotorcycleProfile() {
+  Future<void> _saveMotorcycleProfile() async {
     final settings = AppSettingsScope.read(context);
-    settings.updateMotorcycleProfile(
+    await settings.updateMotorcycleProfile(
       brand: _brandController.text,
       model: _modelController.text,
       customName: _customNameController.text,
     );
+    if (!mounted) return;
 
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -1086,6 +1109,31 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             : () => unawaited(
                                 _handleExportGlobalDiagnosticReport(),
                               ),
+                      ),
+                    ),
+                    const SizedBox(height: 8.0),
+                    SizedBox(
+                      width: double.infinity,
+                      child: TextButton.icon(
+                        key: const Key(
+                          'settings_clear_diagnostic_errors_button',
+                        ),
+                        style: TextButton.styleFrom(
+                          foregroundColor: colors.textSecondary,
+                          minimumSize: const Size(0, 40),
+                        ),
+                        icon: const Icon(
+                          Icons.cleaning_services_outlined,
+                          size: 17.0,
+                        ),
+                        label: const Text(
+                          'Limpiar historial de errores',
+                          style: TextStyle(
+                            fontWeight: FontWeight.w700,
+                            fontSize: 13.0,
+                          ),
+                        ),
+                        onPressed: _handleClearDiagnosticHistory,
                       ),
                     ),
                   ],

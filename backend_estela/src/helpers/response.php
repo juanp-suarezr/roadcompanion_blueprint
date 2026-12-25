@@ -118,7 +118,9 @@ function estela_resolve_effective_subscription(PDO $pdo, ?int $userId, ?int $dev
     }
 
     $sql = sprintf(
-        "SELECT plan, status, provider, product_id, expires_at, trial_expires_at, feature_overrides
+        "SELECT plan, status, provider, product_id, expires_at,
+                trial_started_at, trial_expires_at, trial_trips_used, trial_trips_limit,
+                feature_overrides
          FROM subscriptions
          WHERE (%s)
            AND status = 'active'
@@ -139,6 +141,10 @@ function estela_resolve_effective_subscription(PDO $pdo, ?int $userId, ?int $dev
             'provider' => 'offline_trial',
             'product_id' => null,
             'expires_at' => null,
+            'trial_started_at' => null,
+            'trial_expires_at' => null,
+            'trial_trips_used' => 0,
+            'trial_trips_limit' => 7,
             'feature_overrides' => new stdClass(),
         ];
     }
@@ -163,6 +169,10 @@ function estela_resolve_effective_subscription(PDO $pdo, ?int $userId, ?int $dev
         'provider' => (string) $row['provider'],
         'product_id' => $row['product_id'],
         'expires_at' => estela_mysql_to_iso($expiresRaw),
+        'trial_started_at' => estela_mysql_to_iso($row['trial_started_at'] ?? null),
+        'trial_expires_at' => estela_mysql_to_iso($row['trial_expires_at'] ?? null),
+        'trial_trips_used' => isset($row['trial_trips_used']) ? (int) $row['trial_trips_used'] : 0,
+        'trial_trips_limit' => isset($row['trial_trips_limit']) ? (int) $row['trial_trips_limit'] : 7,
         'feature_overrides' => $overrides ?? new stdClass(),
     ];
 }

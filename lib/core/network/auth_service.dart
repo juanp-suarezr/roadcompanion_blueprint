@@ -258,6 +258,13 @@ class AuthService extends ChangeNotifier {
   String? get lastErrorMessage => _lastErrorMessage;
   String get serverClientId => _serverClientId;
 
+  /// Limpia el último aviso/error de autenticación en memoria sin cerrar sesión.
+  void clearLastError() {
+    _lastErrorMessage = null;
+    _apiClient.clearErrorHistory();
+    _safeNotifyListeners();
+  }
+
   Future<SharedPreferences?> _resolvePrefs() async {
     if (_prefs != null) return _prefs;
     if (_prefsUnavailable) return null;

@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import '../../../../app/theme/app_adaptive_colors.dart';
 import '../../../../app/theme/app_colors.dart';
 import '../../../../app/theme/app_typography.dart';
+import '../../../../core/network/auth_service.dart';
+import '../../../../core/network/sync_service.dart';
 import '../../domain/entities/user_tier.dart';
 import '../../domain/repositories/billing_repository.dart';
 import '../../domain/services/billing_sync_controller.dart';
@@ -66,6 +68,20 @@ class _EstelaProPaywallScreenState extends State<EstelaProPaywallScreen> {
 
   Future<void> _handleStartTrial() async {
     final started = await _entitlementService.startTrial();
+    if (started) {
+      try {
+        final auth = AuthService.instance;
+        final token = auth.isInitialized ? auth.bearerToken : null;
+        if (token != null && token.isNotEmpty) {
+          unawaited(
+            SyncService.instance.pushSubscriptionSnapshot(
+              bearerToken: token,
+              entitlementService: _entitlementService,
+            ),
+          );
+        }
+      } catch (_) {}
+    }
     if (!mounted) return;
     if (started) {
       ScaffoldMessenger.of(context).showSnackBar(

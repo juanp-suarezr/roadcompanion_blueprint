@@ -4,6 +4,8 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../app/state/app_settings_state.dart';
+import '../../features/entitlements/domain/entities/user_tier.dart';
+import '../../features/entitlements/domain/services/entitlement_service.dart';
 import '../../features/fuel_tracker/domain/entities/fuel_log.dart';
 import '../../features/fuel_tracker/domain/entities/odometer_anchor.dart';
 import '../../features/fuel_tracker/domain/entities/trip_session.dart';
@@ -14,6 +16,7 @@ import '../../features/maintenance/domain/entities/maintenance_reminder.dart';
 import '../../features/maintenance/domain/entities/moto_profile.dart';
 import '../../features/maintenance/domain/services/maintenance_service.dart';
 import 'api_config.dart';
+import 'auth_service.dart';
 import 'device_identity_service.dart';
 import 'estela_api_client.dart';
 
@@ -24,10 +27,12 @@ class CloudSyncResult {
   final int pushedTrips;
   final int pushedFuelLogs;
   final int pushedReminders;
+  final bool pushedSubscription;
   final int pulledMotorcycles;
   final int pulledTrips;
   final int pulledFuelLogs;
   final int pulledReminders;
+  final bool pulledSubscription;
   final DateTime? syncedAt;
   final String message;
 
@@ -37,10 +42,12 @@ class CloudSyncResult {
     this.pushedTrips = 0,
     this.pushedFuelLogs = 0,
     this.pushedReminders = 0,
+    this.pushedSubscription = false,
     this.pulledMotorcycles = 0,
     this.pulledTrips = 0,
     this.pulledFuelLogs = 0,
     this.pulledReminders = 0,
+    this.pulledSubscription = false,
     this.syncedAt,
     required this.message,
   });
@@ -92,12 +99,25 @@ class SyncService extends ChangeNotifier {
   bool _isCheckingConnection = false;
   bool _isSyncing = false;
   bool _isServerReachable = false;
+  bool _pendingResync = false;
+  bool _hasPendingChanges = false;
+  bool _suppressAutoSyncSchedule = false;
+  Timer? _autoSyncTimer;
+
+  AppSettingsState? _autoSyncSettings;
+  AuthService? _autoSyncAuth;
+  TripDistanceTracker? _autoSyncTripTracker;
+  FuelAnalyticsService? _autoSyncAnalytics;
+  FuelTrackerService? _autoSyncFuel;
+  MaintenanceService? _autoSyncMaintenance;
+  EntitlementService? _autoSyncEntitlement;
 
   String? _deviceUuid;
   DeviceStatusResponse? _lastRemoteStatus;
   DateTime? _lastSyncAt;
   String? _lastHealthMessage;
   String? _lastSyncSummary;
+  String? _lastErrorDetail;
 
   SyncService({
     EstelaApiClient? apiClient,
@@ -117,6 +137,10 @@ class SyncService extends ChangeNotifier {
   bool get isCheckingConnection => _isCheckingConnection;
   bool get isSyncing => _isSyncing;
   bool get isServerReachable => _isServerReachable;
+  bool get hasPendingChanges => _hasPendingChanges;
+  bool get isAutoSyncScheduled => _autoSyncTimer?.isActive ?? false;
+  bool get hasPendingResync => _pendingResync;
+  bool get isAutoSyncConfigured => _autoSyncSettings != null;
 
   String get hostDisplayName => _apiClient.hostDisplayName;
   String? get deviceUuid =>
@@ -142,6 +166,151 @@ class SyncService extends ChangeNotifier {
 
   String? get lastHealthMessage => _lastHealthMessage;
   String? get lastSyncSummary => _lastSyncSummary;
+  String? get lastErrorDetail => _lastErrorDetail ?? _apiClient.lastErrorDetail;
+  int? get lastHttpStatusCode => _apiClient.lastHttpStatusCode;
+  List<String> get recentNetworkErrors => _apiClient.recentErrors;
+
+  /// Configura las referencias de dominio usadas por el auto-sync silencioso en segundo plano.
+  void configureAutoSync({
+    required AppSettingsState settings,
+    AuthService? authService,
+    TripDistanceTracker? tripTracker,
+    FuelAnalyticsService? analyticsService,
+    FuelTrackerService? fuelTrackerService,
+    MaintenanceService? maintenanceService,
+    EntitlementService? entitlementService,
+  }) {
+    _autoSyncSettings = settings;
+    _autoSyncAuth = authService;
+    _autoSyncTripTracker = tripTracker;
+    _autoSyncAnalytics = analyticsService;
+    _autoSyncFuel = fuelTrackerService;
+    _autoSyncMaintenance = maintenanceService;
+    _autoSyncEntitlement = entitlementService;
+  }
+
+  /// Cancela cualquier temporizador pendiente de auto-sync.
+  void cancelPendingAutoSync() {
+    _autoSyncTimer?.cancel();
+    _autoSyncTimer = null;
+    _pendingResync = false;
+  }
+
+  /// Libera la configuración de auto-sync (p. ej. al desmontar `RoadCompanionApp`).
+  void clearAutoSyncConfiguration() {
+    cancelPendingAutoSync();
+    _autoSyncSettings = null;
+    _autoSyncAuth = null;
+    _autoSyncTripTracker = null;
+    _autoSyncAnalytics = null;
+    _autoSyncFuel = null;
+    _autoSyncMaintenance = null;
+    _autoSyncEntitlement = null;
+  }
+
+  String? _resolveAutoSyncToken() {
+    try {
+      final auth = _autoSyncAuth ?? AuthService.instance;
+      if (!auth.isInitialized) return null;
+      final token = auth.bearerToken?.trim();
+      return (token != null && token.isNotEmpty) ? token : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Programa una sincronización silenciosa con debounce (agrupa múltiples cambios
+  /// seguidos en una sola llamada a `syncGarageAndTrips()`).
+  ///
+  /// Nunca lanza excepciones ni bloquea la UI si no hay internet o sesión Google.
+  /// Si ya hay una sincronización en curso, marca `_pendingResync = true` para
+  /// ejecutar una única re-sincronización al finalizar.
+  void scheduleAutoSync({Duration delay = const Duration(seconds: 4)}) {
+    if (_isDisposed || _suppressAutoSyncSchedule) return;
+    _hasPendingChanges = true;
+
+    if (_isSyncing) {
+      _pendingResync = true;
+      _autoSyncTimer?.cancel();
+      _autoSyncTimer = null;
+      return;
+    }
+
+    if (_autoSyncSettings == null || _resolveAutoSyncToken() == null) {
+      return;
+    }
+
+    _autoSyncTimer?.cancel();
+    _autoSyncTimer = Timer(delay, () {
+      _autoSyncTimer = null;
+      unawaited(_executeAutoSyncSilently());
+    });
+  }
+
+  /// Ejecuta una sincronización silenciosa al iniciar la app o volver de segundo plano
+  /// (`AppLifecycleState.resumed`) si hay sesión Google y han pasado al menos
+  /// [minInterval] desde [lastSyncAt] o existen cambios locales pendientes.
+  Future<CloudSyncResult?> triggerSyncIfStale({
+    Duration minInterval = const Duration(minutes: 5),
+  }) async {
+    if (_isDisposed || _autoSyncSettings == null) return null;
+    final token = _resolveAutoSyncToken();
+    if (token == null) return null;
+
+    final isStale =
+        _hasPendingChanges ||
+        _lastSyncAt == null ||
+        _clock().toUtc().difference(_lastSyncAt!.toUtc()) >= minInterval;
+    if (!isStale) return null;
+
+    if (_isSyncing) {
+      _pendingResync = true;
+      return null;
+    }
+
+    _autoSyncTimer?.cancel();
+    _autoSyncTimer = null;
+    return _executeAutoSyncSilently();
+  }
+
+  Future<CloudSyncResult?> _executeAutoSyncSilently() async {
+    if (_isDisposed) return null;
+    final settings = _autoSyncSettings;
+    final token = _resolveAutoSyncToken();
+    if (settings == null || token == null) return null;
+    if (_isSyncing) {
+      _pendingResync = true;
+      return null;
+    }
+
+    try {
+      final tracker = _autoSyncTripTracker ?? TripDistanceTracker.instance;
+      if (!tracker.isInitialized) {
+        try {
+          await tracker.initialize();
+        } catch (_) {}
+      }
+      return await syncGarageAndTrips(
+        bearerToken: token,
+        settings: settings,
+        tripTracker: tracker,
+        analyticsService: _autoSyncAnalytics,
+        fuelTrackerService: _autoSyncFuel,
+        maintenanceService: _autoSyncMaintenance,
+        entitlementService: _autoSyncEntitlement,
+      );
+    } catch (e) {
+      _lastErrorDetail = 'Auto-sync fallido (${e.runtimeType}): $e';
+      return null;
+    }
+  }
+
+  /// Limpia el historial en memoria de errores HTTP/red sin afectar datos persistidos.
+  void clearErrorHistory() {
+    _lastErrorDetail = null;
+    _apiClient.clearErrorHistory();
+    _safeNotifyListeners();
+  }
 
   Future<SharedPreferences?> _resolvePrefs() async {
     if (_prefs != null) return _prefs;
@@ -194,6 +363,7 @@ class SyncService extends ChangeNotifier {
       _lastRemoteStatus = response;
       _lastSyncAt = _clock().toUtc();
       _isServerReachable = true;
+      _lastErrorDetail = null;
       _lastHealthMessage = 'Conectado a $hostDisplayName';
       await _persistLocalCache();
       _safeNotifyListeners();
@@ -201,6 +371,9 @@ class SyncService extends ChangeNotifier {
     }
 
     _isServerReachable = false;
+    _lastErrorDetail =
+        _apiClient.lastErrorDetail ??
+        'POST /api/device/status sin respuesta válida de $hostDisplayName';
     _safeNotifyListeners();
     return null;
   }
@@ -217,9 +390,15 @@ class SyncService extends ChangeNotifier {
     _isCheckingConnection = false;
     if (health != null && health.isHealthy) {
       _isServerReachable = true;
+      _lastErrorDetail = null;
       _lastHealthMessage = 'Conectado a $hostDisplayName';
     } else {
       _isServerReachable = false;
+      _lastErrorDetail =
+          _apiClient.lastErrorDetail ??
+          (health != null
+              ? 'GET /api/health -> ok=${health.ok}, database=${health.database}'
+              : 'GET /api/health sin respuesta de $hostDisplayName');
       _lastHealthMessage = 'Sin conexión (modo local activo)';
     }
 
@@ -262,6 +441,15 @@ class SyncService extends ChangeNotifier {
     } finally {
       _isSyncing = false;
       _safeNotifyListeners();
+      if (_pendingResync &&
+          !_isDisposed &&
+          _autoSyncSettings != null &&
+          _resolveAutoSyncToken() != null) {
+        _pendingResync = false;
+        unawaited(_executeAutoSyncSilently());
+      } else {
+        _pendingResync = false;
+      }
     }
   }
 
@@ -292,13 +480,74 @@ class SyncService extends ChangeNotifier {
     } finally {
       _isSyncing = false;
       _safeNotifyListeners();
+      if (_pendingResync &&
+          !_isDisposed &&
+          _autoSyncSettings != null &&
+          _resolveAutoSyncToken() != null) {
+        _pendingResync = false;
+        unawaited(_executeAutoSyncSilently());
+      } else {
+        _pendingResync = false;
+      }
     }
+  }
+
+  Map<String, dynamic>? _buildSubscriptionPayload(
+    EntitlementService entitlement,
+  ) {
+    final snap = entitlement.snapshot;
+    if (snap.tier == UserTier.free && snap.trialStartedAt == null) {
+      return null;
+    }
+    final isTrialActive =
+        snap.tier == UserTier.trial && entitlement.isTrialActive;
+    final status = (snap.tier == UserTier.trial && !isTrialActive)
+        ? 'expired'
+        : 'active';
+    final provider = (snap.tier == UserTier.pro || snap.tier == UserTier.plus)
+        ? 'google_play'
+        : 'offline_trial';
+    return {
+      'plan': snap.tier.name,
+      'status': status,
+      'provider': provider,
+      'trial_started_at': snap.trialStartedAt?.toUtc().toIso8601String(),
+      'trial_expires_at': snap.trialExpiresAt?.toUtc().toIso8601String(),
+      'trial_trips_used': snap.trialTripsUsed,
+      'trial_trips_limit': snap.trialTripsLimit,
+      'expires_at': snap.tier == UserTier.trial
+          ? snap.trialExpiresAt?.toUtc().toIso8601String()
+          : null,
+      'last_billing_sync_at': snap.lastBillingSyncAt?.toUtc().toIso8601String(),
+    };
+  }
+
+  /// Sincroniza de forma ligera en segundo plano el estado de prueba gratis / Pro
+  /// (por ejemplo, inmediatamente después de activar "Prueba gratis 7 días").
+  Future<bool> pushSubscriptionSnapshot({
+    required String bearerToken,
+    EntitlementService? entitlementService,
+  }) async {
+    if (_isDisposed || bearerToken.trim().isEmpty) return false;
+    final entitlement = entitlementService ?? EntitlementService.instance;
+    if (!entitlement.isInitialized) {
+      try {
+        await entitlement.initialize();
+      } catch (_) {}
+    }
+    final subPayload = _buildSubscriptionPayload(entitlement);
+    if (subPayload == null) return false;
+    final res = await pushLocalChanges(
+      bearerToken: bearerToken,
+      payload: {'subscription': subPayload},
+    );
+    return res != null && res.ok;
   }
 
   /// Ejecuta respaldo completo bidireccional (push local + pull de elementos faltantes)
   /// del garaje de motocicletas, odómetros, tanqueadas (incluidas rápidas de 2 campos),
-  /// recordatorios de mantenimiento por moto e historial de viajes GPS sin sobrescribir
-  /// datos locales más recientes.
+  /// recordatorios de mantenimiento por moto, prueba gratis / suscripción Pro e historial
+  /// de viajes GPS sin sobrescribir datos locales más recientes.
   Future<CloudSyncResult> syncGarageAndTrips({
     required String bearerToken,
     required AppSettingsState settings,
@@ -306,6 +555,7 @@ class SyncService extends ChangeNotifier {
     FuelAnalyticsService? analyticsService,
     FuelTrackerService? fuelTrackerService,
     MaintenanceService? maintenanceService,
+    EntitlementService? entitlementService,
   }) async {
     if (_isDisposed || _isSyncing || bearerToken.trim().isEmpty) {
       return const CloudSyncResult(
@@ -329,15 +579,27 @@ class SyncService extends ChangeNotifier {
         } catch (_) {}
       }
       final fuelService = fuelTrackerService ?? FuelTrackerService.instance;
-      if (!fuelService.isInitialized) {
-        try {
+      try {
+        if (!fuelService.isInitialized) {
           await fuelService.initialize();
-        } catch (_) {}
-      }
+        } else {
+          await fuelService.reloadFromRepository();
+        }
+      } catch (_) {}
+
       final maintService = maintenanceService ?? MaintenanceService.instance;
-      if (!maintService.isInitialized) {
-        try {
+      try {
+        if (!maintService.isInitialized) {
           await maintService.initialize();
+        } else {
+          await maintService.reloadFromRepository();
+        }
+      } catch (_) {}
+
+      final entitlement = entitlementService ?? EntitlementService.instance;
+      if (!entitlement.isInitialized) {
+        try {
+          await entitlement.initialize();
         } catch (_) {}
       }
 
@@ -347,6 +609,7 @@ class SyncService extends ChangeNotifier {
       final localTrips = tripTracker.sessions;
       final localFuelLogs = fuelService.allLogsForSync;
       final localReminders = maintService.allReminders;
+      final subscriptionPayload = _buildSubscriptionPayload(entitlement);
 
       final motorcyclesPayload = localGarage
           .map(
@@ -500,6 +763,7 @@ class SyncService extends ChangeNotifier {
           if (fuelLogsPayload.isNotEmpty) 'fuel_logs': fuelLogsPayload,
           if (remindersPayload.isNotEmpty)
             'maintenance_reminders': remindersPayload,
+          'subscription': ?subscriptionPayload,
           'trip_sessions': tripsPayload,
         },
       );
@@ -511,6 +775,9 @@ class SyncService extends ChangeNotifier {
       }
       if (pushRes == null || !pushRes.ok) {
         _isServerReachable = false;
+        _lastErrorDetail =
+            _apiClient.lastErrorDetail ??
+            'POST /api/sync/push falló sin detalle adicional';
         _lastSyncSummary =
             'No se pudo sincronizar con el servidor. Tus datos locales siguen seguros.';
         return CloudSyncResult(ok: false, message: _lastSyncSummary!);
@@ -523,12 +790,17 @@ class SyncService extends ChangeNotifier {
       final pushedFuel = pushRes.counts['fuel_logs'] ?? fuelLogsPayload.length;
       final pushedReminders =
           pushRes.counts['maintenance_reminders'] ?? remindersPayload.length;
+      final pushedSub =
+          (pushRes.counts['subscription'] ??
+              (subscriptionPayload != null ? 1 : 0)) >
+          0;
 
       // Descargar respaldo remoto y fusionar sin sobrescribir cambios locales más recientes
       var pulledMotos = 0;
       var pulledTrips = 0;
       var pulledFuel = 0;
       var pulledReminders = 0;
+      var pulledSub = false;
       final pullRes = await _apiClient.syncPull(bearerToken: bearerToken);
       if (_isDisposed) {
         return const CloudSyncResult(
@@ -538,6 +810,8 @@ class SyncService extends ChangeNotifier {
       }
 
       if (pullRes != null && pullRes.ok) {
+        _suppressAutoSyncSchedule = true;
+        try {
         final localById = <String, MotoProfile>{
           for (final m in settings.garage) m.id: m,
         };
@@ -763,23 +1037,40 @@ class SyncService extends ChangeNotifier {
         if (pulledTrips > 0) {
           await tripTracker.refresh();
         }
+
+        // Fusionar estado de suscripción / prueba gratis de 7 días desde la nube
+        if (pullRes.subscription != null) {
+          pulledSub = await entitlement.applyRemoteSubscription(
+            pullRes.subscription!,
+          );
+        }
+        } finally {
+          _suppressAutoSyncSchedule = false;
+        }
       }
 
       final syncedAt = _clock().toUtc();
       _isServerReachable = true;
+      _lastErrorDetail = pullRes == null || !pullRes.ok
+          ? (_apiClient.lastErrorDetail ?? 'GET /api/sync/pull sin respuesta')
+          : null;
       _lastSyncAt = syncedAt;
+      if (!_pendingResync) {
+        _hasPendingChanges = false;
+      }
       await _persistLastSyncAt();
 
-      final restoredParts = <String>[];
-      if (pulledMotos > 0) restoredParts.add('$pulledMotos motos');
-      if (pulledTrips > 0) restoredParts.add('$pulledTrips viajes');
-      if (pulledFuel > 0) restoredParts.add('$pulledFuel tanqueos');
-      if (pulledReminders > 0) restoredParts.add('$pulledReminders alertas');
-      final restoredPart = restoredParts.isNotEmpty
-          ? ' · Restaurados: ${restoredParts.join(", ")}'
+      final pushedSubLabel = pushedSub
+          ? ', plan ${entitlement.currentTier.name}'
+          : '';
+      final warningsPart = pushRes.warnings.isNotEmpty
+          ? ' · Avisos: ${pushRes.warnings.join("; ")}'
           : '';
       _lastSyncSummary =
-          'Respaldados: $pushedMotos motos, $pushedTrips viajes$restoredPart.';
+          'Respaldados: $pushedMotos motos, $pushedTrips viajes, '
+          '$pushedFuel tanqueadas, $pushedReminders alertas$pushedSubLabel · '
+          'Recibidos: $pulledMotos motos, $pulledTrips viajes, '
+          '$pulledFuel tanqueadas, $pulledReminders alertas$warningsPart.';
 
       return CloudSyncResult(
         ok: true,
@@ -787,21 +1078,35 @@ class SyncService extends ChangeNotifier {
         pushedTrips: pushedTrips,
         pushedFuelLogs: pushedFuel,
         pushedReminders: pushedReminders,
+        pushedSubscription: pushedSub,
         pulledMotorcycles: pulledMotos,
         pulledTrips: pulledTrips,
         pulledFuelLogs: pulledFuel,
         pulledReminders: pulledReminders,
+        pulledSubscription: pulledSub,
         syncedAt: syncedAt,
         message: _lastSyncSummary!,
       );
-    } catch (_) {
+    } catch (e) {
       _isServerReachable = false;
+      _lastErrorDetail =
+          _apiClient.lastErrorDetail ??
+          'Excepción en syncGarageAndTrips -> ${e.runtimeType}: $e';
       _lastSyncSummary =
           'Error al sincronizar. Verifica tu conexión e intenta nuevamente.';
       return CloudSyncResult(ok: false, message: _lastSyncSummary!);
     } finally {
       _isSyncing = false;
       _safeNotifyListeners();
+      if (_pendingResync &&
+          !_isDisposed &&
+          _autoSyncSettings != null &&
+          _resolveAutoSyncToken() != null) {
+        _pendingResync = false;
+        unawaited(_executeAutoSyncSilently());
+      } else {
+        _pendingResync = false;
+      }
     }
   }
 
@@ -864,6 +1169,7 @@ class SyncService extends ChangeNotifier {
   void dispose() {
     if (_isDisposed) return;
     _isDisposed = true;
+    cancelPendingAutoSync();
     if (_ownsApiClient) {
       _apiClient.dispose();
     }

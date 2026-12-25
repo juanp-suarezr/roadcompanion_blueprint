@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../../../core/network/sync_service.dart';
 import '../../../entitlements/domain/entities/feature_key.dart';
 import '../../../entitlements/domain/services/entitlement_service.dart';
 import '../entities/fuel_log.dart';
@@ -368,6 +369,7 @@ class FuelAnalyticsService extends ChangeNotifier {
     }
 
     _safeNotifyListeners();
+    SyncService.instance.scheduleAutoSync();
     return anchor;
   }
 

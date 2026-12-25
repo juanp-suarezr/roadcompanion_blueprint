@@ -81,7 +81,7 @@ class _NavigationSessionDiagnosticSheetState
     final step = widget.maneuverEngine?.lastResolvedStep;
 
     final buffer = StringBuffer();
-    buffer.writeln('=== DIAGNÓSTICO DE SESIÓN GPS — RESTELAR ===');
+    buffer.writeln('=== DIAGNÓSTICO DE SESIÓN GPS — RESTELLAR ===');
     buffer.writeln(
       'Modo: ${widget.isDemo ? "DEMO (Simulación)" : "GPS REAL (Sensor físico)"}',
     );
