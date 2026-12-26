@@ -553,7 +553,7 @@ void main() {
         final accountProvider = _FakeGoogleAccountProvider(
           nextAccount: const GoogleSignInAccountResult(
             idToken: 'offline-id-token',
-            email: 'juanc@restellar.app',
+            email: 'juanc@restelar.app',
             displayName: 'Juan Carlos',
           ),
         );
@@ -588,7 +588,7 @@ void main() {
         expect(find.text('MODO LOCAL'), findsOneWidget);
         expect(find.text('Continuar con Google'), findsNothing);
         expect(find.text('Juan Carlos'), findsOneWidget);
-        expect(find.text('juanc@restellar.app'), findsOneWidget);
+        expect(find.text('juanc@restelar.app'), findsOneWidget);
         expect(find.text('JC'), findsOneWidget);
         expect(find.text('Sincronizar ahora'), findsOneWidget);
         expect(find.text('Cerrar sesión'), findsOneWidget);
@@ -622,8 +622,8 @@ void main() {
             buildMode: 'RELEASE',
           ),
         );
-        expect(reportText, contains('REstellar · REPORTE GLOBAL DE DIAGNÓSTICO'));
-        expect(reportText, contains('Juan Carlos <juanc@restellar.app>'));
+        expect(reportText, contains('REstelar · REPORTE GLOBAL DE DIAGNÓSTICO'));
+        expect(reportText, contains('Juan Carlos <juanc@restelar.app>'));
         expect(reportText, contains('Último error HTTP/Red: GET /api/health -> HTTP 503'));
         expect(reportText, contains('Historial de errores HTTP/Red recientes:'));
         expect(reportText, contains('GPS Y SEGUIMIENTO DE VIAJES'));

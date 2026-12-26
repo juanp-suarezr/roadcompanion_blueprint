@@ -38,7 +38,7 @@ class NavigationPermissionDialog {
             ],
           ),
           content: const Text(
-            'El sensor de ubicación de tu teléfono está apagado. Enciéndelo para que REstellar pueda fijar tu posición en el mapa y guiar tu ruta.',
+            'El sensor de ubicación de tu teléfono está apagado. Enciéndelo para que REstelar pueda fijar tu posición en el mapa y guiar tu ruta.',
             style: TextStyle(
               color: AppColors.textSecondary,
               fontSize: 13,
@@ -97,7 +97,7 @@ class NavigationPermissionDialog {
             ],
           ),
           content: const Text(
-            'El acceso a la ubicación fue denegado permanentemente. Para poder trazar rutas y guiarte en carretera, actívalo en los Ajustes de REstellar.',
+            'El acceso a la ubicación fue denegado permanentemente. Para poder trazar rutas y guiarte en carretera, actívalo en los Ajustes de REstelar.',
             style: TextStyle(
               color: AppColors.textSecondary,
               fontSize: 13,
@@ -154,7 +154,7 @@ class NavigationPermissionDialog {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              'REstellar necesita acceso a tu ubicación precisa para:',
+              'REstelar necesita acceso a tu ubicación precisa para:',
               style: TextStyle(
                 color: AppColors.textPrimary,
                 fontSize: 13,
@@ -174,7 +174,7 @@ class NavigationPermissionDialog {
             ),
             SizedBox(height: 8),
             Text(
-              'REstellar no comparte tu ubicación con terceros ni la almacena en servidores externos.',
+              'REstelar no comparte tu ubicación con terceros ni la almacena en servidores externos.',
               style: TextStyle(color: Colors.white54, fontSize: 11),
             ),
           ],

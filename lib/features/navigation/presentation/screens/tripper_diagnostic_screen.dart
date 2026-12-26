@@ -523,7 +523,7 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
         .join('\n');
 
     final buffer = StringBuffer()
-      ..writeln('=== REstellar · REPORTE DE DIAGNÓSTICO ===')
+      ..writeln('=== REstelar · REPORTE DE DIAGNÓSTICO ===')
       ..writeln('Fecha: ${now.toIso8601String()}')
       ..writeln('Estado BLE: ${_connectionState.name}')
       ..writeln(
@@ -557,14 +557,14 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
         baseDir = await getExternalStorageDirectory();
       } catch (_) {}
       baseDir ??= await getApplicationDocumentsDirectory();
-      final diagDir = Directory('${baseDir.path}/restellar_diagnostics');
+      final diagDir = Directory('${baseDir.path}/restelar_diagnostics');
       if (!await diagDir.exists()) {
         await diagDir.create(recursive: true);
       }
       final stamp =
           '${now.year}${now.month.toString().padLeft(2, '0')}${now.day.toString().padLeft(2, '0')}_'
           '${now.hour.toString().padLeft(2, '0')}${now.minute.toString().padLeft(2, '0')}${now.second.toString().padLeft(2, '0')}';
-      final file = File('${diagDir.path}/restellar_reporte_$stamp.txt');
+      final file = File('${diagDir.path}/restelar_reporte_$stamp.txt');
       await file.writeAsString(reportText);
       savedPath = file.path;
     } catch (_) {
@@ -600,7 +600,7 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
     });
 
     final success = await widget.voiceService!.testVoice(
-      sampleText: 'REstellar: prueba de audio de navegación por voz exitosa.',
+      sampleText: 'REstelar: prueba de audio de navegación por voz exitosa.',
     );
 
     if (mounted) {
@@ -760,7 +760,7 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
                 ),
                 SizedBox(height: 4),
                 Text(
-                  'Realiza la sincronización con la motocicleta estacionada, ignición ON y el Tripper activo. REstellar opera en modo seguro sin modificar la ECU ni el velocímetro. No manipules el smartphone mientras conduces.',
+                  'Realiza la sincronización con la motocicleta estacionada, ignición ON y el Tripper activo. REstelar opera en modo seguro sin modificar la ECU ni el velocímetro. No manipules el smartphone mientras conduces.',
                   style: TextStyle(
                     color: _c.textSecondary,
                     fontSize: 11,
@@ -1293,7 +1293,7 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  'Monitor Waze → REstellar → Tripper',
+                  'Monitor Waze → REstelar → Tripper',
                   style: TextStyle(
                     color: _c.textPrimary,
                     fontSize: 14,
@@ -1640,7 +1640,7 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
           ),
           const SizedBox(height: 6),
           Text(
-            'Si tienes algún problema con tu Tripper Pod o el GPS, exporta el reporte de diagnóstico para compartirlo con el equipo de REstellar.',
+            'Si tienes algún problema con tu Tripper Pod o el GPS, exporta el reporte de diagnóstico para compartirlo con el equipo de REstelar.',
             style: TextStyle(
               color: _c.textSecondary,
               fontSize: 12,
@@ -3173,7 +3173,7 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
                 SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    'REstellar opera en modo de diagnóstico seguro no destructivo. No emite tramas de bytes especulativas ni altera la ECU o el velocímetro de la motocicleta.',
+                    'REstelar opera en modo de diagnóstico seguro no destructivo. No emite tramas de bytes especulativas ni altera la ECU o el velocímetro de la motocicleta.',
                     style: TextStyle(
                       color: _c.textSecondary,
                       fontSize: 11,

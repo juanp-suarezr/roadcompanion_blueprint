@@ -239,7 +239,7 @@ void main() {
         expect(find.text('Modo universal'), findsOneWidget);
         expect(find.text('Sin tramo activo'), findsOneWidget);
         expect(find.text('Detenido / Pausa'), findsOneWidget);
-        expect(find.text('Desbloquear tramos · REstellar Pro'), findsOneWidget);
+        expect(find.text('Desbloquear tramos · REstelar Pro'), findsOneWidget);
         expect(find.text('Autonomía · Pro'), findsOneWidget);
         expect(find.text('Iniciar tramo'), findsNothing);
         expect(fx.locationProvider.streamStartCalls, equals(0));

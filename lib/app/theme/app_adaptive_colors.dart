@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import 'app_colors.dart';
 
 /// Tokens cromáticos adaptativos Claro/Oscuro para mantener coherencia visual
-/// y alto contraste en todas las subpantallas de REstellar.
+/// y alto contraste en todas las subpantallas de REstelar.
 class AppAdaptiveColors {
   final bool isDark;
 

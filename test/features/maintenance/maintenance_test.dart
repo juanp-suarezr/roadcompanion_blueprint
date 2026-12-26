@@ -248,7 +248,7 @@ void main() {
         expect(service.activeRemindersCount, equals(2));
         expect(
           find.textContaining(
-            'Activa REstellar Pro para agregar mantenimientos ilimitados',
+            'Activa REstelar Pro para agregar mantenimientos ilimitados',
           ),
           findsOneWidget,
         );
@@ -257,7 +257,7 @@ void main() {
         await tester.tap(find.text('Cadena (revisar/lubricar)'));
         await tester.pumpAndSettle();
         expect(service.activeRemindersCount, equals(2));
-        expect(find.text('REstellar Pro'), findsOneWidget);
+        expect(find.text('REstelar Pro'), findsOneWidget);
       },
     );
 

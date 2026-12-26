@@ -756,7 +756,7 @@ void main() {
           findsOneWidget,
         );
         expect(find.text('Telemetría de Conexión BLE'), findsOneWidget);
-        expect(find.text('Monitor Waze → REstellar → Tripper'), findsOneWidget);
+        expect(find.text('Monitor Waze → REstelar → Tripper'), findsOneWidget);
         expect(
           find.text('Pruebas de Intercambio Real con el Tablero'),
           findsOneWidget,

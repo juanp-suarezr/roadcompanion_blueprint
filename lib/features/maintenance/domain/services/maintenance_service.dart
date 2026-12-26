@@ -19,7 +19,7 @@ class FreeMaintenanceLimitException implements Exception {
   const FreeMaintenanceLimitException({this.maxFreeReminders = 2});
 
   String get message =>
-      'El plan Gratis permite hasta $maxFreeReminders recordatorios activos. Desbloquea REstellar Pro para agregar recordatorios ilimitados.';
+      'El plan Gratis permite hasta $maxFreeReminders recordatorios activos. Desbloquea REstelar Pro para agregar recordatorios ilimitados.';
 
   @override
   String toString() => 'FreeMaintenanceLimitException: $message';

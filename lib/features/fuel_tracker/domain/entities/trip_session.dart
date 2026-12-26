@@ -34,7 +34,7 @@ enum TripRecordingMode {
       case TripRecordingMode.guidedBridge:
         return 'Con Maps/Waze';
       case TripRecordingMode.internalNav:
-        return 'Navegación REstellar';
+        return 'Navegación REstelar';
       case TripRecordingMode.manualAdjustment:
         return 'Ajuste manual';
     }

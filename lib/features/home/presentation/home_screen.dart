@@ -274,15 +274,15 @@ class HomeScreen extends StatelessWidget {
                   ),
                   const SizedBox(height: 20.0),
 
-                  // 7. SECCIÓN 4 — PLAN RESTELLAR
+                  // 7. SECCIÓN 4 — PLAN RESTELAR
                   const HomeSectionHeader(
-                    title: 'PLAN RESTELLAR',
+                    title: 'PLAN RESTELAR',
                     icon: Icons.workspace_premium_outlined,
                   ),
                   const SizedBox(height: 10.0),
                   HomeWideCard(
                     icon: Icons.workspace_premium_outlined,
-                    title: 'REstellar Pro',
+                    title: 'REstelar Pro',
                     subtitle: 'Auto-reconexión, tramos GPS y analítica',
                     badge: const FeatureBadge.pro(),
                     accentColor: proAccent,

@@ -462,7 +462,7 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'Analítica y Autonomía · REstellar Pro',
+                    'Analítica y Autonomía · REstelar Pro',
                     style: TextStyle(
                       color: _c.textPrimary,
                       fontSize: 13,
@@ -881,7 +881,7 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
                   ? (_tripTracker.isRecording
                         ? 'Grabando en vivo'
                         : '${completedSessions.length} ${completedSessions.length == 1 ? "tramo" : "tramos"}')
-                  : 'REstellar Pro',
+                  : 'REstelar Pro',
               style: TextStyle(
                 color: _tripTracker.isRecording
                     ? _c.success
@@ -1051,7 +1051,7 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
           const SizedBox(width: 10),
           Expanded(
             child: Text(
-              'El rastreo automático de tramos (GPS en segundo plano o con Tripper Pod) es una función de REstellar Pro.',
+              'El rastreo automático de tramos (GPS en segundo plano o con Tripper Pod) es una función de REstelar Pro.',
               style: TextStyle(
                 color: _c.textPrimary,
                 fontSize: 12,
@@ -1067,7 +1067,7 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
             ),
             onPressed: _openPaywall,
             child: const Text(
-              'REstellar Pro',
+              'REstelar Pro',
               style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5),
             ),
           ),

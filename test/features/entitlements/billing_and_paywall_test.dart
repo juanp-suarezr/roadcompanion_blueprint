@@ -263,13 +263,13 @@ void main() {
         await tester.pumpAndSettle();
 
         // 1. Plan Gratis sin Trial usado -> muestra botón de prueba, compra con precio dinámico y restaurar
-        expect(find.text('GRATIS VS. RESTELLAR PRO'), findsOneWidget);
+        expect(find.text('GRATIS VS. RESTELAR PRO'), findsOneWidget);
         expect(
           find.text('Iniciar prueba gratis (7 días o 7 viajes)'),
           findsOneWidget,
         );
         expect(
-          find.text(r'Desbloquear REstellar Pro · $19.900'),
+          find.text(r'Desbloquear REstelar Pro · $19.900'),
           findsOneWidget,
         );
         expect(find.text('Restaurar compras'), findsOneWidget);
@@ -300,9 +300,9 @@ void main() {
         // 4. Compra pendiente -> muestra banner de espera sin otorgar Pro
         billingRepo.autoEmitOnBuy = BillingPurchaseStatus.pending;
         await tester.ensureVisible(
-          find.text(r'Desbloquear REstellar Pro · $19.900'),
+          find.text(r'Desbloquear REstelar Pro · $19.900'),
         );
-        await tester.tap(find.text(r'Desbloquear REstellar Pro · $19.900'));
+        await tester.tap(find.text(r'Desbloquear REstelar Pro · $19.900'));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 50));
 
@@ -319,13 +319,13 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(entitlementService.currentTier, equals(UserTier.pro));
-        expect(find.text('Ya disfrutas de REstellar Pro'), findsOneWidget);
+        expect(find.text('Ya disfrutas de REstelar Pro'), findsOneWidget);
         expect(
           find.text('Iniciar prueba gratis (7 días o 7 viajes)'),
           findsNothing,
         );
         expect(
-          find.textContaining('Desbloquear REstellar Pro'),
+          find.textContaining('Desbloquear REstelar Pro'),
           findsNothing,
         );
       },
@@ -365,7 +365,7 @@ void main() {
         );
         expect(
           find.textContaining(
-            'La compra única de REstellar Pro estará disponible muy pronto en Google Play',
+            'La compra única de REstelar Pro estará disponible muy pronto en Google Play',
           ),
           findsOneWidget,
         );

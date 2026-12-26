@@ -352,7 +352,7 @@ class _MyTripsScreenState extends State<MyTripsScreen> {
           Text(
             nextLevel != null
                 ? 'Te faltan ${stats.kmToNextLevel.toStringAsFixed(1)} km para alcanzar "${nextLevel.name}" (${nextLevel.minKm.toStringAsFixed(0)} km).'
-                : 'Has alcanzado el rango máximo local de piloto REstellar.',
+                : 'Has alcanzado el rango máximo local de piloto REstelar.',
             style: TextStyle(
               color: _c.textSecondary,
               fontSize: 11.5,
@@ -470,7 +470,7 @@ class _MyTripsScreenState extends State<MyTripsScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'GPS automático · REstellar Pro',
+                    'GPS automático · REstelar Pro',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
@@ -781,7 +781,7 @@ class _MyTripsScreenState extends State<MyTripsScreen> {
                 ),
                 const SizedBox(height: 3),
                 Text(
-                  'Tus ${stats.totalDistanceKm.toStringAsFixed(1)} km y ${stats.totalTrips} ${stats.totalTrips == 1 ? 'viaje' : 'viajes'} GPS quedan en tu bitácora base para futuros rankings por kilómetro, por viaje más largo y beneficios con Aliados REstellar.',
+                  'Tus ${stats.totalDistanceKm.toStringAsFixed(1)} km y ${stats.totalTrips} ${stats.totalTrips == 1 ? 'viaje' : 'viajes'} GPS quedan en tu bitácora base para futuros rankings por kilómetro, por viaje más largo y beneficios con Aliados REstelar.',
                   style: TextStyle(
                     color: _c.textSecondary,
                     fontSize: 11.5,

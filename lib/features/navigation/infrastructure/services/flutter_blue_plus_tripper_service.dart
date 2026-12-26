@@ -2504,7 +2504,7 @@ class FlutterBluePlusTripperService implements TripperBleService {
   String exportFullDiagnosticReport() {
     final buffer = StringBuffer();
     final now = DateTime.now().toIso8601String();
-    buffer.writeln('=== INFORME DE DIAGNÓSTICO BLE — RESTELLAR ===');
+    buffer.writeln('=== INFORME DE DIAGNÓSTICO BLE — RESTELAR ===');
     buffer.writeln('Fecha/Hora: $now');
     buffer.writeln('Plataforma: ${kIsWeb ? "Web" : Platform.operatingSystem}');
     buffer.writeln(

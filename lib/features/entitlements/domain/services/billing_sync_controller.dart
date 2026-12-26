@@ -169,8 +169,8 @@ class BillingSyncController extends ChangeNotifier {
         _statusMessage =
             event.message ??
             (event.status == BillingPurchaseStatus.restored
-                ? 'REstellar Pro restaurado correctamente.'
-                : '¡REstellar Pro desbloqueado de por vida!');
+                ? 'REstelar Pro restaurado correctamente.'
+                : '¡REstelar Pro desbloqueado de por vida!');
         _safeNotifyListeners();
         break;
 

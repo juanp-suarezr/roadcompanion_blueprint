@@ -47,8 +47,8 @@ void main() {
       // El puente unificado global debe quedar activo al iniciar la app
       expect(NavigationInstructionBridge.instance.isActive, isTrue);
 
-      // Verificación de elementos clave de la identidad REstellar
-      expect(find.text('REstellar'), findsWidgets);
+      // Verificación de elementos clave de la identidad REstelar
+      expect(find.text('REstelar'), findsWidgets);
       expect(find.text('NAVEGADOR DE RUTA COMPLEMENTARIO'), findsOneWidget);
       expect(find.text('LISTO PARA RODAR'), findsOneWidget);
       expect(find.text('Ir ahora'), findsOneWidget);

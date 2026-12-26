@@ -14,7 +14,7 @@ import '../../features/navigation/domain/services/navigation_diagnostic_logger.d
 import '../../features/navigation/domain/services/tripper_ble_service.dart';
 import '../../features/navigation/infrastructure/services/flutter_blue_plus_tripper_service.dart';
 
-/// Resultado de la exportación del reporte consolidado de diagnóstico de REstellar.
+/// Resultado de la exportación del reporte consolidado de diagnóstico de REstelar.
 class DiagnosticReportExportResult {
   final String content;
   final String? savedFilePath;
@@ -93,7 +93,7 @@ class AppDiagnosticReportService {
 
     final buffer = StringBuffer()
       ..writeln('==================================================')
-      ..writeln('   REstellar · REPORTE GLOBAL DE DIAGNÓSTICO')
+      ..writeln('   REstelar · REPORTE GLOBAL DE DIAGNÓSTICO')
       ..writeln('==================================================')
       ..writeln('Fecha local: ${timestamp.toIso8601String()}')
       ..writeln('Build: ${buildInfo?.formatDisplay() ?? "Versión beta"}')
@@ -252,14 +252,14 @@ class AppDiagnosticReportService {
         baseDir = await getExternalStorageDirectory();
       } catch (_) {}
       baseDir ??= await getApplicationDocumentsDirectory();
-      final diagDir = Directory('${baseDir.path}/restellar_diagnostics');
+      final diagDir = Directory('${baseDir.path}/restelar_diagnostics');
       if (!await diagDir.exists()) {
         await diagDir.create(recursive: true);
       }
       final stamp =
           '${timestamp.year}${timestamp.month.toString().padLeft(2, '0')}${timestamp.day.toString().padLeft(2, '0')}_'
           '${timestamp.hour.toString().padLeft(2, '0')}${timestamp.minute.toString().padLeft(2, '0')}${timestamp.second.toString().padLeft(2, '0')}';
-      final file = File('${diagDir.path}/restellar_reporte_$stamp.txt');
+      final file = File('${diagDir.path}/restelar_reporte_$stamp.txt');
       await file.writeAsString(content);
       savedPath = file.path;
     } catch (_) {

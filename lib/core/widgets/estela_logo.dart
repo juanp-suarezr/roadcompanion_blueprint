@@ -69,7 +69,7 @@ class EstelaLogo extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
-                  'REstellar',
+                  'REstelar',
                   style: TextStyle(
                     fontSize: size * 0.42,
                     fontWeight: FontWeight.w900,
@@ -110,7 +110,7 @@ class EstelaLogo extends StatelessWidget {
             emblem,
             const SizedBox(height: 14.0),
             Text(
-              'REstellar',
+              'REstelar',
               style: TextStyle(
                 fontSize: 28.0,
                 fontWeight: FontWeight.w900,

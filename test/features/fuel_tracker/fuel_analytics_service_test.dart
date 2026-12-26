@@ -413,7 +413,7 @@ void main() {
         expect(find.text('Gasto del mes'), findsOneWidget);
         expect(find.text('80000 COP'), findsOneWidget);
         expect(
-          find.text('Analítica y Autonomía · REstellar Pro'),
+          find.text('Analítica y Autonomía · REstelar Pro'),
           findsOneWidget,
         );
         expect(find.text('~450 km'), findsNothing);

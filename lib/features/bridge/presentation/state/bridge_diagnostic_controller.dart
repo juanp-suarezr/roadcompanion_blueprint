@@ -149,7 +149,7 @@ class BridgeDiagnosticController extends ChangeNotifier {
   /// Nombre visible de la fuente activa real (Waze / Google Maps / Sin navegación).
   String get activeSourceDisplayName {
     if (selectedSource == SelectedNavigationSourceType.internal) {
-      return 'REstellar Interno';
+      return 'REstelar Interno';
     }
     return switch (_arbiter.activeSource) {
       BridgeSourceType.waze => 'Waze',

@@ -12,7 +12,7 @@ import '../../domain/entities/bridge_source_type.dart';
 import '../../infrastructure/services/bridge_native_channel.dart';
 import '../state/bridge_diagnostic_controller.dart';
 
-/// Pantalla de Modo Compañero y diagnóstico técnico para REstellar Bridge.
+/// Pantalla de Modo Compañero y diagnóstico técnico para REstelar Bridge.
 ///
 /// Permite al motociclista verificar en tiempo real:
 /// 1. Selección de fuente del viaje (Waze, Google Maps o Interno).
@@ -107,7 +107,7 @@ class _BridgeDiagnosticScreenState extends State<BridgeDiagnosticScreen>
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'Diagnóstico REstellar Bridge',
+                  'Diagnóstico REstelar Bridge',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
@@ -194,7 +194,7 @@ class _BridgeDiagnosticScreenState extends State<BridgeDiagnosticScreen>
       activeSourceColor = const Color(0xFF33CCFF);
     } else if (activeSourceText == 'Google Maps') {
       activeSourceColor = const Color(0xFF4285F4);
-    } else if (activeSourceText == 'REstellar Interno' ||
+    } else if (activeSourceText == 'REstelar Interno' ||
         activeSourceText == 'RoadCompanion Interno') {
       activeSourceColor = AppColors.cyanLuminous;
     }
@@ -450,7 +450,7 @@ class _BridgeDiagnosticScreenState extends State<BridgeDiagnosticScreen>
           ),
           const SizedBox(height: 8),
           const Text(
-            'REstellar captura de forma local las indicaciones de navegación de Google Maps y Waze. '
+            'REstelar captura de forma local las indicaciones de navegación de Google Maps y Waze. '
             'Los datos nunca salen de tu dispositivo y no se guardan de forma permanente.',
             style: TextStyle(
               color: AppColors.secondaryText,

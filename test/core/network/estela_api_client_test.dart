@@ -445,7 +445,7 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(
-          find.text('Conectado a la nube de REstellar'),
+          find.text('Conectado a la nube de REstelar'),
           findsOneWidget,
         );
         expect(find.text('CONECTADO'), findsOneWidget);

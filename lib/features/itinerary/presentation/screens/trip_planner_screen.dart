@@ -4,7 +4,7 @@ import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:road_companion/road_companion.dart';
 
-/// Pantalla minimalista de planificación de viajes multiparada en REstellar.
+/// Pantalla minimalista de planificación de viajes multiparada en REstelar.
 ///
 /// Permite al motociclista definir un origen, un destino final y paradas intermedias,
 /// calcular el itinerario continuo, explorar POIs sobre el corredor vial y exportar la ruta.
@@ -18,7 +18,7 @@ enum GpsOriginStatus {
   error,
 }
 
-/// Pantalla minimalista de planificación de viajes multiparada en REstellar.
+/// Pantalla minimalista de planificación de viajes multiparada en REstelar.
 ///
 /// Permite al motociclista definir un origen, un destino final y paradas intermedias,
 /// calcular el itinerario continuo, explorar POIs sobre el corredor vial y exportar la ruta.
@@ -1018,7 +1018,7 @@ class _TripPlannerScreenState extends State<TripPlannerScreen> {
         backgroundColor: _c.appBarBg,
         foregroundColor: _c.appBarFg,
         title: Text(
-          'Planificador de Viaje REstellar',
+          'Planificador de Viaje REstelar',
           style: TextStyle(
             color: _c.textPrimary,
             fontWeight: FontWeight.bold,
@@ -1582,7 +1582,7 @@ class _TripPlannerScreenState extends State<TripPlannerScreen> {
             label: Text(
               _isCalculatingRoute
                   ? 'Calculando itinerario...'
-                  : 'Calcular Ruta en REstellar',
+                  : 'Calcular Ruta en REstelar',
               style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
             ),
             onPressed: _isCalculatingRoute ? null : _calculateRoute,
@@ -1661,7 +1661,7 @@ class _TripPlannerScreenState extends State<TripPlannerScreen> {
             ),
             const SizedBox(height: 6),
             Text(
-              'Calcula primero la ruta en REstellar para habilitar la búsqueda inteligente de gasolineras, talleres, restaurantes y miradores a lo largo de tu recorrido.',
+              'Calcula primero la ruta en REstelar para habilitar la búsqueda inteligente de gasolineras, talleres, restaurantes y miradores a lo largo de tu recorrido.',
               textAlign: TextAlign.center,
               style: TextStyle(color: _c.textSecondary, fontSize: 12),
             ),

@@ -81,7 +81,7 @@ void main() {
 
       expect(
         find.textContaining(
-          'Calcula primero la ruta en REstellar para habilitar la búsqueda inteligente',
+          'Calcula primero la ruta en REstelar para habilitar la búsqueda inteligente',
         ),
         findsOneWidget,
       );

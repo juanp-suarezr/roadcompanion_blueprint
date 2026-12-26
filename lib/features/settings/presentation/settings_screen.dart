@@ -360,7 +360,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     const SizedBox(height: 8.0),
                     Text(
                       _syncService.isServerReachable
-                          ? 'Conectado a la nube de REstellar'
+                          ? 'Conectado a la nube de REstelar'
                           : 'Modo local activo (sin conexión)',
                       style: TextStyle(
                         fontSize: 13.0,
@@ -1014,7 +1014,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         ),
                         icon: const Icon(Icons.alt_route_rounded, size: 18.0),
                         label: const Text(
-                          'Diagnóstico REstellar Bridge (Maps & Waze)',
+                          'Diagnóstico REstelar Bridge (Maps & Waze)',
                           style: TextStyle(fontWeight: FontWeight.bold),
                         ),
                         onPressed: () => Navigator.of(context).push(
@@ -1167,7 +1167,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(
-                                  'REstellar',
+                                  'REstelar',
                                   style: TextStyle(
                                     fontSize: 17.0,
                                     fontWeight: FontWeight.w900,

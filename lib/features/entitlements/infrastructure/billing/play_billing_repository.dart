@@ -144,7 +144,7 @@ class PlayBillingRepository implements BillingRepository {
             status: BillingPurchaseStatus.error,
             productId: productId,
             message:
-                'Producto REstellar Pro no disponible por el momento. Verifica tu conexión o intenta más tarde.',
+                'Producto REstelar Pro no disponible por el momento. Verifica tu conexión o intenta más tarde.',
           ),
         );
         return false;
@@ -229,7 +229,7 @@ class PlayBillingRepository implements BillingRepository {
               status: BillingPurchaseStatus.purchased,
               productId: purchase.productID,
               purchaseId: purchase.purchaseID,
-              message: '¡REstellar Pro desbloqueado con éxito!',
+              message: '¡REstelar Pro desbloqueado con éxito!',
             ),
           );
           break;
@@ -239,7 +239,7 @@ class PlayBillingRepository implements BillingRepository {
               status: BillingPurchaseStatus.restored,
               productId: purchase.productID,
               purchaseId: purchase.purchaseID,
-              message: 'Compra de REstellar Pro restaurada correctamente.',
+              message: 'Compra de REstelar Pro restaurada correctamente.',
             ),
           );
           break;

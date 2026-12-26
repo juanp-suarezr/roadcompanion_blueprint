@@ -814,7 +814,7 @@ class _MaintenanceScreenState extends State<MaintenanceScreen> {
           const SizedBox(width: 10),
           Expanded(
             child: Text(
-              'El plan Gratis incluye hasta 2 recordatorios activos. Activa REstellar Pro para agregar mantenimientos ilimitados.',
+              'El plan Gratis incluye hasta 2 recordatorios activos. Activa REstelar Pro para agregar mantenimientos ilimitados.',
               style: TextStyle(
                 color: _c.textPrimary,
                 fontSize: 12,
@@ -830,7 +830,7 @@ class _MaintenanceScreenState extends State<MaintenanceScreen> {
             ),
             onPressed: _openPaywall,
             child: const Text(
-              'REstellar Pro',
+              'REstelar Pro',
               style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5),
             ),
           ),

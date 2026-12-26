@@ -74,7 +74,7 @@ enum NavigationScreenMode {
   demo,
 }
 
-/// Pantalla principal de navegación de REstellar.
+/// Pantalla principal de navegación de REstelar.
 ///
 /// Integra tres experiencias complementarias:
 /// 1. Mapa cartográfico real (OpenStreetMap / CartoDB Dark Matter) con búsqueda y cálculo de rutas.
@@ -727,7 +727,7 @@ class NavigationScreenState extends State<NavigationScreen>
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            'Reporte vial "${report.typeLabel}" registrado en la memoria de REstellar.',
+            'Reporte vial "${report.typeLabel}" registrado en la memoria de REstelar.',
           ),
           backgroundColor: AppColors.cardNavy,
           behavior: SnackBarBehavior.floating,

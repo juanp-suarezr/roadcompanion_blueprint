@@ -174,7 +174,7 @@ class _RoadCompanionAppState extends State<RoadCompanionApp>
           listenable: widget.settings,
           builder: (context, _) {
             return MaterialApp(
-              title: 'REstellar',
+              title: 'REstelar',
               debugShowCheckedModeBanner: false,
               themeMode: widget.settings.themeMode,
               theme: AppTheme.lightTheme,

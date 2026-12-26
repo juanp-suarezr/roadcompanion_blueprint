@@ -4,9 +4,9 @@ import '../../app/theme/app_colors.dart';
 import '../../app/theme/app_typography.dart';
 import 'estela_logo.dart';
 
-/// Encabezado principal de la aplicación REstellar.
+/// Encabezado principal de la aplicación REstelar.
 ///
-/// Presenta el emblema luminoso oficial, el nombre REstellar, el descriptor/eslogan
+/// Presenta el emblema luminoso oficial, el nombre REstelar, el descriptor/eslogan
 /// y acceso táctil a Ajustes.
 class RoadHeader extends StatelessWidget {
   final VoidCallback onSettingsTap;
@@ -38,7 +38,7 @@ class RoadHeader extends StatelessWidget {
                   fit: BoxFit.scaleDown,
                   alignment: Alignment.centerLeft,
                   child: Text(
-                    'REstellar',
+                    'REstelar',
                     maxLines: 1,
                     style: AppTypography.appTitle.copyWith(
                       color: theme.colorScheme.onSurface,

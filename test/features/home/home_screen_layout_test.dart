@@ -191,14 +191,14 @@ void main() {
       Navigator.of(tester.element(find.text('Conectar mi Tripper').first)).pop();
       await tester.pumpAndSettle();
 
-      // Sección 4: PLAN RESTELLAR
+      // Sección 4: PLAN RESTELAR
       await tester.scrollUntilVisible(
-        find.text('PLAN RESTELLAR'),
+        find.text('PLAN RESTELAR'),
         250,
         scrollable: find.byType(Scrollable).first,
       );
-      expect(find.text('PLAN RESTELLAR'), findsOneWidget);
-      expect(find.text('REstellar Pro'), findsOneWidget);
+      expect(find.text('PLAN RESTELAR'), findsOneWidget);
+      expect(find.text('REstelar Pro'), findsOneWidget);
       expect(find.text('PRO'), findsWidgets);
 
       // Sin errores de RenderFlex overflow

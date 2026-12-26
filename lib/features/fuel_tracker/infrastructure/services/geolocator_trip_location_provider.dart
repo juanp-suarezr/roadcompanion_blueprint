@@ -39,7 +39,7 @@ class GeolocatorTripLocationProvider implements TripLocationProvider {
         distanceFilter: distanceFilterMeters,
         intervalDuration: const Duration(seconds: 3),
         foregroundNotificationConfig: const ForegroundNotificationConfig(
-          notificationTitle: 'REstellar · Registrando tramo',
+          notificationTitle: 'REstelar · Registrando tramo',
           notificationText: 'Midiendo kilómetros de tu recorrido',
           notificationIcon: AndroidResource(
             name: 'ic_launcher',

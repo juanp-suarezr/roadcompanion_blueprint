@@ -59,7 +59,7 @@ void main() {
       await tester.pumpWidget(createWidgetUnderTest());
       await tester.pumpAndSettle();
 
-      expect(find.text('Diagnóstico REstellar Bridge'), findsOneWidget);
+      expect(find.text('Diagnóstico REstelar Bridge'), findsOneWidget);
       expect(find.text('Google Maps & Waze -> Tripper'), findsOneWidget);
       expect(find.text('Acceso a Notificaciones: CONCEDIDO'), findsOneWidget);
       expect(find.text('Escucha nativa activa'), findsOneWidget);

@@ -132,7 +132,7 @@ _buildTestRig({
   if (withAuthenticatedSession) {
     initialPrefs[AuthService.sessionStorageKey] = jsonEncode({
       'user_id': 42,
-      'email': 'rider@restellar.app',
+      'email': 'rider@restelar.app',
       'display_name': 'Rider Test',
       'bearer_token': 'jwt-auto-sync-token',
       'signed_in_at': clock().toUtc().toIso8601String(),

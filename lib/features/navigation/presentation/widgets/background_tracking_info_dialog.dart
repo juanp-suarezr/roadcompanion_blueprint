@@ -49,7 +49,7 @@ class BackgroundTrackingInfoDialog extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             const Text(
-              'Para mantener el seguimiento activo cuando apagues la pantalla o cambies de aplicación, REstellar utiliza un servicio en primer plano de Android.',
+              'Para mantener el seguimiento activo cuando apagues la pantalla o cambies de aplicación, REstelar utiliza un servicio en primer plano de Android.',
               style: TextStyle(
                 color: AppColors.textSecondary,
                 fontSize: 13,
@@ -82,7 +82,7 @@ class BackgroundTrackingInfoDialog extends StatelessWidget {
               icon: Icons.battery_alert_rounded,
               title: 'Ahorro de batería y fabricantes',
               body:
-                  'Si tu teléfono (Xiaomi, Samsung, Huawei, etc.) cierra la app al bloquearse, desactiva la "Optimización de batería" para REstellar en Ajustes.',
+                  'Si tu teléfono (Xiaomi, Samsung, Huawei, etc.) cierra la app al bloquearse, desactiva la "Optimización de batería" para REstelar en Ajustes.',
             ),
           ],
         ),

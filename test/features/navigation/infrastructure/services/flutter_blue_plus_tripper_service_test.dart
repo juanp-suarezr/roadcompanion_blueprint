@@ -79,7 +79,7 @@ void main() {
       () {
         final service = FlutterBluePlusTripperService();
         final report = service.exportFullDiagnosticReport();
-        expect(report, contains('INFORME DE DIAGNÓSTICO BLE — RESTELLAR'));
+        expect(report, contains('INFORME DE DIAGNÓSTICO BLE — RESTELAR'));
         expect(report, contains('Estado de conexión: idle'));
         expect(report, contains('Dispositivos descubiertos (0)'));
         expect(report, contains('Última trama navegación:'));

@@ -598,7 +598,7 @@ class _SoloCockpitScreenState extends State<SoloCockpitScreen> {
               ),
               icon: const Icon(Icons.lock_outline_rounded, size: 18),
               label: const Text(
-                'Desbloquear tramos · REstellar Pro',
+                'Desbloquear tramos · REstelar Pro',
                 style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
               ),
               onPressed: _openPaywall,
@@ -723,7 +723,7 @@ class _SoloCockpitScreenState extends State<SoloCockpitScreen> {
                               ),
                               const SizedBox(height: 2),
                               Text(
-                                'Ver REstellar Pro',
+                                'Ver REstelar Pro',
                                 style: TextStyle(
                                   color: c.textPrimary,
                                   fontSize: 13.5,

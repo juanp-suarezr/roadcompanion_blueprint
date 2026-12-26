@@ -87,7 +87,7 @@ class _EstelaProPaywallScreenState extends State<EstelaProPaywallScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text(
-            '¡Prueba gratis de REstellar Pro activada (7 días o 7 viajes)!',
+            '¡Prueba gratis de REstelar Pro activada (7 días o 7 viajes)!',
           ),
           backgroundColor: AppColors.deepBlue,
         ),
@@ -124,7 +124,7 @@ class _EstelaProPaywallScreenState extends State<EstelaProPaywallScreen> {
         foregroundColor: c.appBarFg,
         elevation: 0,
         title: const Text(
-          'REstellar Pro',
+          'REstelar Pro',
           style: TextStyle(fontWeight: FontWeight.w800),
         ),
       ),
@@ -148,7 +148,7 @@ class _EstelaProPaywallScreenState extends State<EstelaProPaywallScreen> {
                 title: 'Compra pendiente de confirmación',
                 message:
                     _billingController.statusMessage ??
-                    'Esperando confirmación de Google Play. REstellar Pro se activará automáticamente al acreditarse.',
+                    'Esperando confirmación de Google Play. REstelar Pro se activará automáticamente al acreditarse.',
               ),
               const SizedBox(height: 14),
             ] else if (_billingController.statusMessage != null &&
@@ -257,7 +257,7 @@ class _EstelaProPaywallScreenState extends State<EstelaProPaywallScreen> {
                     border: Border.all(color: c.border),
                   ),
                   child: Text(
-                    'La compra única de REstellar Pro estará disponible muy pronto en Google Play. Mientras tanto, disfruta la prueba gratis y todas las funciones base.',
+                    'La compra única de REstelar Pro estará disponible muy pronto en Google Play. Mientras tanto, disfruta la prueba gratis y todas las funciones base.',
                     textAlign: TextAlign.center,
                     style: TextStyle(
                       color: c.textSecondary,
@@ -310,9 +310,9 @@ class _EstelaProPaywallScreenState extends State<EstelaProPaywallScreen> {
     if (isPending) return 'Compra pendiente en Google Play...';
     if (isLoading) return 'Consultando precio en Google Play...';
     if (product != null) {
-      return 'Desbloquear REstellar Pro · ${product.priceLabel}';
+      return 'Desbloquear REstelar Pro · ${product.priceLabel}';
     }
-    return 'Desbloquear REstellar Pro';
+    return 'Desbloquear REstelar Pro';
   }
 
   Widget _buildHeroStatusCard({
@@ -330,7 +330,7 @@ class _EstelaProPaywallScreenState extends State<EstelaProPaywallScreen> {
 
     if (isPro) {
       badgeText = 'LICENCIA ACTIVA · ${tier.displayName.toUpperCase()}';
-      titleText = 'Ya disfrutas de REstellar Pro';
+      titleText = 'Ya disfrutas de REstelar Pro';
       subtitleText =
           'Todas las funciones avanzadas de reconexión automática, analítica y exportación están desbloqueadas en este dispositivo.';
       accent = c.accent;
@@ -339,7 +339,7 @@ class _EstelaProPaywallScreenState extends State<EstelaProPaywallScreen> {
       titleText =
           '$daysRemaining ${daysRemaining == 1 ? "día" : "días"} · $tripsRemaining ${tripsRemaining == 1 ? "viaje" : "viajes"} restantes';
       subtitleText =
-          'Estás probando todas las ventajas de REstellar Pro. Desbloquéalo en un pago único para conservarlas sin límite.';
+          'Estás probando todas las ventajas de REstelar Pro. Desbloquéalo en un pago único para conservarlas sin límite.';
       accent = c.accent;
     } else {
       badgeText = 'PLAN ACTUAL · GRATIS';
@@ -515,7 +515,7 @@ class _EstelaProPaywallScreenState extends State<EstelaProPaywallScreen> {
               Expanded(
                 flex: 5,
                 child: Text(
-                  'GRATIS VS. RESTELLAR PRO',
+                  'GRATIS VS. RESTELAR PRO',
                   style: TextStyle(
                     color: c.textSecondary,
                     fontSize: 11.5,
