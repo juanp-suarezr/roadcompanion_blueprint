@@ -88,6 +88,14 @@ class MainActivity : FlutterActivity() {
                         )
                     )
                 }
+                "setTripperAlertsEnabled" -> {
+                    val enabled = call.argument<Boolean>("enabled") ?: false
+                    TripperAlertNotificationObserver.isEnabled = enabled
+                    if (!enabled) {
+                        TripperAlertNotificationObserver.clearState()
+                    }
+                    result.success(true)
+                }
                 else -> {
                     result.notImplemented()
                 }
@@ -108,6 +116,24 @@ class MainActivity : FlutterActivity() {
 
                 override fun onCancel(arguments: Any?) {
                     NavigationNotificationListenerService.notificationListener = null
+                }
+            }
+        )
+
+        // Canal de eventos independiente para alertas temporales del Tripper Pod (llamadas/mensajes)
+        val TRIPPER_ALERTS_EVENT_CHANNEL = "es.estela/tripper_alerts"
+        EventChannel(flutterEngine.dartExecutor.binaryMessenger, TRIPPER_ALERTS_EVENT_CHANNEL).setStreamHandler(
+            object : EventChannel.StreamHandler {
+                override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
+                    TripperAlertNotificationObserver.alertListener = { payload ->
+                        runOnUiThread {
+                            events?.success(payload)
+                        }
+                    }
+                }
+
+                override fun onCancel(arguments: Any?) {
+                    TripperAlertNotificationObserver.alertListener = null
                 }
             }
         )

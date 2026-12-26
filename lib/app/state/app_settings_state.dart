@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import '../../core/network/sync_service.dart';
 import '../../features/bridge/infrastructure/services/bridge_native_channel.dart';
 import '../../features/maintenance/domain/entities/moto_profile.dart';
+import '../../features/navigation/alerts/tripper_alert_channels.dart';
+import '../../features/navigation/alerts/tripper_weather_alert_monitor.dart';
 import '../../features/navigation/domain/services/navigation_source.dart';
 import 'app_settings_service.dart';
 
@@ -20,12 +22,14 @@ class AppSettingsState extends ChangeNotifier {
   late String _activeMotorcycleId;
   late SelectedNavigationSourceType _selectedNavigationSource;
   late bool _developerModeEnabled;
+  late bool _enableTripperAlerts;
   int _idCounter = 0;
 
   AppSettingsState(this._service) {
     _themeMode = _service.loadThemeMode();
     _selectedNavigationSource = _service.loadSelectedNavigationSource();
     _developerModeEnabled = _service.loadDeveloperModeEnabled();
+    _enableTripperAlerts = _service.loadEnableTripperAlerts();
 
     final loadedGarage = _service.loadGarage();
     if (loadedGarage.isNotEmpty) {
@@ -121,6 +125,22 @@ class AppSettingsState extends ChangeNotifier {
 
   /// Indica si el Modo desarrollador (herramientas avanzadas de diagnóstico) está activo.
   bool get developerModeEnabled => _developerModeEnabled;
+
+  /// Feature Flag de alertas temporales en el Tripper Pod (llamadas, mensajes, clima).
+  bool get enableTripperAlerts => _enableTripperAlerts;
+
+  /// Activa o desactiva las alertas temporales en el Tripper Pod y sincroniza
+  /// el árbitro, el canal nativo Android y el monitor de clima al instante.
+  void setEnableTripperAlerts(bool enabled) {
+    if (_enableTripperAlerts == enabled) return;
+    _enableTripperAlerts = enabled;
+    notifyListeners();
+    unawaited(_service.saveEnableTripperAlerts(enabled));
+    try {
+      unawaited(TripperAlertChannels.instance.setEnabled(enabled));
+      TripperWeatherAlertMonitor.instance.setEnabled(enabled);
+    } catch (_) {}
+  }
 
   /// Activa o desactiva el Modo desarrollador y persiste el cambio.
   void setDeveloperModeEnabled(bool enabled) {

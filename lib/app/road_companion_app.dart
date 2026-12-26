@@ -12,6 +12,8 @@ import '../features/fuel_tracker/domain/services/fuel_tracker_service.dart';
 import '../features/fuel_tracker/domain/services/trip_distance_tracker.dart';
 import '../features/home/presentation/home_screen.dart';
 import '../features/maintenance/domain/services/maintenance_service.dart';
+import '../features/navigation/alerts/tripper_alert_channels.dart';
+import '../features/navigation/alerts/tripper_weather_alert_monitor.dart';
 import '../features/navigation/infrastructure/services/navigation_instruction_bridge.dart';
 import '../features/navigation/infrastructure/services/tripper_reconnection_coordinator.dart';
 import '../features/navigation/presentation/state/imported_route_state.dart';
@@ -48,6 +50,13 @@ class _RoadCompanionAppState extends State<RoadCompanionApp>
       NavigationInstructionBridge.instance.start();
     } catch (_) {
       // Tolerar ausencia de canal nativo o fallos no fatales al iniciar el puente global
+    }
+    try {
+      final alertsEnabled = widget.settings.enableTripperAlerts;
+      unawaited(TripperAlertChannels.instance.setEnabled(alertsEnabled));
+      TripperWeatherAlertMonitor.instance.setEnabled(alertsEnabled);
+    } catch (_) {
+      // Aislamiento total: si falla la capa de alertas, la navegación continúa intacta
     }
     try {
       SyncService.instance.configureAutoSync(settings: widget.settings);

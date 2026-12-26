@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 import 'package:permission_handler/permission_handler.dart';
 
+import '../../alerts/tripper_display_arbiter.dart';
 import '../../domain/entities/tripper_connection_state.dart';
 import '../../domain/entities/tripper_device.dart';
 import '../../domain/entities/tripper_gatt_info.dart';
@@ -85,6 +86,16 @@ class FlutterBluePlusTripperService implements TripperBleService {
   bool _isNavScreenActive = false;
   bool _isTestManeuverActive = false;
   String? _nextCorrelationId;
+  TripperDisplayArbiter? _displayArbiter;
+
+  TripperDisplayArbiter get _arbiter =>
+      _displayArbiter ?? TripperDisplayArbiter.instance;
+
+  /// Permite inyectar un [TripperDisplayArbiter] específico en pruebas unitarias.
+  @visibleForTesting
+  void setDisplayArbiter(TripperDisplayArbiter? arbiter) {
+    _displayArbiter = arbiter;
+  }
 
   void setNextCorrelationId(String? correlationId) {
     _nextCorrelationId = correlationId;
@@ -292,6 +303,12 @@ class FlutterBluePlusTripperService implements TripperBleService {
     }
     _log('Estado conexión BLE: ${state.displayName} (${state.name})');
     _syncForegroundServiceForState(state);
+    if (state == TripperConnectionState.disconnected ||
+        state == TripperConnectionState.idle) {
+      try {
+        _arbiter.onNavigationStopped(fromDisconnect: true);
+      } catch (_) {}
+    }
   }
 
   void _syncForegroundServiceForState(TripperConnectionState state) {
@@ -2067,6 +2084,18 @@ class FlutterBluePlusTripperService implements TripperBleService {
     // Si la trama es de navegación (0x10 0x11), la marcamos como paquete activo para el bucle de refresco (watchdog 2s)
     bool shouldExitTestState = false;
     if (bytes.length == 20 && bytes[0] == 0x10 && bytes[1] == 0x11) {
+      // Capa aditiva de alertas Tripper (bypass inmediato si el toggle está apagado)
+      try {
+        final shouldTransmit = _arbiter.onOutgoingNavigationPacket(
+          bytes,
+          description: 'TRAMA_CRUDA_PANTALLA (0x10 0x11)',
+          isManualTest: isManualOrTestTx,
+        );
+        if (!shouldTransmit) {
+          return true;
+        }
+      } catch (_) {}
+
       final incomingHex = hex;
       final now = DateTime.now();
       _activeNavPacket = Uint8List.fromList(bytes);
@@ -2239,6 +2268,9 @@ class FlutterBluePlusTripperService implements TripperBleService {
     _activeNavDescription = null;
     _isNavScreenActive = false;
     _isTestManeuverActive = false;
+    try {
+      _arbiter.onNavigationStopped();
+    } catch (_) {}
 
     // 2. Purgar de la cola cualquier trama de navegación (0x10 0x11) pendiente
     int purgedCount = 0;
@@ -2311,6 +2343,30 @@ class FlutterBluePlusTripperService implements TripperBleService {
       _isNavScreenActive = false;
       _isTestManeuverActive = false;
     }
+    try {
+      _arbiter.onNavigationStopped();
+    } catch (_) {}
+  }
+
+  /// Envía una trama directa de 20 bytes emitida por [TripperDisplayArbiter]
+  /// (alerta temporal o restauración instantánea de `lastNavPacket`) sin reingresar al árbitro.
+  Future<bool> sendOverlayPacketDirect(
+    List<int> bytes, {
+    required String description,
+  }) async {
+    if (_writeCharacteristic == null ||
+        _activeBleDevice == null ||
+        !_isNativeDeviceConnected() ||
+        !_currentState.isReadyForNavigation) {
+      return false;
+    }
+    if (bytes.length == 20 && bytes[0] == 0x10 && bytes[1] == 0x11) {
+      _activeNavPacket = Uint8List.fromList(bytes);
+      _activeNavDescription = description;
+      _isNavScreenActive = true;
+      _isTestManeuverActive = false;
+    }
+    return _enqueuePacket(bytes, description: description);
   }
 
   void logAppLifecycleState(String lifecycleState) {
@@ -2345,6 +2401,17 @@ class FlutterBluePlusTripperService implements TripperBleService {
 
     _log(maneuver.toDiagnosticString());
     final bytes = maneuver.toProtocolPacket();
+    // Capa aditiva de alertas Tripper (bypass inmediato si el toggle está apagado)
+    try {
+      final shouldTransmit = _arbiter.onOutgoingNavigationPacket(
+        bytes,
+        explicitDistanceMeters: maneuver.distanceMeters.round(),
+        description: maneuver.toDiagnosticString(),
+      );
+      if (!shouldTransmit) {
+        return true;
+      }
+    } catch (_) {}
     _activeNavPacket = Uint8List.fromList(bytes);
     _activeNavDescription = maneuver.toDiagnosticString();
     _isNavScreenActive = true;

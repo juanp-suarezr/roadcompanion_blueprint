@@ -931,6 +931,56 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
             const SizedBox(height: 24.0),
 
+            // --- SECCIÓN 5: ALERTAS EN TRIPPER POD (BETA · FEATURE FLAG) ---
+            _buildSectionHeader(
+              'ALERTAS EN TRIPPER POD (BETA)',
+              Icons.notifications_active_outlined,
+            ),
+            const SizedBox(height: 10.0),
+            Card(
+              key: const Key('settings_tripper_alerts_card'),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12.0,
+                  vertical: 8.0,
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    SwitchListTile(
+                      key: const Key('settings_tripper_alerts_switch'),
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 4.0,
+                      ),
+                      activeThumbColor: AppColors.cyanLuminous,
+                      title: const Text(
+                        'Alertas temporales en el Pod',
+                        style: TextStyle(
+                          fontSize: 15.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      subtitle: Text(
+                        'Muestra avisos breves de llamadas (111 m), mensajes prioritarios (222 m, máx. cada 2 min) y mal clima (777 m) sin interrumpir giros a menos de 300 m.',
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          color: isDark
+                              ? AppColors.secondaryTextDark
+                              : AppColors.secondaryTextLight,
+                          height: 1.35,
+                        ),
+                      ),
+                      value: settings.enableTripperAlerts,
+                      onChanged: (value) {
+                        settings.setEnableTripperAlerts(value);
+                      },
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 24.0),
+
             if (settings.developerModeEnabled) ...[
               _buildSectionHeader(
                 'MODO DESARROLLADOR',

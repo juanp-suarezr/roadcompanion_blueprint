@@ -209,6 +209,11 @@ class NavigationNotificationListenerService : NotificationListenerService() {
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         processPostedNotification(sbn, isActiveSync = false)
+        try {
+            TripperAlertNotificationObserver.onNotificationPosted(sbn)
+        } catch (_: Throwable) {
+            // Aislamiento total: fallos en alertas temporales nunca afectan la navegación
+        }
     }
 
     private fun processPostedNotification(sbn: StatusBarNotification?, isActiveSync: Boolean) {
@@ -410,6 +415,9 @@ class NavigationNotificationListenerService : NotificationListenerService() {
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {
+        try {
+            TripperAlertNotificationObserver.onNotificationRemoved(sbn)
+        } catch (_: Throwable) {}
         if (sbn == null) return
         val packageName = sbn.packageName ?: return
 

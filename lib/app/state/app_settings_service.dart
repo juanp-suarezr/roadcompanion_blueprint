@@ -22,6 +22,7 @@ class AppSettingsService {
   static const String _keyMotorcycleGarage = 'rc_moto_garage_v1';
   static const String _keyActiveMotorcycleId = 'rc_active_moto_id_v1';
   static const String _keyDeveloperMode = 'rc_developer_mode_v1';
+  static const String _keyEnableTripperAlerts = 'rc_enable_tripper_alerts_v1';
 
   final SharedPreferences? _prefs;
 
@@ -184,5 +185,15 @@ class AppSettingsService {
   /// Persiste el estado del Modo desarrollador.
   Future<void> saveDeveloperModeEnabled(bool enabled) async {
     await _prefs?.setBool(_keyDeveloperMode, enabled);
+  }
+
+  /// Carga el Feature Flag de alertas temporales en el Tripper Pod (por defecto `false`).
+  bool loadEnableTripperAlerts() {
+    return _prefs?.getBool(_keyEnableTripperAlerts) ?? false;
+  }
+
+  /// Persiste el Feature Flag de alertas temporales en el Tripper Pod.
+  Future<void> saveEnableTripperAlerts(bool enabled) async {
+    await _prefs?.setBool(_keyEnableTripperAlerts, enabled);
   }
 }
