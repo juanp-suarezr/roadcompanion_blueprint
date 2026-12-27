@@ -13,7 +13,7 @@ class BetaGateConfig {
   /// URL del endpoint PHP desplegado en Hostinger.
   /// REEMPLAZAR antes de compilar la APK Beta (ej. `https://restelar.glbmultienvios.com/api/beta-status.php`).
   static const String betaStatusUrl =
-      'https://TU-DOMINIO.com/api/beta-status.php';
+    'https://restelar.glbmultienvios.com/api/beta-status.php';
 
   /// Código numérico de compilación actual de esta APK Beta.
   /// Debe ser `>= min_version_code` devuelto por el servidor.
