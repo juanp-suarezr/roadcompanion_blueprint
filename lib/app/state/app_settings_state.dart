@@ -129,16 +129,44 @@ class AppSettingsState extends ChangeNotifier {
   /// Feature Flag de alertas temporales en el Tripper Pod (llamadas, mensajes, clima).
   bool get enableTripperAlerts => _enableTripperAlerts;
 
-  /// Activa o desactiva las alertas temporales en el Tripper Pod y sincroniza
-  /// el árbitro, el canal nativo Android y el monitor de clima al instante.
-  void setEnableTripperAlerts(bool enabled) {
-    if (_enableTripperAlerts == enabled) return;
+  /// Activa o desactiva las alertas temporales en el Tripper Pod, persiste el
+  /// estado inmediatamente en almacenamiento local y sincroniza el árbitro,
+  /// el canal nativo Android y el monitor de clima al instante.
+  Future<void> setEnableTripperAlerts(bool enabled) async {
+    final changed = _enableTripperAlerts != enabled;
     _enableTripperAlerts = enabled;
-    notifyListeners();
-    unawaited(_service.saveEnableTripperAlerts(enabled));
+    if (changed) {
+      notifyListeners();
+    }
+    await _service.saveEnableTripperAlerts(enabled);
     try {
-      unawaited(TripperAlertChannels.instance.setEnabled(enabled));
+      await TripperAlertChannels.instance.setEnabled(enabled);
       TripperWeatherAlertMonitor.instance.setEnabled(enabled);
+    } catch (_) {}
+  }
+
+  /// Recarga y sincroniza el switch de alertas temporales desde almacenamiento
+  /// local (y respaldo nativo Android si faltara la clave en Flutter) sin pisar
+  /// nunca un estado `true` ya guardado con `false` mientras se consultan permisos.
+  Future<void> syncTripperAlertsFromStorage() async {
+    bool? persisted = await _service.reloadEnableTripperAlerts();
+    if (persisted == null) {
+      final nativeFallback =
+          await TripperAlertChannels.instance.readNativeEnabledFallback();
+      if (nativeFallback != null) {
+        persisted = nativeFallback;
+        await _service.saveEnableTripperAlerts(nativeFallback);
+      }
+    }
+
+    if (persisted != null && persisted != _enableTripperAlerts) {
+      _enableTripperAlerts = persisted;
+      notifyListeners();
+    }
+
+    try {
+      await TripperAlertChannels.instance.setEnabled(_enableTripperAlerts);
+      TripperWeatherAlertMonitor.instance.setEnabled(_enableTripperAlerts);
     } catch (_) {}
   }
 
@@ -203,11 +231,22 @@ class AppSettingsState extends ChangeNotifier {
   }
 
   /// Actualiza una motocicleta existente por su `id`.
-  Future<void> updateMotorcycle(MotoProfile updated) async {
+  ///
+  /// Por seguridad, si [updated.tripperMacAddress] llega vacío/nulo y la moto
+  /// ya tenía una MAC guardada, conserva la MAC existente salvo que
+  /// [allowClearTripperMac] sea `true` explícitamente.
+  Future<void> updateMotorcycle(
+    MotoProfile updated, {
+    bool allowClearTripperMac = false,
+  }) async {
     final idx = _garage.indexWhere((m) => m.id == updated.id);
     if (idx < 0) return;
 
-    final normalizedMac = MotoProfile.normalizeMac(updated.tripperMacAddress);
+    final existing = _garage[idx];
+    final incomingMac = MotoProfile.normalizeMac(updated.tripperMacAddress);
+    final normalizedMac = allowClearTripperMac
+        ? incomingMac
+        : (incomingMac ?? MotoProfile.normalizeMac(existing.tripperMacAddress));
     if (normalizedMac != null) {
       _clearDuplicateMac(normalizedMac, exceptMotoId: updated.id);
     }
@@ -263,6 +302,40 @@ class AppSettingsState extends ChangeNotifier {
       }
     }
     return null;
+  }
+
+  /// Persiste inmediatamente la dirección MAC del Tripper Pod al primer intento
+  /// de conexión (antes de esperar confirmación GATT completa):
+  /// - Si otra motocicleta del garaje ya tiene esa MAC, la selecciona como activa.
+  /// - Si ninguna moto la tiene, la guarda en la motocicleta activa, persiste en
+  ///   almacenamiento local y dispara `SyncService.instance.scheduleAutoSync()`.
+  Future<MotoProfile?> bindTripperMacOnConnectionAttempt(String mac) async {
+    final normalized = MotoProfile.normalizeMac(mac);
+    if (normalized == null) return null;
+
+    for (final moto in _garage) {
+      if (MotoProfile.normalizeMac(moto.tripperMacAddress) == normalized) {
+        if (_activeMotorcycleId != moto.id) {
+          await setActiveMotorcycle(moto.id);
+        }
+        return activeMotorcycle;
+      }
+    }
+
+    final current = activeMotorcycle;
+    final idx = _garage.indexWhere((m) => m.id == current.id);
+    if (idx < 0) return null;
+
+    _clearDuplicateMac(normalized, exceptMotoId: current.id);
+    final updated = current.copyWith(
+      tripperMacAddress: normalized,
+      updatedAt: DateTime.now().toUtc(),
+    );
+    _garage[idx] = updated;
+    notifyListeners();
+    await _persistGarageAndActive();
+    SyncService.instance.scheduleAutoSync();
+    return updated;
   }
 
   /// Actualiza y persiste la ficha de la motocicleta **activa** (retrocompatible).

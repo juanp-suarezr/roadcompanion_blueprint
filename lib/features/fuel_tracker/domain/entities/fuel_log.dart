@@ -136,13 +136,27 @@ class FuelLog {
           ((json['totalCost'] ?? json['total_cost']) as num?)?.toDouble() ??
           0.0,
       currency: rawCurrency.isNotEmpty ? rawCurrency : defaultCurrency,
-      isFullTank: (json['isFullTank'] ?? json['is_full_tank']) as bool? ?? true,
+      isFullTank: _parseBool(
+        json['isFullTank'] ?? json['is_full_tank'],
+        fallback: true,
+      ),
       stationName: ((json['stationName'] ?? json['station_name']) as String?)
           ?.trim(),
       notes: (json['notes'] as String?)?.trim(),
       updatedAt:
           rawUpdated != null ? DateTime.tryParse(rawUpdated)?.toUtc() : null,
     );
+  }
+
+  static bool _parseBool(dynamic raw, {required bool fallback}) {
+    if (raw is bool) return raw;
+    if (raw is num) return raw != 0;
+    if (raw is String) {
+      final clean = raw.trim().toLowerCase();
+      if (clean == 'true' || clean == '1' || clean == 'yes') return true;
+      if (clean == 'false' || clean == '0' || clean == 'no') return false;
+    }
+    return fallback;
   }
 
   @override

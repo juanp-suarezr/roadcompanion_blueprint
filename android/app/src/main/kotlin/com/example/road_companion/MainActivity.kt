@@ -59,6 +59,7 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        TripperAlertNotificationObserver.initFromPrefs(this)
 
         // Canal de control para verificación de permisos y navegación hacia ajustes
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CONTROL_CHANNEL).setMethodCallHandler { call, result ->
@@ -134,11 +135,11 @@ class MainActivity : FlutterActivity() {
                 }
                 "setTripperAlertsEnabled" -> {
                     val enabled = call.argument<Boolean>("enabled") ?: false
-                    TripperAlertNotificationObserver.isEnabled = enabled
-                    if (!enabled) {
-                        TripperAlertNotificationObserver.clearState()
-                    }
+                    TripperAlertNotificationObserver.setEnabledAndPersist(this, enabled)
                     result.success(true)
+                }
+                "getTripperAlertsEnabled" -> {
+                    result.success(TripperAlertNotificationObserver.loadSavedEnabled(this))
                 }
                 else -> {
                     result.notImplemented()

@@ -28,6 +28,18 @@ class TripperAlertChannels {
 
   bool get isListening => _isListening;
 
+  /// Consulta el respaldo nativo persistido en Android (`getTripperAlertsEnabled`)
+  /// en solo lectura. Retorna `null` si nunca se guardó o en entornos sin canal nativo.
+  Future<bool?> readNativeEnabledFallback() async {
+    try {
+      return await _controlChannel.invokeMethod<bool>(
+        'getTripperAlertsEnabled',
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Sincroniza el Feature Flag en el lado nativo Android y activa/desactiva
   /// la suscripción al `EventChannel` de alertas.
   Future<void> setEnabled(bool enabled) async {

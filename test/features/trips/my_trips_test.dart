@@ -72,7 +72,7 @@ void main() {
       expect(roundTrip.displayTitle, equals('Medellín → Santa Elena'));
     });
 
-    test('Calcula totales, récord, nivel e insignias excluyendo manualAdjustment', () {
+    test('Calcula totales, récord, nivel e insignias incluyendo manualAdjustment', () {
       final now = DateTime(2026, 12, 23, 18, 0);
       final sessions = [
         TripSession(
@@ -107,7 +107,7 @@ void main() {
           pointCount: 140,
           estimatedAvgSpeedKmh: 60.0,
         ),
-        // Ajuste manual de odómetro NO debe contar en ranking de viajes/km
+        // Ajuste manual de odómetro SÍ cuenta en viajes y km acumulados
         TripSession(
           id: 'adj1',
           startedAt: DateTime(2026, 12, 21, 10, 0),
@@ -118,42 +118,44 @@ void main() {
       ];
 
       final stats = TripStatsCalculator.calculate(sessions, now: now);
-      expect(stats.totalTrips, equals(3));
-      expect(stats.totalDistanceKm, closeTo(267.4, 0.01));
-      expect(stats.longestTrip?.id, equals('t3'));
-      expect(stats.longestTripKm, closeTo(120.0, 0.01));
-      expect(stats.thisMonthTrips, equals(2));
-      expect(stats.thisMonthDistanceKm, closeTo(147.4, 0.01));
-      // 267.4 km -> Nivel 3 "Viajero de Carretera" (250 - 1000 km)
+      expect(stats.totalTrips, equals(4));
+      expect(stats.totalDistanceKm, closeTo(667.4, 0.01));
+      expect(stats.longestTrip?.id, equals('adj1'));
+      expect(stats.longestTripKm, closeTo(400.0, 0.01));
+      expect(stats.thisMonthTrips, equals(3));
+      expect(stats.thisMonthDistanceKm, closeTo(547.4, 0.01));
+      // 667.4 km -> Nivel 3 "Viajero de Carretera" (250 - 1000 km)
       expect(stats.currentLevel.tierIndex, equals(3));
       expect(stats.currentLevel.name, equals('Viajero de Carretera'));
       expect(stats.nextLevel?.name, equals('Rutero REstelar'));
-      expect(stats.kmToNextLevel, closeTo(732.6, 0.1));
+      expect(stats.kmToNextLevel, closeTo(332.6, 0.1));
 
       final unlockedIds = stats.achievements
           .where((a) => a.unlocked)
           .map((a) => a.id)
           .toSet();
-      expect(unlockedIds, containsAll(['first_ride', 'route_50km', 'route_100km']));
-      expect(unlockedIds, isNot(contains('total_500km')));
+      expect(
+        unlockedIds,
+        containsAll(['first_ride', 'route_50km', 'route_100km', 'total_500km']),
+      );
 
-      // Ordenar por más km coloca t3 (120 km) primero
+      // Ordenar por más km coloca adj1 (400 km) primero
       final byDistance = TripStatsCalculator.filterAndSort(
         TripStatsCalculator.completedRealTrips(sessions),
         period: TripHistoryPeriodFilter.all,
         sortOrder: TripHistorySortOrder.longestDistance,
         now: now,
       );
-      expect(byDistance.map((e) => e.id).toList(), equals(['t3', 't1', 't2']));
+      expect(byDistance.map((e) => e.id).toList(), equals(['adj1', 't3', 't1', 't2']));
 
-      // Filtrar últimos 7 días (now = 23 dic -> solo t1 del 20 dic)
+      // Filtrar últimos 7 días (now = 23 dic -> adj1 del 21 dic y t1 del 20 dic)
       final last7 = TripStatsCalculator.filterAndSort(
         TripStatsCalculator.completedRealTrips(sessions),
         period: TripHistoryPeriodFilter.last7Days,
         sortOrder: TripHistorySortOrder.recent,
         now: now,
       );
-      expect(last7.map((e) => e.id).toList(), equals(['t1']));
+      expect(last7.map((e) => e.id).toList(), equals(['adj1', 't1']));
     });
   });
 

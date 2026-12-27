@@ -62,6 +62,7 @@ class TripperReconnectionCoordinator extends ChangeNotifier {
   bool _attemptInFlight = false;
   int _autoReconnectAttempts = 0;
   String? _lastReconnectMessage;
+  String? _lastAttemptedDeviceId;
   String? _lastSavedSessionDeviceId;
   DateTime? _lastSavedSessionAt;
 
@@ -92,6 +93,7 @@ class TripperReconnectionCoordinator extends ChangeNotifier {
   int get autoReconnectAttempts => _autoReconnectAttempts;
   int get maxAutoReconnectAttempts => _backoffDelays.length;
   String? get lastReconnectMessage => _lastReconnectMessage;
+  String? get lastAttemptedDeviceId => _lastAttemptedDeviceId;
 
   bool get isConnected => _bleService.currentState.isReadyForNavigation;
 
@@ -169,6 +171,35 @@ class TripperReconnectionCoordinator extends ChangeNotifier {
     _safeNotifyListeners();
   }
 
+  /// Persiste inmediatamente el Tripper seleccionado en `paired_devices` al primer
+  /// intento de conexión (sin esperar a completar el handshake GATT) para evitar
+  /// que se pierda su dirección MAC si el enlace inicial se interrumpe.
+  Future<void> rememberDeviceOnAttempt(TripperDevice device) async {
+    if (_isDisposed) return;
+    final normalizedId = device.id.trim().toUpperCase();
+    if (normalizedId.isEmpty) return;
+
+    _lastAttemptedDeviceId = normalizedId;
+    final displayName = device.name.trim().isNotEmpty
+        ? device.name.trim()
+        : (_primaryDevice?.deviceId.toUpperCase() == normalizedId
+              ? _primaryDevice!.displayName
+              : 'RE_DISP');
+
+    final paired = PairedTripperDevice(
+      deviceId: normalizedId,
+      displayName: displayName,
+      isPrimary: true,
+      lastConnectedAt: _clock(),
+      autoReconnectEnabled: _autoReconnectEnabled,
+    );
+    _primaryDevice = paired;
+    try {
+      await _repository.saveDevice(paired);
+    } catch (_) {}
+    _safeNotifyListeners();
+  }
+
   /// Reconexión rápida en 1 toque hacia el [primaryDevice] guardado sin escaneo general.
   Future<bool> reconnectPrimaryDevice() async {
     if (_isDisposed) return false;
@@ -202,6 +233,7 @@ class TripperReconnectionCoordinator extends ChangeNotifier {
 
     _isQuickReconnecting = true;
     _attemptInFlight = true;
+    _lastAttemptedDeviceId = device.deviceId.trim().toUpperCase();
     _lastReconnectMessage = 'Conectando directamente a ${device.displayName}...';
     _safeNotifyListeners();
 

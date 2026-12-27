@@ -90,6 +90,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       _customNameController = TextEditingController(
         text: settings.motorcycleCustomName,
       );
+      unawaited(settings.syncTripperAlertsFromStorage());
       _initialized = true;
     }
   }
@@ -1047,7 +1048,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       ),
                       value: settings.enableTripperAlerts,
                       onChanged: (value) {
-                        settings.setEnableTripperAlerts(value);
+                        unawaited(settings.setEnableTripperAlerts(value));
                       },
                     ),
                   ],

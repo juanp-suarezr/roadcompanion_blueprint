@@ -283,9 +283,9 @@ void main() {
     );
   });
 
-  group('2. Visualización clara de manualAdjustment en Mis viajes', () {
+  group('2. Visualización clara y conteo de manualAdjustment en Mis viajes', () {
     testWidgets(
-      'Muestra manualAdjustment con etiqueta "Ajuste manual del odómetro" sin sumarlo a los KPIs GPS',
+      'Muestra manualAdjustment con etiqueta "Ajuste manual del odómetro" y lo cuenta en los KPIs totales',
       (tester) async {
         SharedPreferences.setMockInitialValues({});
         final prefs = await SharedPreferences.getInstance();
@@ -348,9 +348,8 @@ void main() {
 
         // El historial visual incluye ambos registros (2)
         expect(find.text('HISTORIAL DE VIAJES · 2'), findsOneWidget);
-        // El KPI de km GPS NO suma los 30.15 km manuales (solo 1.05 km -> 1.1 km)
-        expect(find.text('1.1 km'), findsAtLeastNWidgets(1));
-        expect(find.text('31.2 km'), findsNothing);
+        // El KPI de km totales SÍ suma los 30.15 km manuales (1.05 + 30.15 = 31.2 km)
+        expect(find.text('31.2 km'), findsAtLeastNWidgets(1));
 
         // El registro manual se muestra con badge distintivo y +30.15 km
         final mainScrollable = find

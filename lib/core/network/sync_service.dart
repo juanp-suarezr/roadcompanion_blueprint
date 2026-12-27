@@ -1064,6 +1064,9 @@ class SyncService extends ChangeNotifier {
           final remoteOdo = rawOdo is num
               ? rawOdo.toDouble()
               : (rawOdo is String ? double.tryParse(rawOdo.trim()) : null);
+          final remoteMac = MotoProfile.normalizeMac(
+            item['paired_tripper_mac'] as String?,
+          );
           final remoteUpdatedRaw =
               (item['client_updated_at'] ?? item['updated_at']) as String?;
           final remoteUpdatedAt = remoteUpdatedRaw != null
@@ -1078,6 +1081,13 @@ class SyncService extends ChangeNotifier {
                 remoteUpdatedAt != null &&
                 (existing.updatedAt == null ||
                     remoteUpdatedAt.isAfter(existing.updatedAt!.toUtc()));
+            final existingMac = MotoProfile.normalizeMac(
+              existing.tripperMacAddress,
+            );
+            final mergedMac = isRemoteNewer
+                ? (remoteMac ?? existingMac)
+                : (existingMac ?? remoteMac);
+
             if (isRemoteNewer) {
               final mergedColor =
                   (remoteColor != null && remoteColor.isNotEmpty)
@@ -1097,17 +1107,25 @@ class SyncService extends ChangeNotifier {
               if (mergedColor != existing.color ||
                   mergedYear != existing.modelYear ||
                   mergedPlate != existing.plate ||
-                  mergedOdo != existing.odometerKm) {
+                  mergedOdo != existing.odometerKm ||
+                  mergedMac != existingMac) {
                 final updated = existing.copyWith(
                   color: mergedColor,
                   modelYear: mergedYear,
                   plate: mergedPlate,
                   odometerKm: mergedOdo,
+                  tripperMacAddress: mergedMac,
                   updatedAt: remoteUpdatedAt,
                 );
                 await settings.updateMotorcycle(updated);
                 localById[remoteId] = updated;
               }
+            } else if (existingMac == null && mergedMac != null) {
+              final updated = existing.copyWith(
+                tripperMacAddress: mergedMac,
+              );
+              await settings.updateMotorcycle(updated);
+              localById[remoteId] = updated;
             }
             continue;
           }

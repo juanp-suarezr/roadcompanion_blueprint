@@ -1,6 +1,7 @@
 package com.example.road_companion
 
 import android.app.Notification
+import android.content.Context
 import android.service.notification.StatusBarNotification
 import java.util.concurrent.ConcurrentHashMap
 
@@ -31,6 +32,9 @@ object TripperAlertNotificationObserver {
         "com.android.mms"
     )
 
+    private const val PREFS_NAME = "restelar_tripper_alerts_prefs"
+    private const val KEY_ALERTS_ENABLED = "tripper_alerts_enabled"
+
     @Volatile
     var isEnabled: Boolean = false
 
@@ -39,6 +43,35 @@ object TripperAlertNotificationObserver {
 
     private val activeCallKeys = ConcurrentHashMap.newKeySet<String>()
     private val lastMessageEventByKey = ConcurrentHashMap<String, Long>()
+
+    fun initFromPrefs(context: Context) {
+        val saved = loadSavedEnabled(context)
+        if (saved != null) {
+            isEnabled = saved
+        }
+    }
+
+    fun loadSavedEnabled(context: Context): Boolean? {
+        return try {
+            val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            if (!prefs.contains(KEY_ALERTS_ENABLED)) null else prefs.getBoolean(KEY_ALERTS_ENABLED, false)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun setEnabledAndPersist(context: Context, enabled: Boolean) {
+        isEnabled = enabled
+        if (!enabled) {
+            clearState()
+        }
+        try {
+            val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            prefs.edit().putBoolean(KEY_ALERTS_ENABLED, enabled).apply()
+        } catch (_: Exception) {
+            // Tolerar errores de almacenamiento sin afectar la sesión BLE ni la UI
+        }
+    }
 
     fun clearState() {
         activeCallKeys.clear()

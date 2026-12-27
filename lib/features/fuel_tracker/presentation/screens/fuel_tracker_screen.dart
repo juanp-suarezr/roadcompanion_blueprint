@@ -739,11 +739,9 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
         ? log.stationName!
         : (isQuickEntry ? 'Tanqueada rápida' : 'Estación sin nombre');
     final badgeLabel = isQuickEntry
-        ? 'Rápida'
+        ? (log.isFullTank ? 'Rápida · Lleno' : 'Rápida · Parcial')
         : (log.isFullTank ? 'Lleno' : 'Parcial');
-    final badgeColor = isQuickEntry
-        ? _c.accent
-        : (log.isFullTank ? _c.accent : _c.gold);
+    final badgeColor = log.isFullTank ? _c.accent : _c.gold;
 
     return Container(
       padding: const EdgeInsets.all(14),
@@ -1416,6 +1414,7 @@ class _AddFuelLogSheetState extends State<_AddFuelLogSheet> {
       _expandDetailsInitially =
           existing.odometerKm > 0 ||
           existing.volumeAmount > 0 ||
+          !existing.isFullTank ||
           (existing.stationName?.isNotEmpty ?? false) ||
           (existing.notes?.isNotEmpty ?? false);
     }
@@ -1492,7 +1491,7 @@ class _AddFuelLogSheetState extends State<_AddFuelLogSheet> {
 
     final odo = parsedOdo ?? 0.0;
     final vol = parsedVol ?? 0.0;
-    final effectiveFullTank = (odo > 0 && vol > 0) ? _isFullTank : false;
+    final effectiveFullTank = _isFullTank;
 
     setState(() {
       _isSaving = true;

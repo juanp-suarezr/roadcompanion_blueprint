@@ -2780,7 +2780,7 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
                   ),
                   onPressed: widget.bleService.isConnecting
                       ? null
-                      : () => widget.bleService.connect(device),
+                      : () => unawaited(_handleConnectDevice(device)),
                   child: const Text('Conectar', style: TextStyle(fontSize: 12)),
                 ),
               ],
@@ -2788,6 +2788,22 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
         ],
       ),
     );
+  }
+
+  /// Guarda inmediatamente la MAC del Tripper Pod en la moto activa y en
+  /// `paired_devices` al primer intento de conexión (sin esperar confirmación
+  /// GATT completa) antes de invocar el enlace BLE.
+  Future<void> _handleConnectDevice(TripperDevice device) async {
+    try {
+      final settings = AppSettingsScope.maybeRead(context);
+      if (settings != null) {
+        await settings.bindTripperMacOnConnectionAttempt(device.id);
+      }
+    } catch (_) {}
+    try {
+      await _reconnectionCoordinator.rememberDeviceOnAttempt(device);
+    } catch (_) {}
+    await widget.bleService.connect(device);
   }
 
   Widget _buildGattServicesSection() {

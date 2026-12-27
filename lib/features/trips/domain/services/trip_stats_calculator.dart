@@ -32,8 +32,8 @@ class TripAchievement {
   });
 }
 
-/// Métricas agregadas del historial de viajes GPS (excluyendo ajustes manuales
-/// de odómetro para mantener base justa hacia el ranking por viaje y por km en v2).
+/// Métricas agregadas del historial de viajes (incluyendo viajes GPS y ajustes
+/// manuales de odómetro para reflejar todos los km recorridos).
 class TripHistoryStats {
   final int totalTrips;
   final double totalDistanceKm;
@@ -154,17 +154,16 @@ class TripStatsCalculator {
     ),
   ];
 
-  /// Filtra únicamente viajes reales (excluye ajustes manuales de odómetro y
-  /// un eventual viaje aún grabándose si se pasa [excludeActiveTripId]).
+  /// Devuelve los viajes completados que cuentan para estadísticas (incluye
+  /// rodadas GPS y registros `manualAdjustment` cuando el piloto ajustó su
+  /// odómetro manualmente; excluye únicamente un tramo aún grabándose).
   static List<TripSession> completedRealTrips(
     List<TripSession> sessions, {
     String? excludeActiveTripId,
   }) {
     return sessions
         .where(
-          (s) =>
-              s.mode != TripRecordingMode.manualAdjustment &&
-              (excludeActiveTripId == null || s.id != excludeActiveTripId),
+          (s) => excludeActiveTripId == null || s.id != excludeActiveTripId,
         )
         .toList(growable: false);
   }
@@ -238,6 +237,7 @@ class TripStatsCalculator {
     );
 
     double totalDistanceKm = 0.0;
+    double timedDistanceKm = 0.0;
     int totalDurationSeconds = 0;
     TripSession? longestTrip;
     double thisMonthDistanceKm = 0.0;
@@ -248,7 +248,10 @@ class TripStatsCalculator {
 
     for (final trip in realTrips) {
       totalDistanceKm += trip.distanceKm;
-      totalDurationSeconds += trip.durationSeconds;
+      if (trip.durationSeconds > 0) {
+        timedDistanceKm += trip.distanceKm;
+        totalDurationSeconds += trip.durationSeconds;
+      }
 
       if (longestTrip == null || trip.distanceKm > longestTrip.distanceKm) {
         longestTrip = trip;
@@ -278,7 +281,7 @@ class TripStatsCalculator {
         ? totalDistanceKm / totalTrips
         : 0.0;
     final averageSpeedKmh = totalDurationSeconds > 0
-        ? totalDistanceKm / (totalDurationSeconds / 3600.0)
+        ? timedDistanceKm / (totalDurationSeconds / 3600.0)
         : 0.0;
 
     // Resolver nivel actual y progreso

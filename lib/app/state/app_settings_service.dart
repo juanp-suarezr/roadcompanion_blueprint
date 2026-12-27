@@ -24,9 +24,9 @@ class AppSettingsService {
   static const String _keyDeveloperMode = 'rc_developer_mode_v1';
   static const String _keyEnableTripperAlerts = 'rc_enable_tripper_alerts_v1';
 
-  final SharedPreferences? _prefs;
+  SharedPreferences? _prefs;
 
-  const AppSettingsService([this._prefs]);
+  AppSettingsService([this._prefs]);
 
   /// Crea una instancia cargando las [SharedPreferences] reales del sistema.
   static Future<AppSettingsService> create() async {
@@ -35,7 +35,17 @@ class AppSettingsService {
       return AppSettingsService(prefs);
     } catch (_) {
       // Fallback a modo en memoria tolerante ante fallos
-      return const AppSettingsService(null);
+      return AppSettingsService(null);
+    }
+  }
+
+  Future<SharedPreferences?> _ensurePrefs() async {
+    if (_prefs != null) return _prefs;
+    try {
+      _prefs = await SharedPreferences.getInstance();
+      return _prefs;
+    } catch (_) {
+      return null;
     }
   }
 
@@ -147,9 +157,10 @@ class AppSettingsService {
 
   /// Persiste la lista completa del garaje multi-moto.
   Future<void> saveGarage(List<MotoProfile> garage) async {
-    if (_prefs == null) return;
+    final prefs = await _ensurePrefs();
+    if (prefs == null) return;
     final serialized = jsonEncode(garage.map((m) => m.toJson()).toList());
-    await _prefs.setString(_keyMotorcycleGarage, serialized);
+    await prefs.setString(_keyMotorcycleGarage, serialized);
   }
 
   /// Carga el ID de la motocicleta activa actual.
@@ -192,8 +203,27 @@ class AppSettingsService {
     return _prefs?.getBool(_keyEnableTripperAlerts) ?? false;
   }
 
-  /// Persiste el Feature Flag de alertas temporales en el Tripper Pod.
+  /// Indica si ya existe un valor explícitamente guardado en [SharedPreferences]
+  /// para el switch de alertas temporales (`null` si nunca se ha guardado).
+  bool? loadSavedEnableTripperAlertsOrNull() {
+    if (_prefs == null || !_prefs!.containsKey(_keyEnableTripperAlerts)) {
+      return null;
+    }
+    return _prefs!.getBool(_keyEnableTripperAlerts);
+  }
+
+  /// Recarga desde [SharedPreferences] el estado persistido del switch de alertas.
+  /// Retorna `null` si aún no existe una clave persistida o si no hay almacenamiento.
+  Future<bool?> reloadEnableTripperAlerts() async {
+    final prefs = await _ensurePrefs();
+    if (prefs == null) return null;
+    if (!prefs.containsKey(_keyEnableTripperAlerts)) return null;
+    return prefs.getBool(_keyEnableTripperAlerts);
+  }
+
+  /// Persiste inmediatamente el Feature Flag de alertas temporales en el Tripper Pod.
   Future<void> saveEnableTripperAlerts(bool enabled) async {
-    await _prefs?.setBool(_keyEnableTripperAlerts, enabled);
+    final prefs = await _ensurePrefs();
+    await prefs?.setBool(_keyEnableTripperAlerts, enabled);
   }
 }

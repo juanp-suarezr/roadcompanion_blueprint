@@ -15,8 +15,6 @@ import '../features/fuel_tracker/domain/services/fuel_tracker_service.dart';
 import '../features/fuel_tracker/domain/services/trip_distance_tracker.dart';
 import '../features/home/presentation/home_screen.dart';
 import '../features/maintenance/domain/services/maintenance_service.dart';
-import '../features/navigation/alerts/tripper_alert_channels.dart';
-import '../features/navigation/alerts/tripper_weather_alert_monitor.dart';
 import '../features/navigation/domain/entities/destination.dart';
 import '../features/navigation/domain/shared_location_parser.dart';
 import '../features/navigation/infrastructure/services/flutter_blue_plus_tripper_service.dart';
@@ -66,9 +64,7 @@ class _RoadCompanionAppState extends State<RoadCompanionApp>
       // Tolerar ausencia de canal nativo o fallos no fatales al iniciar el puente global
     }
     try {
-      final alertsEnabled = widget.settings.enableTripperAlerts;
-      unawaited(TripperAlertChannels.instance.setEnabled(alertsEnabled));
-      TripperWeatherAlertMonitor.instance.setEnabled(alertsEnabled);
+      unawaited(widget.settings.syncTripperAlertsFromStorage());
     } catch (_) {
       // Aislamiento total: si falla la capa de alertas, la navegación continúa intacta
     }
@@ -117,6 +113,7 @@ class _RoadCompanionAppState extends State<RoadCompanionApp>
     final isResumed = state == AppLifecycleState.resumed;
     SyncService.instance.setAppInForeground(isResumed);
     if (isResumed) {
+      unawaited(widget.settings.syncTripperAlertsFromStorage());
       unawaited(SyncService.instance.triggerSyncIfStale(force: true));
     }
   }
@@ -162,36 +159,39 @@ class _RoadCompanionAppState extends State<RoadCompanionApp>
   void _onTripperConnectionUpdated() {
     try {
       final coordinator = TripperReconnectionCoordinator.instance;
-      if (!coordinator.isConnected) {
+      final candidateMac =
+          coordinator.bleService.connectedDevice?.id ??
+          coordinator.lastAttemptedDeviceId ??
+          (coordinator.isConnected ? coordinator.primaryDevice?.deviceId : null);
+      if (!coordinator.isConnected &&
+          !coordinator.isConnecting &&
+          coordinator.lastAttemptedDeviceId == null) {
         _lastAutoSelectedTripperMac = null;
         return;
       }
-      final connectedMac =
-          coordinator.bleService.connectedDevice?.id ??
-          coordinator.primaryDevice?.deviceId;
-      final normalized = connectedMac?.trim().toUpperCase();
+      final normalized = candidateMac?.trim().toUpperCase();
       if (normalized == null ||
           normalized.isEmpty ||
           normalized == _lastAutoSelectedTripperMac) {
         return;
       }
       _lastAutoSelectedTripperMac = normalized;
-      unawaited(_autoSelectMotorcycleByMac(normalized));
+      unawaited(_bindOrSelectMotorcycleByMac(normalized));
     } catch (_) {}
   }
 
-  Future<void> _autoSelectMotorcycleByMac(String mac) async {
+  Future<void> _bindOrSelectMotorcycleByMac(String mac) async {
     try {
-      final matched = await widget.settings.selectMotorcycleByTripperMac(mac);
-      if (matched == null) return;
+      final bound = await widget.settings.bindTripperMacOnConnectionAttempt(mac);
+      if (bound == null) return;
       TripDistanceTracker.instance.updateActiveTripMotorcycle(
-        matched.id,
-        matched.shortLabel,
+        bound.id,
+        bound.shortLabel,
       );
       if (MaintenanceService.instance.isInitialized) {
-        await MaintenanceService.instance.updateMotoProfile(matched);
+        await MaintenanceService.instance.updateMotoProfile(bound);
       }
-      FuelTrackerService.instance.setActiveMotorcycleId(matched.id);
+      FuelTrackerService.instance.setActiveMotorcycleId(bound.id);
     } catch (_) {}
   }
 
