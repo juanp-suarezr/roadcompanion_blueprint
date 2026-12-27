@@ -5,6 +5,8 @@ import 'state/app_settings_state.dart';
 import 'theme/app_theme.dart';
 import '../core/network/auth_service.dart';
 import '../core/network/sync_service.dart';
+import '../features/beta_gate/beta_gate_config.dart';
+import '../features/beta_gate/beta_gate_wrapper.dart';
 import '../features/entitlements/domain/entities/feature_key.dart';
 import '../features/entitlements/domain/services/entitlement_service.dart';
 import '../features/fuel_tracker/domain/services/fuel_analytics_service.dart';
@@ -188,7 +190,9 @@ class _RoadCompanionAppState extends State<RoadCompanionApp>
               themeMode: widget.settings.themeMode,
               theme: AppTheme.lightTheme,
               darkTheme: AppTheme.darkTheme,
-              home: const HomeScreen(),
+              home: BetaGateConfig.isBetaBuild
+                  ? const BetaGateWrapper(child: HomeScreen())
+                  : const HomeScreen(),
             );
           },
         ),
