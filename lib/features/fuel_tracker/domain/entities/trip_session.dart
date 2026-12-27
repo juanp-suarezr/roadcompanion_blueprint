@@ -81,6 +81,7 @@ class TripSession {
   final int? discardedBySpeedCount;
   final int? discardedByMinMoveCount;
   final int? streamRecoveryCount;
+  final DateTime? updatedAt;
 
   const TripSession({
     required this.id,
@@ -103,6 +104,7 @@ class TripSession {
     this.discardedBySpeedCount,
     this.discardedByMinMoveCount,
     this.streamRecoveryCount,
+    this.updatedAt,
   });
 
   bool get hasDiagnosticStats => receivedPointCount != null;
@@ -143,6 +145,7 @@ class TripSession {
     int? discardedBySpeedCount,
     int? discardedByMinMoveCount,
     int? streamRecoveryCount,
+    DateTime? updatedAt,
   }) {
     return TripSession(
       id: id ?? this.id,
@@ -173,6 +176,7 @@ class TripSession {
       discardedByMinMoveCount:
           discardedByMinMoveCount ?? this.discardedByMinMoveCount,
       streamRecoveryCount: streamRecoveryCount ?? this.streamRecoveryCount,
+      updatedAt: updatedAt ?? this.updatedAt,
     );
   }
 
@@ -200,11 +204,15 @@ class TripSession {
     if (discardedByMinMoveCount != null)
       'discardedByMinMoveCount': discardedByMinMoveCount,
     if (streamRecoveryCount != null) 'streamRecoveryCount': streamRecoveryCount,
+    if (updatedAt != null) 'updatedAt': updatedAt!.toUtc().toIso8601String(),
   };
 
   factory TripSession.fromJson(Map<String, dynamic> json) {
     final startedRaw = json['startedAt'] as String?;
     final endedRaw = json['endedAt'] as String?;
+    final updatedRaw =
+        (json['updatedAt'] ?? json['client_updated_at'] ?? json['updated_at'])
+            as String?;
     final titleRaw = (json['title'] as String?)?.trim();
     final notesRaw = (json['notes'] as String?)?.trim();
     final motoIdRaw =
@@ -241,6 +249,7 @@ class TripSession {
       discardedByMinMoveCount:
           (json['discardedByMinMoveCount'] as num?)?.toInt(),
       streamRecoveryCount: (json['streamRecoveryCount'] as num?)?.toInt(),
+      updatedAt: updatedRaw != null ? DateTime.tryParse(updatedRaw)?.toUtc() : null,
     );
   }
 

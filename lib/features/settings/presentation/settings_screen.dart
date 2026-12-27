@@ -537,16 +537,91 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           ),
                         ),
                       ],
-                      if (_syncService.lastSyncAt != null) ...[
-                        const SizedBox(height: 8.0),
-                        Text(
-                          'Última sincronización: ${_formatSyncTimestamp(_syncService.lastSyncAt!)}',
-                          style: TextStyle(
-                            fontSize: 11.5,
-                            color: colors.textSecondary,
+                      const SizedBox(height: 8.0),
+                      Row(
+                        children: [
+                          Container(
+                            key: const Key('settings_discrete_sync_status_badge'),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 9.0,
+                              vertical: 3.5,
+                            ),
+                            decoration: BoxDecoration(
+                              color:
+                                  (_syncService.syncUiStatus ==
+                                              SyncUiStatus.synced
+                                          ? colors.success
+                                          : _syncService.syncUiStatus ==
+                                                SyncUiStatus.pendingConnection
+                                          ? colors.gold
+                                          : colors.accent)
+                                      .withValues(alpha: 0.14),
+                              borderRadius: BorderRadius.circular(12.0),
+                              border: Border.all(
+                                color:
+                                    (_syncService.syncUiStatus ==
+                                                SyncUiStatus.synced
+                                            ? colors.success
+                                            : _syncService.syncUiStatus ==
+                                                  SyncUiStatus.pendingConnection
+                                            ? colors.gold
+                                            : colors.accent)
+                                        .withValues(alpha: 0.45),
+                              ),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  _syncService.syncUiStatus ==
+                                          SyncUiStatus.synced
+                                      ? Icons.cloud_done_outlined
+                                      : _syncService.syncUiStatus ==
+                                            SyncUiStatus.pendingConnection
+                                      ? Icons.cloud_off_outlined
+                                      : Icons.sync_rounded,
+                                  size: 13.0,
+                                  color: _syncService.syncUiStatus ==
+                                          SyncUiStatus.synced
+                                      ? colors.success
+                                      : _syncService.syncUiStatus ==
+                                            SyncUiStatus.pendingConnection
+                                      ? colors.gold
+                                      : colors.accent,
+                                ),
+                                const SizedBox(width: 5.0),
+                                Text(
+                                  _syncService.discreteSyncStatusLabel,
+                                  style: TextStyle(
+                                    fontSize: 11.0,
+                                    fontWeight: FontWeight.w700,
+                                    color: _syncService.syncUiStatus ==
+                                            SyncUiStatus.synced
+                                        ? colors.success
+                                        : _syncService.syncUiStatus ==
+                                              SyncUiStatus.pendingConnection
+                                        ? colors.gold
+                                        : colors.accent,
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
-                        ),
-                      ],
+                          if (_syncService.lastSyncAt != null) ...[
+                            const SizedBox(width: 8.0),
+                            Expanded(
+                              child: Text(
+                                'Última sincronización: ${_formatSyncTimestamp(_syncService.lastSyncAt!)}',
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  color: colors.textSecondary,
+                                ),
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
                       if (_syncService.lastSyncSummary != null) ...[
                         const SizedBox(height: 4.0),
                         Text(

@@ -465,5 +465,351 @@ void main() {
         expect(pushCount, equals(2));
       },
     );
+
+    test(
+      '5. Viajes: hidrata desde repositorio antes de push, sube ediciones con updatedAt y fusiona pull sin sobrescribir cambios locales más recientes',
+      () async {
+        final now = DateTime.utc(2026, 12, 26, 20, 0);
+        SharedPreferences.setMockInitialValues({
+          AuthService.sessionStorageKey: jsonEncode({
+            'user_id': 9,
+            'email': 'motero@restelar.app',
+            'display_name': 'Motero Beta',
+            'bearer_token': 'jwt-trips-token',
+            'signed_in_at': now.toIso8601String(),
+          }),
+        });
+        final prefs = await SharedPreferences.getInstance();
+
+        Map<String, dynamic>? capturedPushBody;
+        final apiClient = EstelaApiClient(
+          baseUrl: 'https://restelar.glbmultienvios.com',
+          httpClient: _FakeHttpClient((req) async {
+            if (req.url.path.endsWith('/api/sync/push')) {
+              final raw = utf8.decode((req as http.Request).bodyBytes);
+              capturedPushBody = jsonDecode(raw) as Map<String, dynamic>;
+              final trips = (capturedPushBody!['trip_sessions'] as List).length;
+              return http.Response(
+                jsonEncode({
+                  'ok': true,
+                  'counts': {'motorcycles': 1, 'trip_sessions': trips},
+                }),
+                200,
+              );
+            }
+            return http.Response(
+              jsonEncode({
+                'ok': true,
+                'data': {
+                  'motorcycles': [],
+                  'odometer_anchors': [],
+                  'fuel_logs': [],
+                  'maintenance_reminders': [],
+                  'trip_sessions': [
+                    // Viaje local más reciente (no debe ser sobrescrito por versión vieja del servidor)
+                    {
+                      'local_uuid': 'trip_local_edited',
+                      'motorcycle_local_uuid': 'moto_primary',
+                      'started_at': '2026-12-26T14:00:00Z',
+                      'ended_at': '2026-12-26T14:40:00Z',
+                      'distance_km': 24.5,
+                      'duration_seconds': 2400,
+                      'mode': 'guided_bridge',
+                      'title': 'Título viejo servidor',
+                      'notes': 'Nota vieja',
+                      'client_updated_at': '2026-12-26T14:45:00Z',
+                    },
+                    // Viaje editado más recientemente en otro dispositivo (sí debe actualizarse)
+                    {
+                      'local_uuid': 'trip_remote_newer',
+                      'motorcycle_local_uuid': 'moto_primary',
+                      'started_at': '2026-12-25T10:00:00Z',
+                      'ended_at': '2026-12-25T10:50:00Z',
+                      'distance_km': 32.0,
+                      'duration_seconds': 3000,
+                      'mode': 'free_ride',
+                      'title': 'Título actualizado desde otro cel',
+                      'notes': 'Nota nueva remota',
+                      'client_updated_at': '2026-12-26T19:50:00Z',
+                    },
+                    // Viaje completamente nuevo proveniente de otro dispositivo
+                    {
+                      'local_uuid': 'trip_other_device',
+                      'motorcycle_local_uuid': 'moto_primary',
+                      'started_at': '2026-12-24T08:00:00Z',
+                      'ended_at': '2026-12-24T09:15:00Z',
+                      'distance_km': 51.2,
+                      'duration_seconds': 4500,
+                      'mode': 'free_ride',
+                      'title': 'Ruta Eje Cafetero',
+                      'client_updated_at': '2026-12-24T09:15:00Z',
+                    },
+                  ],
+                },
+              }),
+              200,
+            );
+          }),
+        );
+
+        final settings = AppSettingsState(await AppSettingsService.create());
+        final entitlement = EntitlementService(
+          repository: _InMemoryEntitlementRepo(),
+          clock: () => now,
+        );
+        await entitlement.initialize();
+
+        final tripRepo = _InMemoryTripRepo();
+        // Sembrar 2 viajes persistidos en el repositorio ANTES de hidratar tracker
+        await tripRepo.save(
+          TripSession(
+            id: 'trip_local_edited',
+            startedAt: DateTime.utc(2026, 12, 26, 14, 0),
+            endedAt: DateTime.utc(2026, 12, 26, 14, 40),
+            distanceKm: 24.5,
+            durationSeconds: 2400,
+            mode: TripRecordingMode.guidedBridge,
+            hadExternalNavigation: true,
+            pointCount: 112,
+            estimatedAvgSpeedKmh: 36.75,
+            title: 'Subida a Las Palmas (editado local)',
+            notes: 'Editado sin señal',
+            motorcycleId: 'moto_primary',
+            updatedAt: DateTime.utc(2026, 12, 26, 19, 55),
+          ),
+        );
+        await tripRepo.save(
+          TripSession(
+            id: 'trip_remote_newer',
+            startedAt: DateTime.utc(2026, 12, 25, 10, 0),
+            endedAt: DateTime.utc(2026, 12, 25, 10, 50),
+            distanceKm: 32.0,
+            durationSeconds: 3000,
+            mode: TripRecordingMode.freeRide,
+            title: 'Título viejo local',
+            motorcycleId: 'moto_primary',
+            updatedAt: DateTime.utc(2026, 12, 25, 11, 0),
+          ),
+        );
+
+        // Tracker SIN inicializar aún -> syncGarageAndTrips debe hidratarlo automáticamente
+        final tripTracker = TripDistanceTracker(
+          repository: tripRepo,
+          entitlementService: entitlement,
+          locationProvider: _NoopLocationProvider(),
+          clock: () => now,
+        );
+        final fuelService = FuelTrackerService(
+          repository: _InMemoryFuelRepo(),
+          entitlementService: entitlement,
+          clock: () => now,
+        );
+        final analytics = FuelAnalyticsService(
+          fuelTrackerService: fuelService,
+          tripDistanceTracker: tripTracker,
+          entitlementService: entitlement,
+          prefs: prefs,
+          clock: () => now,
+        );
+        final maintenance = MaintenanceService(
+          repository: _InMemoryMaintenanceRepo(),
+          entitlementService: entitlement,
+          analyticsService: analytics,
+          prefs: prefs,
+          clock: () => now,
+        );
+        final syncService = SyncService(
+          apiClient: apiClient,
+          deviceIdentityService: DeviceIdentityService(prefs: prefs),
+          prefs: prefs,
+          clock: () => now,
+        );
+        addTearDown(() {
+          syncService.dispose();
+          maintenance.dispose();
+          analytics.dispose();
+          fuelService.dispose();
+          tripTracker.dispose();
+          entitlement.dispose();
+          apiClient.dispose();
+        });
+
+        final res = await syncService.syncGarageAndTrips(
+          bearerToken: 'jwt-trips-token',
+          settings: settings,
+          tripTracker: tripTracker,
+          analyticsService: analytics,
+          fuelTrackerService: fuelService,
+          maintenanceService: maintenance,
+          entitlementService: entitlement,
+        );
+
+        expect(res.ok, isTrue);
+        expect(res.pushedTrips, equals(2));
+        expect(res.pulledTrips, equals(2)); // trip_remote_newer + trip_other_device
+
+        // Confirmar que el payload enviado incluyó client_updated_at actualizado de la edición local
+        final pushedList =
+            (capturedPushBody!['trip_sessions'] as List).cast<Map>();
+        final pushedEdited = pushedList.firstWhere(
+          (e) => e['local_uuid'] == 'trip_local_edited',
+        );
+        expect(
+          pushedEdited['title'],
+          equals('Subida a Las Palmas (editado local)'),
+        );
+        expect(
+          pushedEdited['client_updated_at'],
+          equals('2026-12-26T19:55:00.000Z'),
+        );
+
+        // Confirmar fusión no destructiva en almacenamiento local
+        final byId = {for (final s in tripTracker.sessions) s.id: s};
+        expect(byId.length, equals(3));
+        expect(
+          byId['trip_local_edited']!.title,
+          equals('Subida a Las Palmas (editado local)'),
+        );
+        expect(
+          byId['trip_remote_newer']!.title,
+          equals('Título actualizado desde otro cel'),
+        );
+        expect(byId['trip_other_device']!.distanceKm, equals(51.2));
+      },
+    );
+
+    test(
+      '6. refreshDeviceStatus NO bloquea triggerSyncIfStale al abrir la app',
+      () async {
+        final now = DateTime.utc(2026, 12, 26, 20, 10);
+        var pushCount = 0;
+
+        final rig = await _buildTestRig(
+          clock: () => now,
+          httpHandler: (req) async {
+            if (req.url.path.endsWith('/api/device/status')) {
+              return http.Response(
+                jsonEncode({
+                  'ok': true,
+                  'device': {'device_uuid': 'dev-1', 'linked_user_id': 42},
+                  'subscription': {'plan': 'free', 'status': 'active'},
+                  'ads': {'enabled': true},
+                  'app_config': {'ads_enabled_free': true},
+                }),
+                200,
+              );
+            }
+            if (req.url.path.endsWith('/api/sync/push')) {
+              pushCount++;
+              return http.Response(
+                '{"ok":true,"counts":{"motorcycles":1,"trip_sessions":0}}',
+                200,
+              );
+            }
+            return http.Response(
+              jsonEncode({
+                'ok': true,
+                'data': {
+                  'motorcycles': [],
+                  'odometer_anchors': [],
+                  'fuel_logs': [],
+                  'maintenance_reminders': [],
+                  'trip_sessions': [],
+                },
+              }),
+              200,
+            );
+          },
+        );
+        addTearDown(rig.disposeAll);
+
+        await rig.syncService.refreshDeviceStatus();
+        expect(rig.syncService.lastDataSyncAt, isNull);
+
+        await rig.syncService.triggerSyncIfStale();
+        expect(pushCount, equals(1));
+        expect(rig.syncService.lastDataSyncAt, isNotNull);
+      },
+    );
+
+    test(
+      '7. pendingSync persiste sin red, respeta navegación activa y sube al recuperar conexión',
+      () async {
+        final now = DateTime.utc(2026, 12, 26, 20, 20);
+        var serverOnline = false;
+        var activeRide = false;
+        var pushCount = 0;
+
+        final rig = await _buildTestRig(
+          clock: () => now,
+          httpHandler: (req) async {
+            if (!serverOnline) {
+              return http.Response('{"ok":false,"error":"offline"}', 503);
+            }
+            if (req.url.path.endsWith('/api/sync/push')) {
+              pushCount++;
+              return http.Response(
+                '{"ok":true,"counts":{"motorcycles":1,"trip_sessions":0}}',
+                200,
+              );
+            }
+            return http.Response(
+              jsonEncode({
+                'ok': true,
+                'data': {
+                  'motorcycles': [],
+                  'odometer_anchors': [],
+                  'fuel_logs': [],
+                  'maintenance_reminders': [],
+                  'trip_sessions': [],
+                },
+              }),
+              200,
+            );
+          },
+        );
+        addTearDown(rig.disposeAll);
+
+        rig.syncService.configureAutoSync(
+          settings: rig.settings,
+          authService: rig.authService,
+          isActiveRideProvider: () => activeRide,
+          connectivityProbe: () async => serverOnline,
+          connectivityRecoveryInterval: const Duration(hours: 1),
+        );
+
+        // Cambio offline -> queda pendiente de conexión
+        rig.syncService.scheduleAutoSync(
+          delay: const Duration(milliseconds: 20),
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 60));
+        expect(rig.syncService.hasPendingChanges, isTrue);
+        expect(
+          rig.syncService.syncUiStatus,
+          equals(SyncUiStatus.pendingConnection),
+        );
+        expect(
+          rig.syncService.discreteSyncStatusLabel,
+          equals('Pendiente de conexión'),
+        );
+
+        // Vuelve internet pero el usuario está en navegación activa -> difiere sin molestar
+        serverOnline = true;
+        activeRide = true;
+        await rig.syncService.retryPendingSyncOnConnectivityRecovery();
+        expect(pushCount, equals(0));
+        expect(rig.syncService.hasPendingChanges, isTrue);
+
+        // Termina navegación activa -> recuperación sube cambios pendientes automáticamente
+        activeRide = false;
+        final recovered =
+            await rig.syncService.retryPendingSyncOnConnectivityRecovery();
+        expect(recovered?.ok, isTrue);
+        expect(pushCount, equals(1));
+        expect(rig.syncService.hasPendingChanges, isFalse);
+        expect(rig.syncService.syncUiStatus, equals(SyncUiStatus.synced));
+        expect(rig.syncService.discreteSyncStatusLabel, equals('Sincronizado'));
+      },
+    );
   });
 }

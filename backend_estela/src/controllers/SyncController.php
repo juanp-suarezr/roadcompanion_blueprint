@@ -21,10 +21,12 @@ final class SyncController
             'subscription' => 0,
         ];
         $warnings = [];
+        $currentStep = 'init';
 
         $pdo->beginTransaction();
         try {
             // 1. Upsert motorcycles (primero para resolver motorcycle_local_uuid)
+            $currentStep = 'motorcycles';
             if (isset($body['motorcycles']) && is_array($body['motorcycles'])) {
                 $stmt = $pdo->prepare(
                     'INSERT INTO motorcycles (
@@ -85,8 +87,11 @@ final class SyncController
                         ? (float) $rawOdo
                         : null;
 
+                    $rawMotoUuid = substr(trim((string) $item['local_uuid']), 0, 64);
+                    $scopedMotoUuid = self::resolveScopedLocalUuid($pdo, 'motorcycles', $userId, $rawMotoUuid);
+
                     $stmt->execute([
-                        ':local_uuid' => substr(trim((string) $item['local_uuid']), 0, 64),
+                        ':local_uuid' => $scopedMotoUuid,
                         ':user_id' => $userId,
                         ':device_id' => $deviceId,
                         ':custom_name' => substr(trim((string) ($item['custom_name'] ?? 'Mi Moto')), 0, 100),
@@ -112,11 +117,44 @@ final class SyncController
                 }
             }
 
-            // Mapa local_uuid -> id para las motos del usuario
+            // Mapa local_uuid -> id para las motos del usuario (incluye alias sin prefijo u{uid}::)
             $motoMap = self::loadUserMotorcycleMap($pdo, $userId);
             $fallbackMotoId = $motoMap !== [] ? (int) reset($motoMap) : null;
 
+            // Si llegaron viajes/tanqueadas/alertas y el usuario aún no tiene moto en BD,
+            // garantizar una moto base para que jamás se descarte un viaje silenciosamente.
+            $hasDependentRecords =
+                (!empty($body['trip_sessions']) && is_array($body['trip_sessions'])) ||
+                (!empty($body['fuel_logs']) && is_array($body['fuel_logs'])) ||
+                (!empty($body['maintenance_reminders']) && is_array($body['maintenance_reminders']));
+            if ($fallbackMotoId === null && $hasDependentRecords) {
+                $fallbackUuid = self::resolveScopedLocalUuid($pdo, 'motorcycles', $userId, 'moto_primary');
+                $insDefaultMoto = $pdo->prepare(
+                    'INSERT INTO motorcycles (
+                        local_uuid, user_id, device_id, custom_name, brand, brand_preset, model_name,
+                        is_primary, client_updated_at
+                     ) VALUES (
+                        :local_uuid, :user_id, :device_id, :custom_name, :brand, :brand_preset, :model_name,
+                        1, :client_updated_at
+                     )
+                     ON DUPLICATE KEY UPDATE user_id = COALESCE(user_id, VALUES(user_id))'
+                );
+                $insDefaultMoto->execute([
+                    ':local_uuid' => $fallbackUuid,
+                    ':user_id' => $userId,
+                    ':device_id' => $deviceId,
+                    ':custom_name' => 'Mi Moto',
+                    ':brand' => 'Royal Enfield',
+                    ':brand_preset' => 'royal_enfield',
+                    ':model_name' => 'Motocicleta',
+                    ':client_updated_at' => gmdate('Y-m-d H:i:s'),
+                ]);
+                $motoMap = self::loadUserMotorcycleMap($pdo, $userId);
+                $fallbackMotoId = $motoMap !== [] ? (int) reset($motoMap) : null;
+            }
+
             // 2. Upsert odometer_anchors
+            $currentStep = 'odometer_anchors';
             if (isset($body['odometer_anchors']) && is_array($body['odometer_anchors'])) {
                 $stmt = $pdo->prepare(
                     'INSERT INTO odometer_anchors (
@@ -149,8 +187,9 @@ final class SyncController
                         ? (string) $item['source']
                         : 'initial';
 
+                    $rawAnchorUuid = substr(trim((string) $item['local_uuid']), 0, 64);
                     $stmt->execute([
-                        ':local_uuid' => substr(trim((string) $item['local_uuid']), 0, 64),
+                        ':local_uuid' => self::resolveScopedLocalUuid($pdo, 'odometer_anchors', $userId, $rawAnchorUuid),
                         ':user_id' => $userId,
                         ':motorcycle_id' => $motoId,
                         ':odometer_km' => (float) ($item['odometer_km'] ?? 0),
@@ -166,6 +205,7 @@ final class SyncController
             }
 
             // 3. Upsert fuel_logs
+            $currentStep = 'fuel_logs';
             if (isset($body['fuel_logs']) && is_array($body['fuel_logs'])) {
                 $stmt = $pdo->prepare(
                     'INSERT INTO fuel_logs (
@@ -208,8 +248,9 @@ final class SyncController
                     $rawVol = $item['volume_amount'] ?? ($item['volume'] ?? 0);
                     $volumeAmount = is_numeric($rawVol) && (float) $rawVol >= 0 ? (float) $rawVol : 0.0;
 
+                    $rawFuelUuid = substr(trim((string) $item['local_uuid']), 0, 64);
                     $stmt->execute([
-                        ':local_uuid' => substr(trim((string) $item['local_uuid']), 0, 64),
+                        ':local_uuid' => self::resolveScopedLocalUuid($pdo, 'fuel_logs', $userId, $rawFuelUuid),
                         ':user_id' => $userId,
                         ':motorcycle_id' => $motoId,
                         ':logged_at' => estela_parse_iso_to_mysql($item['logged_at'] ?? ($item['timestamp'] ?? null)) ?? gmdate('Y-m-d H:i:s'),
@@ -229,6 +270,7 @@ final class SyncController
             }
 
             // 4. Upsert trip_sessions
+            $currentStep = 'trip_sessions';
             if (isset($body['trip_sessions']) && is_array($body['trip_sessions'])) {
                 $stmt = $pdo->prepare(
                     'INSERT INTO trip_sessions (
@@ -243,29 +285,33 @@ final class SyncController
                         :title, :notes, :deleted_at, :client_updated_at
                      )
                      ON DUPLICATE KEY UPDATE
-                        started_at = IF(user_id = VALUES(user_id) AND VALUES(client_updated_at) >= client_updated_at, VALUES(started_at), started_at),
-                        ended_at = IF(user_id = VALUES(user_id) AND VALUES(client_updated_at) >= client_updated_at, VALUES(ended_at), ended_at),
-                        distance_km = IF(user_id = VALUES(user_id) AND VALUES(client_updated_at) >= client_updated_at, VALUES(distance_km), distance_km),
-                        duration_seconds = IF(user_id = VALUES(user_id) AND VALUES(client_updated_at) >= client_updated_at, VALUES(duration_seconds), duration_seconds),
-                        mode = IF(user_id = VALUES(user_id) AND VALUES(client_updated_at) >= client_updated_at, VALUES(mode), mode),
-                        had_external_navigation = IF(user_id = VALUES(user_id) AND VALUES(client_updated_at) >= client_updated_at, VALUES(had_external_navigation), had_external_navigation),
-                        point_count = IF(user_id = VALUES(user_id) AND VALUES(client_updated_at) >= client_updated_at, VALUES(point_count), point_count),
-                        estimated_avg_speed_kmh = IF(user_id = VALUES(user_id) AND VALUES(client_updated_at) >= client_updated_at, VALUES(estimated_avg_speed_kmh), estimated_avg_speed_kmh),
-                        odometer_start_km = IF(user_id = VALUES(user_id) AND VALUES(client_updated_at) >= client_updated_at, VALUES(odometer_start_km), odometer_start_km),
-                        odometer_end_km = IF(user_id = VALUES(user_id) AND VALUES(client_updated_at) >= client_updated_at, VALUES(odometer_end_km), odometer_end_km),
-                        title = IF(user_id = VALUES(user_id) AND VALUES(client_updated_at) >= client_updated_at, VALUES(title), title),
-                        notes = IF(user_id = VALUES(user_id) AND VALUES(client_updated_at) >= client_updated_at, VALUES(notes), notes),
-                        deleted_at = IF(user_id = VALUES(user_id) AND VALUES(client_updated_at) >= client_updated_at, VALUES(deleted_at), deleted_at),
-                        client_updated_at = IF(user_id = VALUES(user_id) AND VALUES(client_updated_at) >= client_updated_at, VALUES(client_updated_at), client_updated_at)'
+                        user_id = COALESCE(user_id, VALUES(user_id)),
+                        motorcycle_id = IF((user_id = VALUES(user_id) OR user_id IS NULL) AND VALUES(client_updated_at) >= client_updated_at, VALUES(motorcycle_id), motorcycle_id),
+                        started_at = IF((user_id = VALUES(user_id) OR user_id IS NULL) AND VALUES(client_updated_at) >= client_updated_at, VALUES(started_at), started_at),
+                        ended_at = IF((user_id = VALUES(user_id) OR user_id IS NULL) AND VALUES(client_updated_at) >= client_updated_at, VALUES(ended_at), ended_at),
+                        distance_km = IF((user_id = VALUES(user_id) OR user_id IS NULL) AND VALUES(client_updated_at) >= client_updated_at, VALUES(distance_km), distance_km),
+                        duration_seconds = IF((user_id = VALUES(user_id) OR user_id IS NULL) AND VALUES(client_updated_at) >= client_updated_at, VALUES(duration_seconds), duration_seconds),
+                        mode = IF((user_id = VALUES(user_id) OR user_id IS NULL) AND VALUES(client_updated_at) >= client_updated_at, VALUES(mode), mode),
+                        had_external_navigation = IF((user_id = VALUES(user_id) OR user_id IS NULL) AND VALUES(client_updated_at) >= client_updated_at, VALUES(had_external_navigation), had_external_navigation),
+                        point_count = IF((user_id = VALUES(user_id) OR user_id IS NULL) AND VALUES(client_updated_at) >= client_updated_at, VALUES(point_count), point_count),
+                        estimated_avg_speed_kmh = IF((user_id = VALUES(user_id) OR user_id IS NULL) AND VALUES(client_updated_at) >= client_updated_at, VALUES(estimated_avg_speed_kmh), estimated_avg_speed_kmh),
+                        odometer_start_km = IF((user_id = VALUES(user_id) OR user_id IS NULL) AND VALUES(client_updated_at) >= client_updated_at, VALUES(odometer_start_km), odometer_start_km),
+                        odometer_end_km = IF((user_id = VALUES(user_id) OR user_id IS NULL) AND VALUES(client_updated_at) >= client_updated_at, VALUES(odometer_end_km), odometer_end_km),
+                        title = IF((user_id = VALUES(user_id) OR user_id IS NULL) AND (VALUES(client_updated_at) >= client_updated_at OR title IS NULL), VALUES(title), title),
+                        notes = IF((user_id = VALUES(user_id) OR user_id IS NULL) AND (VALUES(client_updated_at) >= client_updated_at OR notes IS NULL), VALUES(notes), notes),
+                        deleted_at = IF((user_id = VALUES(user_id) OR user_id IS NULL) AND VALUES(client_updated_at) >= client_updated_at, VALUES(deleted_at), deleted_at),
+                        client_updated_at = IF((user_id = VALUES(user_id) OR user_id IS NULL) AND VALUES(client_updated_at) >= client_updated_at, VALUES(client_updated_at), client_updated_at)'
                 );
 
                 $validModes = ['free_ride', 'guided_bridge', 'internal_nav', 'manual_adjustment'];
+                $skippedTrips = 0;
                 foreach ($body['trip_sessions'] as $item) {
                     if (!is_array($item) || empty($item['local_uuid'])) {
                         continue;
                     }
-                    $motoId = self::resolveMotoId($motoMap, $item['motorcycle_local_uuid'] ?? null) ?? $fallbackMotoId;
+                    $motoId = self::resolveMotoId($motoMap, $item['motorcycle_local_uuid'] ?? ($item['motorcycle_id'] ?? null)) ?? $fallbackMotoId;
                     if ($motoId === null) {
+                        $skippedTrips++;
                         $warnings[] = 'trip_session omitido por motorcycle_local_uuid inexistente: ' . $item['local_uuid'];
                         continue;
                     }
@@ -276,21 +322,35 @@ final class SyncController
                     $notes = isset($item['notes']) && trim((string) $item['notes']) !== ''
                         ? (string) $item['notes']
                         : null;
+                    $rawTripUuid = substr(trim((string) $item['local_uuid']), 0, 64);
+                    $scopedTripUuid = self::resolveScopedLocalUuid($pdo, 'trip_sessions', $userId, $rawTripUuid);
+                    $distanceKm = is_numeric($item['distance_km'] ?? null)
+                        ? max(0.0, min(999999.999, (float) $item['distance_km']))
+                        : 0.0;
+                    $avgSpeedKmh = is_numeric($item['estimated_avg_speed_kmh'] ?? null)
+                        ? max(0.0, min(999.99, (float) $item['estimated_avg_speed_kmh']))
+                        : 0.0;
+                    $odoStart = isset($item['odometer_start_km']) && is_numeric($item['odometer_start_km'])
+                        ? max(0.0, min(9999999.99, (float) $item['odometer_start_km']))
+                        : null;
+                    $odoEnd = isset($item['odometer_end_km']) && is_numeric($item['odometer_end_km'])
+                        ? max(0.0, min(9999999.99, (float) $item['odometer_end_km']))
+                        : null;
 
                     $stmt->execute([
-                        ':local_uuid' => substr(trim((string) $item['local_uuid']), 0, 64),
+                        ':local_uuid' => $scopedTripUuid,
                         ':user_id' => $userId,
                         ':motorcycle_id' => $motoId,
                         ':started_at' => estela_parse_iso_to_mysql($item['started_at'] ?? null) ?? gmdate('Y-m-d H:i:s'),
                         ':ended_at' => estela_parse_iso_to_mysql($item['ended_at'] ?? null),
-                        ':distance_km' => (float) ($item['distance_km'] ?? 0),
+                        ':distance_km' => $distanceKm,
                         ':duration_seconds' => max(0, (int) ($item['duration_seconds'] ?? 0)),
                         ':mode' => $mode,
                         ':had_external_navigation' => !empty($item['had_external_navigation']) ? 1 : 0,
                         ':point_count' => max(0, (int) ($item['point_count'] ?? 0)),
-                        ':estimated_avg_speed_kmh' => (float) ($item['estimated_avg_speed_kmh'] ?? 0),
-                        ':odometer_start_km' => isset($item['odometer_start_km']) ? (float) $item['odometer_start_km'] : null,
-                        ':odometer_end_km' => isset($item['odometer_end_km']) ? (float) $item['odometer_end_km'] : null,
+                        ':estimated_avg_speed_kmh' => $avgSpeedKmh,
+                        ':odometer_start_km' => $odoStart,
+                        ':odometer_end_km' => $odoEnd,
                         ':title' => $title,
                         ':notes' => $notes,
                         ':deleted_at' => estela_parse_iso_to_mysql($item['deleted_at'] ?? null),
@@ -298,9 +358,21 @@ final class SyncController
                     ]);
                     $counts['trip_sessions']++;
                 }
+
+                if ($skippedTrips > 0 && $counts['trip_sessions'] === 0) {
+                    if ($pdo->inTransaction()) {
+                        $pdo->rollBack();
+                    }
+                    estela_error_response(
+                        'TRIP_MOTORCYCLE_NOT_FOUND',
+                        'No se pudieron guardar los viajes porque no se encontró una motocicleta asociada para esta cuenta.',
+                        422
+                    );
+                }
             }
 
             // 5. Upsert maintenance_reminders
+            $currentStep = 'maintenance_reminders';
             if (isset($body['maintenance_reminders']) && is_array($body['maintenance_reminders'])) {
                 $stmt = $pdo->prepare(
                     'INSERT INTO maintenance_reminders (
@@ -358,8 +430,9 @@ final class SyncController
                         ? (string) $item['notes']
                         : null;
 
+                    $rawRemUuid = substr(trim((string) $item['local_uuid']), 0, 64);
                     $stmt->execute([
-                        ':local_uuid' => substr(trim((string) $item['local_uuid']), 0, 64),
+                        ':local_uuid' => self::resolveScopedLocalUuid($pdo, 'maintenance_reminders', $userId, $rawRemUuid),
                         ':user_id' => $userId,
                         ':motorcycle_id' => $motoId,
                         ':title' => substr(trim((string) ($item['title'] ?? 'Mantenimiento')), 0, 120),
@@ -383,6 +456,7 @@ final class SyncController
             }
 
             // 6. Upsert subscription / prueba gratis de 7 días (sin degradar Pro/Plus verificados)
+            $currentStep = 'subscription';
             if (isset($body['subscription']) && is_array($body['subscription'])) {
                 $sub = $body['subscription'];
                 $validPlans = ['free', 'trial', 'pro', 'plus'];
@@ -465,13 +539,14 @@ final class SyncController
             }
 
             $pdo->commit();
-        } catch (PDOException) {
+        } catch (PDOException $e) {
             if ($pdo->inTransaction()) {
                 $pdo->rollBack();
             }
+            error_log('[SyncController::push] PDOException en ' . $currentStep . ': ' . $e->getMessage());
             estela_error_response(
                 'DATABASE_ERROR',
-                'Error interno al consultar la base de datos.',
+                'Error interno al guardar ' . $currentStep . ' en la base de datos.',
                 500
             );
         } catch (Throwable $e) {
@@ -517,7 +592,7 @@ final class SyncController
         );
         $stmtMotos->execute($params);
         $motorcycles = array_map(static fn(array $r): array => [
-            'local_uuid' => $r['local_uuid'],
+            'local_uuid' => self::stripUserScope($userId, (string) $r['local_uuid']),
             'custom_name' => $r['custom_name'],
             'brand' => $r['brand'],
             'brand_preset' => $r['brand_preset'],
@@ -552,8 +627,8 @@ final class SyncController
         );
         $stmtAnchors->execute($params);
         $anchors = array_map(static fn(array $r): array => [
-            'local_uuid' => $r['local_uuid'],
-            'motorcycle_local_uuid' => $r['motorcycle_local_uuid'],
+            'local_uuid' => self::stripUserScope($userId, (string) $r['local_uuid']),
+            'motorcycle_local_uuid' => self::stripUserScope($userId, (string) $r['motorcycle_local_uuid']),
             'odometer_km' => (float) $r['odometer_km'],
             'source' => $r['source'],
             'previous_estimated_km' => $r['previous_estimated_km'] !== null ? (float) $r['previous_estimated_km'] : null,
@@ -576,8 +651,8 @@ final class SyncController
         );
         $stmtFuel->execute($params);
         $fuelLogs = array_map(static fn(array $r): array => [
-            'local_uuid' => $r['local_uuid'],
-            'motorcycle_local_uuid' => $r['motorcycle_local_uuid'],
+            'local_uuid' => self::stripUserScope($userId, (string) $r['local_uuid']),
+            'motorcycle_local_uuid' => self::stripUserScope($userId, (string) $r['motorcycle_local_uuid']),
             'logged_at' => estela_mysql_to_iso($r['logged_at']),
             'odometer_km' => (float) $r['odometer_km'],
             'volume_amount' => (float) $r['volume_amount'],
@@ -606,8 +681,8 @@ final class SyncController
         );
         $stmtTrips->execute($params);
         $trips = array_map(static fn(array $r): array => [
-            'local_uuid' => $r['local_uuid'],
-            'motorcycle_local_uuid' => $r['motorcycle_local_uuid'],
+            'local_uuid' => self::stripUserScope($userId, (string) $r['local_uuid']),
+            'motorcycle_local_uuid' => self::stripUserScope($userId, (string) $r['motorcycle_local_uuid']),
             'motorcycle_name' => trim((string) ($r['motorcycle_custom_name'] ?? '')) !== ''
                 ? trim((string) $r['motorcycle_custom_name']) . ' · ' . trim((string) ($r['motorcycle_model_name'] ?? ''))
                 : trim((string) ($r['motorcycle_model_name'] ?? '')),
@@ -642,8 +717,8 @@ final class SyncController
         );
         $stmtMaint->execute($params);
         $reminders = array_map(static fn(array $r): array => [
-            'local_uuid' => $r['local_uuid'],
-            'motorcycle_local_uuid' => $r['motorcycle_local_uuid'],
+            'local_uuid' => self::stripUserScope($userId, (string) $r['local_uuid']),
+            'motorcycle_local_uuid' => self::stripUserScope($userId, (string) $r['motorcycle_local_uuid']),
             'title' => $r['title'],
             'category' => $r['category'],
             'type' => $r['category'],
@@ -700,9 +775,52 @@ final class SyncController
         $stmt->execute([':user_id' => $userId]);
         $map = [];
         foreach ($stmt->fetchAll() as $row) {
-            $map[(string) $row['local_uuid']] = (int) $row['id'];
+            $stored = (string) $row['local_uuid'];
+            $id = (int) $row['id'];
+            $map[$stored] = $id;
+            $stripped = self::stripUserScope($userId, $stored);
+            $map[$stripped] = $id;
         }
         return $map;
+    }
+
+    /**
+     * Evita colisiones globales de `UNIQUE KEY (local_uuid)` entre distintos usuarios
+     * (ej. cuando múltiples cuentas sincronizan `moto_primary` o IDs iguales):
+     * si el `local_uuid` pertenece a otro `user_id`, lo guarda con prefijo `u{uid}::`.
+     */
+    private static function resolveScopedLocalUuid(PDO $pdo, string $table, int $userId, string $rawLocalUuid): string
+    {
+        $clean = substr(trim($rawLocalUuid), 0, 64);
+        $allowedTables = [
+            'motorcycles',
+            'odometer_anchors',
+            'fuel_logs',
+            'trip_sessions',
+            'maintenance_reminders',
+        ];
+        if (!in_array($table, $allowedTables, true) || $clean === '') {
+            return $clean;
+        }
+
+        $stmt = $pdo->prepare("SELECT user_id FROM {$table} WHERE local_uuid = :local_uuid LIMIT 1");
+        $stmt->execute([':local_uuid' => $clean]);
+        $existingOwner = $stmt->fetchColumn();
+        if ($existingOwner !== false && $existingOwner !== null && (int) $existingOwner !== $userId) {
+            $prefix = 'u' . $userId . '::';
+            return substr($prefix . $clean, 0, 64);
+        }
+
+        return $clean;
+    }
+
+    private static function stripUserScope(int $userId, string $storedLocalUuid): string
+    {
+        $prefix = 'u' . $userId . '::';
+        if (str_starts_with($storedLocalUuid, $prefix)) {
+            return substr($storedLocalUuid, strlen($prefix));
+        }
+        return $storedLocalUuid;
     }
 
     /**

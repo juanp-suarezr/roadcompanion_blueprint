@@ -417,6 +417,7 @@ class TripDistanceTracker extends ChangeNotifier {
       clearTitle: cleanTitle == null || cleanTitle.isEmpty,
       notes: (cleanNotes != null && cleanNotes.isNotEmpty) ? cleanNotes : null,
       clearNotes: cleanNotes == null || cleanNotes.isEmpty,
+      updatedAt: _clock().toUtc(),
     );
 
     await _repository.save(updated);
@@ -425,6 +426,85 @@ class TripDistanceTracker extends ChangeNotifier {
     if (!_isDisposed) notifyListeners();
     SyncService.instance.scheduleAutoSync();
     return updated;
+  }
+
+  /// Fusiona un viaje recibido desde la nube (`GET /api/sync/pull`) sin sobrescribir
+  /// ni borrar viajes locales más recientes o pendientes de subir.
+  ///
+  /// Retorna `true` si el viaje fue insertado o actualizado localmente.
+  Future<bool> mergeRemoteSession(TripSession remote) async {
+    if (_isDisposed || remote.id.trim().isEmpty) return false;
+
+    TripSession? existing;
+    for (final s in _sessions) {
+      if (s.id == remote.id) {
+        existing = s;
+        break;
+      }
+    }
+
+    if (existing == null) {
+      await _repository.save(remote);
+      return true;
+    }
+
+    final localStamp = (existing.updatedAt ?? existing.endedAt ?? existing.startedAt)
+        .toUtc();
+    final remoteStamp = (remote.updatedAt ?? remote.endedAt ?? remote.startedAt)
+        .toUtc();
+
+    final isRemoteStrictlyNewer = remoteStamp.isAfter(localStamp);
+    final fillsMissingMetadata =
+        ((existing.title == null || existing.title!.trim().isEmpty) &&
+            remote.title != null &&
+            remote.title!.trim().isNotEmpty) ||
+        ((existing.notes == null || existing.notes!.trim().isEmpty) &&
+            remote.notes != null &&
+            remote.notes!.trim().isNotEmpty);
+
+    if (!isRemoteStrictlyNewer && !fillsMissingMetadata) {
+      return false;
+    }
+
+    final merged = isRemoteStrictlyNewer
+        ? existing.copyWith(
+            startedAt: remote.startedAt,
+            endedAt: remote.endedAt ?? existing.endedAt,
+            distanceKm: remote.distanceKm > 0
+                ? remote.distanceKm
+                : existing.distanceKm,
+            durationSeconds: remote.durationSeconds > 0
+                ? remote.durationSeconds
+                : existing.durationSeconds,
+            mode: remote.mode,
+            hadExternalNavigation: remote.hadExternalNavigation,
+            pointCount: remote.pointCount > 0
+                ? remote.pointCount
+                : existing.pointCount,
+            estimatedAvgSpeedKmh: remote.estimatedAvgSpeedKmh > 0
+                ? remote.estimatedAvgSpeedKmh
+                : existing.estimatedAvgSpeedKmh,
+            odometerStartKm: remote.odometerStartKm ?? existing.odometerStartKm,
+            odometerEndKm: remote.odometerEndKm ?? existing.odometerEndKm,
+            title: remote.title,
+            clearTitle: remote.title == null || remote.title!.trim().isEmpty,
+            notes: remote.notes,
+            clearNotes: remote.notes == null || remote.notes!.trim().isEmpty,
+            motorcycleId: remote.motorcycleId ?? existing.motorcycleId,
+            motorcycleName: remote.motorcycleName ?? existing.motorcycleName,
+            updatedAt: remoteStamp,
+          )
+        : existing.copyWith(
+            title: (existing.title == null || existing.title!.trim().isEmpty)
+                ? remote.title
+                : existing.title,
+            notes: (existing.notes == null || existing.notes!.trim().isEmpty)
+                ? remote.notes
+                : existing.notes,
+          );
+
+    await _repository.save(merged);
+    return true;
   }
 
   /// Elimina un tramo guardado por [id].
@@ -883,6 +963,7 @@ class TripDistanceTracker extends ChangeNotifier {
       discardedBySpeedCount: _discardedBySpeedCount,
       discardedByMinMoveCount: _discardedByMinMoveCount,
       streamRecoveryCount: _streamRecoveryCount,
+      updatedAt: endedAt.toUtc(),
     );
   }
 

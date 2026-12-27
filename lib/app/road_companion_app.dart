@@ -16,6 +16,8 @@ import '../features/home/presentation/home_screen.dart';
 import '../features/maintenance/domain/services/maintenance_service.dart';
 import '../features/navigation/alerts/tripper_alert_channels.dart';
 import '../features/navigation/alerts/tripper_weather_alert_monitor.dart';
+import '../features/navigation/infrastructure/services/flutter_blue_plus_tripper_service.dart';
+import '../features/navigation/infrastructure/services/internal_navigation_session_manager.dart';
 import '../features/navigation/infrastructure/services/navigation_instruction_bridge.dart';
 import '../features/navigation/infrastructure/services/tripper_reconnection_coordinator.dart';
 import '../features/navigation/presentation/state/imported_route_state.dart';
@@ -61,7 +63,18 @@ class _RoadCompanionAppState extends State<RoadCompanionApp>
       // Aislamiento total: si falla la capa de alertas, la navegación continúa intacta
     }
     try {
-      SyncService.instance.configureAutoSync(settings: widget.settings);
+      SyncService.instance.configureAutoSync(
+        settings: widget.settings,
+        isActiveRideProvider: () {
+          try {
+            return InternalNavigationSessionManager.instance.isNavigating ||
+                FlutterBluePlusTripperService().isNavScreenActive;
+          } catch (_) {
+            return false;
+          }
+        },
+      );
+      AuthService.instance.addListener(_onAuthStateChanged);
       TripDistanceTracker.instance.setActiveMotorcycleProvider(() {
         final active = widget.settings.activeMotorcycle;
         return ActiveMotorcycleSnapshot(
@@ -81,9 +94,19 @@ class _RoadCompanionAppState extends State<RoadCompanionApp>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) {
-      unawaited(SyncService.instance.triggerSyncIfStale());
+    final isResumed = state == AppLifecycleState.resumed;
+    SyncService.instance.setAppInForeground(isResumed);
+    if (isResumed) {
+      unawaited(SyncService.instance.triggerSyncIfStale(force: true));
     }
+  }
+
+  void _onAuthStateChanged() {
+    try {
+      if (AuthService.instance.hasCloudToken) {
+        unawaited(SyncService.instance.triggerSyncIfStale(force: true));
+      }
+    } catch (_) {}
   }
 
   Future<void> _initializeEntitlementsAndReconnection() async {
@@ -110,7 +133,7 @@ class _RoadCompanionAppState extends State<RoadCompanionApp>
       }
       await AuthService.instance.initialize();
       await SyncService.instance.initialize();
-      unawaited(SyncService.instance.triggerSyncIfStale());
+      unawaited(SyncService.instance.triggerSyncIfStale(force: true));
     } catch (_) {
       // Tolerar entornos de prueba sin almacenamiento o plataforma nativa
     }
@@ -163,6 +186,7 @@ class _RoadCompanionAppState extends State<RoadCompanionApp>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     try {
+      AuthService.instance.removeListener(_onAuthStateChanged);
       SyncService.instance.clearAutoSyncConfiguration();
       EntitlementService.instance.removeListener(_syncAutoReconnectEntitlement);
       TripperReconnectionCoordinator.instance.removeListener(
