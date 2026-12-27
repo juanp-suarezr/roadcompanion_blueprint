@@ -5,6 +5,7 @@ import 'state/app_settings_state.dart';
 import 'theme/app_theme.dart';
 import '../core/network/auth_service.dart';
 import '../core/network/sync_service.dart';
+import '../domain/entities/coordinates.dart';
 import '../features/beta_gate/beta_gate_config.dart';
 import '../features/beta_gate/beta_gate_wrapper.dart';
 import '../features/entitlements/domain/entities/feature_key.dart';
@@ -16,10 +17,14 @@ import '../features/home/presentation/home_screen.dart';
 import '../features/maintenance/domain/services/maintenance_service.dart';
 import '../features/navigation/alerts/tripper_alert_channels.dart';
 import '../features/navigation/alerts/tripper_weather_alert_monitor.dart';
+import '../features/navigation/domain/entities/destination.dart';
+import '../features/navigation/domain/shared_location_parser.dart';
 import '../features/navigation/infrastructure/services/flutter_blue_plus_tripper_service.dart';
 import '../features/navigation/infrastructure/services/internal_navigation_session_manager.dart';
 import '../features/navigation/infrastructure/services/navigation_instruction_bridge.dart';
+import '../features/navigation/infrastructure/services/shared_location_intent_service.dart';
 import '../features/navigation/infrastructure/services/tripper_reconnection_coordinator.dart';
+import '../features/navigation/presentation/navigation_screen.dart';
 import '../features/navigation/presentation/state/imported_route_state.dart';
 
 /// Aplicación raíz de REstelar — Navegador de ruta complementario.
@@ -42,6 +47,11 @@ typedef EstelaApp = RoadCompanionApp;
 
 class _RoadCompanionAppState extends State<RoadCompanionApp>
     with WidgetsBindingObserver {
+  final GlobalKey<NavigatorState> _navigatorKey = GlobalKey<NavigatorState>();
+  final GlobalKey<ScaffoldMessengerState> _scaffoldMessengerKey =
+      GlobalKey<ScaffoldMessengerState>();
+  final SharedLocationParser _sharedLocationParser = SharedLocationParser();
+  StreamSubscription<String>? _sharedLocationSub;
   late final ImportedRouteState _routeState;
   String? _lastAutoSelectedTripperMac;
 
@@ -61,6 +71,16 @@ class _RoadCompanionAppState extends State<RoadCompanionApp>
       TripperWeatherAlertMonitor.instance.setEnabled(alertsEnabled);
     } catch (_) {
       // Aislamiento total: si falla la capa de alertas, la navegación continúa intacta
+    }
+    try {
+      _sharedLocationSub = SharedLocationIntentService.instance.sharedTextStream
+          .listen(
+            (rawText) => unawaited(_handleIncomingSharedLocation(rawText)),
+            onError: (_) {},
+          );
+      unawaited(SharedLocationIntentService.instance.start());
+    } catch (_) {
+      // Tolerar ausencia de canal nativo de Share Intent en tests
     }
     try {
       SyncService.instance.configureAutoSync(
@@ -182,9 +202,55 @@ class _RoadCompanionAppState extends State<RoadCompanionApp>
     } catch (_) {}
   }
 
+  Future<void> _handleIncomingSharedLocation(String rawText) async {
+    try {
+      final result = await _sharedLocationParser.parseDetailed(rawText);
+      if (!mounted) return;
+      final loc = result.location;
+      if (loc == null) {
+        final msg =
+            result.errorMessage ??
+            'No se encontraron coordenadas válidas en el enlace compartido.';
+        _scaffoldMessengerKey.currentState?.showSnackBar(
+          SnackBar(
+            content: Text(msg),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+        return;
+      }
+
+      final (lat, lng, label) = loc;
+      final destination = Destination(
+        id: 'shared_${DateTime.now().millisecondsSinceEpoch}',
+        title: (label != null && label.trim().isNotEmpty)
+            ? label.trim()
+            : 'Destino compartido',
+        subtitle: '${lat.toStringAsFixed(5)}, ${lng.toStringAsFixed(5)}',
+        coordinates: Coordinates(lat, lng),
+        category: 'shared_location',
+      );
+
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        _navigatorKey.currentState?.push(
+          MaterialPageRoute(
+            builder: (_) => NavigationScreen(
+              initialMode: NavigationScreenMode.realMap,
+              initialDestination: destination,
+            ),
+          ),
+        );
+      });
+    } catch (_) {}
+  }
+
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _sharedLocationSub?.cancel();
+    _sharedLocationSub = null;
+    _sharedLocationParser.dispose();
     try {
       AuthService.instance.removeListener(_onAuthStateChanged);
       SyncService.instance.clearAutoSyncConfiguration();
@@ -209,6 +275,8 @@ class _RoadCompanionAppState extends State<RoadCompanionApp>
           listenable: widget.settings,
           builder: (context, _) {
             return MaterialApp(
+              navigatorKey: _navigatorKey,
+              scaffoldMessengerKey: _scaffoldMessengerKey,
               title: 'REstelar',
               debugShowCheckedModeBanner: false,
               themeMode: widget.settings.themeMode,

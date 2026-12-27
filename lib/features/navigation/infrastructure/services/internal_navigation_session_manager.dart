@@ -321,11 +321,12 @@ class InternalNavigationSessionManager extends ChangeNotifier {
     final dist = effectiveDistanceMeters.round().clamp(0, 99999);
     final now = DateTime.now();
 
-    // Comprobar política de cadencia:
-    // - Enviar si stepIndex o tipo de maniobra cambió
-    // - Enviar si delta de distancia >= 10m
-    // - Enviar si transcurrieron >= 1500ms desde el último envío
-    // - Enviar si force == true (ej. reconexión BLE)
+    // Política de cadencia anti-repetición para el Tripper Pod:
+    // - Enviar inmediatamente si cambia el paso/maniobra o si force == true (reconexión).
+    // - Evitar ráfagas muy cercanas (< 850 ms) para la misma maniobra.
+    // - Exigir delta significativo (>= 15 m lejos, >= 5 m a <= 150 m del giro).
+    // - Si no hubo cambios (ej. detenido en semáforo), evitar reenvío repetido cada 1.5 s
+    //   porque el watchdog BLE de 2.2 s ya mantiene viva la pantalla del Pod.
     final stepChanged =
         _lastBleStepIndex != step.maneuverIndex ||
         _lastBleManeuverType != effectiveType;
@@ -336,7 +337,11 @@ class InternalNavigationSessionManager extends ChangeNotifier {
         ? now.difference(_lastBleSentAt!).inMilliseconds
         : 99999;
 
-    if (force || stepChanged || distDelta >= 10 || elapsedMs >= 1500) {
+    final minMeaningfulDelta = dist <= 150 ? 5 : 15;
+    final meaningfulDistanceUpdate = distDelta >= minMeaningfulDelta;
+    final slowDeltaRefresh = distDelta > 0 && elapsedMs >= 2500;
+
+    if (force || stepChanged || meaningfulDistanceUpdate || slowDeltaRefresh) {
       _lastBleStepIndex = step.maneuverIndex;
       _lastBleManeuverType = effectiveType;
       _lastBleDistanceMeters = dist;

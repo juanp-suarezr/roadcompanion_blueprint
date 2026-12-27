@@ -2,6 +2,7 @@ package com.example.road_companion
 
 import android.content.Intent
 import android.net.Uri
+import android.os.Bundle
 import androidx.core.content.ContextCompat
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -12,6 +13,49 @@ class MainActivity : FlutterActivity() {
     private val CONTROL_CHANNEL = "es.estela/bridge_controls"
     private val EVENT_CHANNEL = "es.estela/navigation_notifications"
     private val FOREGROUND_SERVICE_CHANNEL = "es.estela/tripper_foreground_service"
+    private val SHARED_LOCATION_METHOD_CHANNEL = "es.estela/shared_location_intent"
+    private val SHARED_LOCATION_EVENT_CHANNEL = "es.estela/shared_location_events"
+
+    @Volatile
+    private var pendingSharedText: String? = null
+    private var sharedLocationEventSink: EventChannel.EventSink? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        handleIncomingShareIntent(intent, emitImmediately = false)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingShareIntent(intent, emitImmediately = true)
+    }
+
+    private fun handleIncomingShareIntent(intent: Intent?, emitImmediately: Boolean) {
+        if (intent == null) return
+        if (intent.action != Intent.ACTION_SEND) return
+        val mimeType = intent.type ?: return
+        if (!mimeType.startsWith("text/")) return
+
+        val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim()
+        if (sharedText.isNullOrEmpty()) return
+
+        val subject = intent.getStringExtra(Intent.EXTRA_SUBJECT)?.trim()
+        val combined = if (!subject.isNullOrEmpty() && !sharedText.contains(subject, ignoreCase = true)) {
+            "$subject\n$sharedText"
+        } else {
+            sharedText
+        }
+
+        val sink = sharedLocationEventSink
+        if (emitImmediately && sink != null) {
+            runOnUiThread {
+                sink.success(combined)
+            }
+        } else {
+            pendingSharedText = combined
+        }
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -227,5 +271,38 @@ class MainActivity : FlutterActivity() {
                 }
             }
         }
+
+        // Canales dedicados para recibir ubicaciones compartidas (cold start + background)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, SHARED_LOCATION_METHOD_CHANNEL)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "consumeInitialSharedText" -> {
+                        val initial = pendingSharedText
+                        pendingSharedText = null
+                        result.success(initial)
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+
+        EventChannel(flutterEngine.dartExecutor.binaryMessenger, SHARED_LOCATION_EVENT_CHANNEL)
+            .setStreamHandler(
+                object : EventChannel.StreamHandler {
+                    override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
+                        sharedLocationEventSink = events
+                        val pending = pendingSharedText
+                        if (pending != null && events != null) {
+                            pendingSharedText = null
+                            runOnUiThread {
+                                events.success(pending)
+                            }
+                        }
+                    }
+
+                    override fun onCancel(arguments: Any?) {
+                        sharedLocationEventSink = null
+                    }
+                }
+            )
     }
 }

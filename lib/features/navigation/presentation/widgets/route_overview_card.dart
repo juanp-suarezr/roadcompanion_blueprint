@@ -17,6 +17,8 @@ class RouteOverviewCard extends StatelessWidget {
   final VoidCallback onCancel;
   final VoidCallback? onSaveFavorite;
   final VoidCallback? onReportIssue;
+  final String? primaryActionLabel;
+  final bool showCoordinatesInSubtitle;
 
   RouteOverviewCard({
     super.key,
@@ -29,6 +31,8 @@ class RouteOverviewCard extends StatelessWidget {
     required this.onCancel,
     this.onSaveFavorite,
     this.onReportIssue,
+    this.primaryActionLabel,
+    this.showCoordinatesInSubtitle = false,
   }) : availableRoutes =
            routes ?? (route != null ? [route] : const <CalculatedRoute>[]);
 
@@ -105,7 +109,9 @@ class RouteOverviewCard extends StatelessWidget {
                         overflow: TextOverflow.ellipsis,
                       ),
                       Text(
-                        current.summary,
+                        showCoordinatesInSubtitle
+                            ? '${destination.coordinates.latitude.toStringAsFixed(5)}, ${destination.coordinates.longitude.toStringAsFixed(5)} · ${current.summary}'
+                            : current.summary,
                         style: TextStyle(
                           fontSize: 11.5,
                           color: isDark
@@ -435,9 +441,10 @@ class RouteOverviewCard extends StatelessWidget {
               label: Text(
                 current.isConfirmedRestricted
                     ? 'INICIAR RUTA (ACCESO RESTRINGIDO)'
-                    : (availableRoutes.length > 1
-                          ? 'INICIAR RUTA ${selectedRouteIndex + 1}'
-                          : 'INICIAR NAVEGACIÓN'),
+                    : (primaryActionLabel ??
+                          (availableRoutes.length > 1
+                              ? 'INICIAR RUTA ${selectedRouteIndex + 1}'
+                              : 'INICIAR NAVEGACIÓN')),
                 style: const TextStyle(
                   fontWeight: FontWeight.w900,
                   letterSpacing: 0.8,

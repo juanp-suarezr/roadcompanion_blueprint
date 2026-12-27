@@ -93,6 +93,7 @@ class NavigationScreen extends StatefulWidget {
   final NavigationManeuverEngine? maneuverEngine;
   final NavigationSimulatorService? simulatorService;
   final NavigationScreenMode? initialMode;
+  final Destination? initialDestination;
   final Duration routeRequestTimeout;
   final bool? developerModeOverride;
 
@@ -110,6 +111,7 @@ class NavigationScreen extends StatefulWidget {
     this.maneuverEngine,
     this.simulatorService,
     this.initialMode,
+    this.initialDestination,
     this.routeRequestTimeout = const Duration(seconds: 12),
     this.developerModeOverride,
   });
@@ -261,6 +263,27 @@ class NavigationScreenState extends State<NavigationScreen>
       if (!mounted) return;
       _onBleStateChanged(state);
     });
+
+    // Si se abrió desde "Compartir ubicación" (Google Maps, Waze, WhatsApp),
+    // centrar el marcador en el destino y trazar automáticamente la ruta vía OSRM.
+    if (widget.initialDestination != null && !session.isNavigating) {
+      final sharedDest = widget.initialDestination!;
+      _selectedDestination = sharedDest;
+      _currentMode = NavigationScreenMode.realMap;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        try {
+          _mapController.move(
+            LatLng(
+              sharedDest.coordinates.latitude,
+              sharedDest.coordinates.longitude,
+            ),
+            15.0,
+          );
+        } catch (_) {}
+        unawaited(_selectDestinationAndRoute(sharedDest));
+      });
+    }
   }
 
   void _onSessionManagerChanged() {
@@ -1577,6 +1600,12 @@ class NavigationScreenState extends State<NavigationScreen>
                   ? _availableRoutes
                   : [_calculatedRoute!],
               selectedRouteIndex: _selectedRouteIndex,
+              primaryActionLabel:
+                  _selectedDestination!.category == 'shared_location'
+                  ? 'Iniciar ruta en Tripper'
+                  : null,
+              showCoordinatesInSubtitle:
+                  _selectedDestination!.category == 'shared_location',
               onSelectRoute: _selectRouteAlternative,
               onStartNavigation: _startCalculatedRouteNavigation,
               onCancel: _cancelCalculatedRoute,
