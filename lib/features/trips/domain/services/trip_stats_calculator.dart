@@ -169,6 +169,20 @@ class TripStatsCalculator {
         .toList(growable: false);
   }
 
+  /// Devuelve todas las entradas visibles en el historial visual de Mis viajes,
+  /// conservando los registros de `manualAdjustment` (ajustes manuales de odómetro)
+  /// y excluyendo únicamente un tramo que todavía esté grabándose.
+  static List<TripSession> historyEntries(
+    List<TripSession> sessions, {
+    String? excludeActiveTripId,
+  }) {
+    return sessions
+        .where(
+          (s) => excludeActiveTripId == null || s.id != excludeActiveTripId,
+        )
+        .toList(growable: false);
+  }
+
   /// Aplica filtro de periodo y ordenamiento a la lista de viajes.
   static List<TripSession> filterAndSort(
     List<TripSession> realTrips, {

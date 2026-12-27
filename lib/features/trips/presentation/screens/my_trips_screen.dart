@@ -78,7 +78,8 @@ class _MyTripsScreenState extends State<MyTripsScreen> {
         content: Text(
           saved != null
               ? 'Viaje guardado: ${saved.distanceKm.toStringAsFixed(2)} km'
-              : 'Viaje finalizado (menor a 50 m, no guardado).',
+              : (_tracker.statusMessage ??
+                    'Viaje finalizado (menor a 50 m o sin señal GPS, no guardado).'),
         ),
         backgroundColor: AppColors.deepBlue,
       ),
@@ -155,7 +156,7 @@ class _MyTripsScreenState extends State<MyTripsScreen> {
     final settings = AppSettingsScope.maybeOf(context);
     final activeId = _tracker.isRecording ? _tracker.activeTripId : null;
     final now = _now;
-    final realTrips = TripStatsCalculator.completedRealTrips(
+    final historyItems = TripStatsCalculator.historyEntries(
       _tracker.sessions,
       excludeActiveTripId: activeId,
     );
@@ -165,7 +166,7 @@ class _MyTripsScreenState extends State<MyTripsScreen> {
       now: now,
     );
     final visibleTrips = TripStatsCalculator.filterAndSort(
-      realTrips,
+      historyItems,
       period: _periodFilter,
       sortOrder: _sortOrder,
       now: now,
@@ -257,7 +258,7 @@ class _MyTripsScreenState extends State<MyTripsScreen> {
               // 5. Lista de viajes o estado vacío
               if (visibleTrips.isEmpty)
                 _buildEmptyTripsState(
-                  hasAnyTrips: realTrips.isNotEmpty,
+                  hasAnyTrips: historyItems.isNotEmpty,
                 )
               else
                 for (int i = 0; i < visibleTrips.length; i++) ...[
@@ -266,6 +267,8 @@ class _MyTripsScreenState extends State<MyTripsScreen> {
                     visibleTrips[i],
                     isLongestRecord:
                         longestId != null &&
+                        visibleTrips[i].mode !=
+                            TripRecordingMode.manualAdjustment &&
                         visibleTrips[i].id == longestId &&
                         visibleTrips[i].distanceKm > 0,
                   ),
@@ -944,6 +947,17 @@ class _MyTripsScreenState extends State<MyTripsScreen> {
   }
 
   Widget _buildTripCard(TripSession trip, {required bool isLongestRecord}) {
+    final isManualAdjustment = trip.mode == TripRecordingMode.manualAdjustment;
+    final badgeColor = isManualAdjustment ? _c.gold : _c.accent;
+    final badgeLabel = isManualAdjustment
+        ? 'Ajuste manual del odómetro'
+        : trip.mode.displayLabel;
+    final cardTitle =
+        isManualAdjustment &&
+            (trip.title == null || trip.title!.trim().isEmpty)
+        ? 'Ajuste manual del odómetro'
+        : trip.displayTitle;
+
     return InkWell(
       onTap: () => unawaited(_editTripDetails(trip)),
       borderRadius: BorderRadius.circular(14),
@@ -954,8 +968,8 @@ class _MyTripsScreenState extends State<MyTripsScreen> {
           color: _c.cardBg,
           borderRadius: BorderRadius.circular(14),
           border: Border.all(
-            color: isLongestRecord
-                ? _c.gold.withValues(alpha: 0.55)
+            color: (isLongestRecord || isManualAdjustment)
+                ? _c.gold.withValues(alpha: 0.5)
                 : _c.border,
           ),
         ),
@@ -970,7 +984,7 @@ class _MyTripsScreenState extends State<MyTripsScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        trip.displayTitle,
+                        cardTitle,
                         style: TextStyle(
                           color: _c.textPrimary,
                           fontSize: 14.5,
@@ -1018,21 +1032,40 @@ class _MyTripsScreenState extends State<MyTripsScreen> {
               runSpacing: 6,
               children: [
                 Container(
+                  key: isManualAdjustment
+                      ? ValueKey('trip_manual_adj_badge_${trip.id}')
+                      : null,
                   padding: const EdgeInsets.symmetric(
                     horizontal: 8,
                     vertical: 3,
                   ),
                   decoration: BoxDecoration(
-                    color: _c.accent.withValues(alpha: 0.14),
+                    color: badgeColor.withValues(alpha: 0.16),
                     borderRadius: BorderRadius.circular(6),
+                    border: isManualAdjustment
+                        ? Border.all(color: badgeColor.withValues(alpha: 0.45))
+                        : null,
                   ),
-                  child: Text(
-                    trip.mode.displayLabel,
-                    style: TextStyle(
-                      color: _c.accent,
-                      fontSize: 10.5,
-                      fontWeight: FontWeight.w800,
-                    ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (isManualAdjustment) ...[
+                        Icon(
+                          Icons.tune_rounded,
+                          size: 12,
+                          color: badgeColor,
+                        ),
+                        const SizedBox(width: 4),
+                      ],
+                      Text(
+                        badgeLabel,
+                        style: TextStyle(
+                          color: badgeColor,
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
                 if (trip.motorcycleName != null &&
@@ -1097,24 +1130,41 @@ class _MyTripsScreenState extends State<MyTripsScreen> {
               runSpacing: 6,
               children: [
                 _buildInlineMetric(
-                  Icons.straighten_rounded,
-                  '${trip.distanceKm.toStringAsFixed(2)} km',
+                  isManualAdjustment
+                      ? Icons.speed_rounded
+                      : Icons.straighten_rounded,
+                  isManualAdjustment
+                      ? '+${trip.distanceKm.toStringAsFixed(2)} km'
+                      : '${trip.distanceKm.toStringAsFixed(2)} km',
                 ),
-                _buildInlineMetric(
-                  Icons.timer_outlined,
-                  _formatDuration(trip.durationSeconds),
-                ),
-                _buildInlineMetric(
-                  Icons.speed_rounded,
-                  '${trip.estimatedAvgSpeedKmh.toStringAsFixed(1)} km/h',
-                ),
-                if (trip.pointCount > 0)
+                if (!isManualAdjustment) ...[
                   _buildInlineMetric(
-                    Icons.gps_fixed_rounded,
-                    '${trip.pointCount} pts',
+                    Icons.timer_outlined,
+                    _formatDuration(trip.durationSeconds),
                   ),
+                  _buildInlineMetric(
+                    Icons.speed_rounded,
+                    '${trip.estimatedAvgSpeedKmh.toStringAsFixed(1)} km/h',
+                  ),
+                  if (trip.pointCount > 0)
+                    _buildInlineMetric(
+                      Icons.gps_fixed_rounded,
+                      '${trip.pointCount} pts',
+                    ),
+                ],
               ],
             ),
+            if (isManualAdjustment) ...[
+              const SizedBox(height: 6),
+              Text(
+                'Diferencia de odómetro registrada manualmente (no corresponde a una rodada GPS con ruta).',
+                style: TextStyle(
+                  color: _c.textSecondary,
+                  fontSize: 11.5,
+                  height: 1.3,
+                ),
+              ),
+            ],
             if (trip.notes != null && trip.notes!.isNotEmpty) ...[
               const SizedBox(height: 8),
               Text(

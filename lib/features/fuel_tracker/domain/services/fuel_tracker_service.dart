@@ -301,6 +301,66 @@ class FuelTrackerService extends ChangeNotifier {
     return true;
   }
 
+  /// Actualiza una tanqueada existente conservando su [FuelLog.id] (sin duplicarla),
+  /// recalcula consumo/autonomía al notificar listeners y dispara auto-sync a Hostinger.
+  Future<void> updateLog(FuelLog log) async {
+    if (_isDisposed) return;
+
+    final existingIdx = _logs.indexWhere((item) => item.id == log.id);
+    if (existingIdx < 0) {
+      throw StateError('No se encontró la tanqueada con id "${log.id}".');
+    }
+
+    if (!log.odometerKm.isFinite || log.odometerKm < 0) {
+      throw ArgumentError.value(
+        log.odometerKm,
+        'odometerKm',
+        'El odómetro debe ser un número válido mayor o igual a 0.',
+      );
+    }
+    if (!log.volumeAmount.isFinite || log.volumeAmount < 0) {
+      throw ArgumentError.value(
+        log.volumeAmount,
+        'volumeAmount',
+        'El volumen debe ser un número válido mayor o igual a 0.',
+      );
+    }
+    if (!log.totalCost.isFinite || log.totalCost < 0) {
+      throw ArgumentError.value(
+        log.totalCost,
+        'totalCost',
+        'El costo total no puede ser negativo.',
+      );
+    }
+
+    final existing = _logs[existingIdx];
+    final targetMotoId = log.motorcycleId?.trim().isNotEmpty == true
+        ? log.motorcycleId!.trim()
+        : (existing.motorcycleId ?? _activeMotorcycleId);
+    final normalizedUnit = log.volumeUnit.trim().toUpperCase() == 'L'
+        ? FuelLog.unitLiters
+        : FuelLog.unitGallons;
+
+    final cleanLog = log.copyWith(
+      id: existing.id,
+      motorcycleId: targetMotoId,
+      volumeUnit: normalizedUnit,
+      stationName: log.stationName?.trim().isEmpty == true
+          ? null
+          : log.stationName?.trim(),
+      notes: log.notes?.trim().isEmpty == true ? null : log.notes?.trim(),
+      updatedAt: _clock().toUtc(),
+    );
+
+    await _repository.add(cleanLog);
+    final updated = List<FuelLog>.from(_logs)
+      ..[existingIdx] = cleanLog
+      ..sort((a, b) => b.timestamp.compareTo(a.timestamp));
+    _logs = List<FuelLog>.unmodifiable(updated);
+    _safeNotifyListeners();
+    SyncService.instance.scheduleAutoSync();
+  }
+
   /// Elimina una tanqueada por [id].
   Future<void> deleteLog(String id) async {
     if (_isDisposed) return;

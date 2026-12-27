@@ -153,6 +153,35 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
     }
   }
 
+  Future<void> _openEditFuelSheet(FuelLog existing) async {
+    final settings = AppSettingsScope.maybeRead(context);
+    if (settings != null) {
+      _service.setActiveMotorcycleId(settings.activeMotorcycleId);
+    }
+    final updated = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => _AddFuelLogSheet(
+        service: _service,
+        motorcycleId:
+            existing.motorcycleId ??
+            settings?.activeMotorcycleId ??
+            _service.activeMotorcycleId,
+        initialLog: existing,
+      ),
+    );
+
+    if (updated == true && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Tanqueada actualizada correctamente.'),
+          backgroundColor: AppColors.deepBlue,
+        ),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final settings = AppSettingsScope.maybeOf(context);
@@ -754,6 +783,18 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
                 ),
               ),
               IconButton(
+                key: ValueKey('edit_fuel_log_${log.id}'),
+                tooltip: 'Editar tanqueada',
+                visualDensity: VisualDensity.compact,
+                icon: Icon(
+                  Icons.edit_outlined,
+                  color: _c.accent,
+                  size: 18,
+                ),
+                onPressed: () => unawaited(_openEditFuelSheet(log)),
+              ),
+              IconButton(
+                key: ValueKey('delete_fuel_log_${log.id}'),
                 tooltip: 'Eliminar tanqueada',
                 visualDensity: VisualDensity.compact,
                 icon: Icon(
@@ -937,12 +978,15 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
   Future<void> _onStopManualTrip() async {
     final saved = await _tripTracker.stopManualTrip();
     if (!mounted) return;
+    final discardDetail = _tripTracker.statusMessage;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
           saved != null
               ? 'Tramo finalizado y guardado (${saved.distanceKm.toStringAsFixed(2)} km).'
-              : 'Tramo finalizado (menos de 50 m recorridos, no guardado).',
+              : (discardDetail != null && discardDetail.isNotEmpty
+                    ? discardDetail
+                    : 'Tramo finalizado (menos de 50 m recorridos, no guardado).'),
         ),
         backgroundColor: AppColors.deepBlue,
       ),
@@ -1230,18 +1274,27 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
   }
 
   Widget _buildTripSessionTile(TripSession session) {
+    final isManualAdjustment =
+        session.mode == TripRecordingMode.manualAdjustment;
     final modeColor = session.mode == TripRecordingMode.guidedBridge
         ? _c.accent
         : (session.mode == TripRecordingMode.internalNav
               ? _c.success
               : _c.gold);
+    final modeLabel = isManualAdjustment
+        ? 'Ajuste manual del odómetro'
+        : session.mode.displayLabel;
 
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
         color: _c.cardBg,
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: _c.border),
+        border: Border.all(
+          color: isManualAdjustment
+              ? _c.gold.withValues(alpha: 0.45)
+              : _c.border,
+        ),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1265,7 +1318,7 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
                   borderRadius: BorderRadius.circular(6),
                 ),
                 child: Text(
-                  session.mode.displayLabel,
+                  modeLabel,
                   style: TextStyle(
                     color: modeColor,
                     fontSize: 10.5,
@@ -1281,18 +1334,22 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
             runSpacing: 6,
             children: [
               _buildInlineMetric(
-                Icons.route_rounded,
-                '${session.distanceKm.toStringAsFixed(2)} km',
+                isManualAdjustment ? Icons.tune_rounded : Icons.route_rounded,
+                isManualAdjustment
+                    ? '+${session.distanceKm.toStringAsFixed(2)} km'
+                    : '${session.distanceKm.toStringAsFixed(2)} km',
               ),
-              _buildInlineMetric(
-                Icons.timer_outlined,
-                _formatDuration(session.durationSeconds),
-              ),
-              if (session.estimatedAvgSpeedKmh > 0)
+              if (!isManualAdjustment) ...[
                 _buildInlineMetric(
-                  Icons.speed_rounded,
-                  '${session.estimatedAvgSpeedKmh.toStringAsFixed(0)} km/h',
+                  Icons.timer_outlined,
+                  _formatDuration(session.durationSeconds),
                 ),
+                if (session.estimatedAvgSpeedKmh > 0)
+                  _buildInlineMetric(
+                    Icons.speed_rounded,
+                    '${session.estimatedAvgSpeedKmh.toStringAsFixed(0)} km/h',
+                  ),
+              ],
             ],
           ),
         ],
@@ -1304,8 +1361,13 @@ class _FuelTrackerScreenState extends State<FuelTrackerScreen> {
 class _AddFuelLogSheet extends StatefulWidget {
   final FuelTrackerService service;
   final String? motorcycleId;
+  final FuelLog? initialLog;
 
-  const _AddFuelLogSheet({required this.service, this.motorcycleId});
+  const _AddFuelLogSheet({
+    required this.service,
+    this.motorcycleId,
+    this.initialLog,
+  });
 
   @override
   State<_AddFuelLogSheet> createState() => _AddFuelLogSheetState();
@@ -1322,9 +1384,42 @@ class _AddFuelLogSheetState extends State<_AddFuelLogSheet> {
   DateTime _selectedDate = DateTime.now();
   String _volumeUnit = FuelLog.unitGallons;
   bool _isFullTank = true;
+  bool _expandDetailsInitially = false;
   bool _isSaving = false;
   String? _validationError;
   OdometerRegressionException? _pendingRegression;
+
+  bool get _isEditing => widget.initialLog != null;
+
+  @override
+  void initState() {
+    super.initState();
+    final existing = widget.initialLog;
+    if (existing != null) {
+      _costCtrl.text = existing.totalCost == existing.totalCost.roundToDouble()
+          ? existing.totalCost.toStringAsFixed(0)
+          : existing.totalCost.toStringAsFixed(2);
+      _selectedDate = existing.timestamp;
+      if (existing.odometerKm > 0) {
+        _odometerCtrl.text =
+            existing.odometerKm == existing.odometerKm.roundToDouble()
+            ? existing.odometerKm.toStringAsFixed(0)
+            : existing.odometerKm.toStringAsFixed(1);
+      }
+      if (existing.volumeAmount > 0) {
+        _volumeCtrl.text = existing.volumeAmount.toStringAsFixed(2);
+      }
+      _volumeUnit = existing.volumeUnit;
+      _isFullTank = existing.isFullTank;
+      _stationCtrl.text = existing.stationName ?? '';
+      _notesCtrl.text = existing.notes ?? '';
+      _expandDetailsInitially =
+          existing.odometerKm > 0 ||
+          existing.volumeAmount > 0 ||
+          (existing.stationName?.isNotEmpty ?? false) ||
+          (existing.notes?.isNotEmpty ?? false);
+    }
+  }
 
   @override
   void dispose() {
@@ -1404,30 +1499,42 @@ class _AddFuelLogSheetState extends State<_AddFuelLogSheet> {
       _validationError = null;
     });
 
+    final existing = widget.initialLog;
     final now = DateTime.now();
+    final isSameDayAsOriginal =
+        existing != null &&
+        _selectedDate.year == existing.timestamp.year &&
+        _selectedDate.month == existing.timestamp.month &&
+        _selectedDate.day == existing.timestamp.day;
     final isToday =
         _selectedDate.year == now.year &&
         _selectedDate.month == now.month &&
         _selectedDate.day == now.day;
-    final timestamp = isToday
-        ? now
-        : DateTime(
-            _selectedDate.year,
-            _selectedDate.month,
-            _selectedDate.day,
-            now.hour,
-            now.minute,
-            now.second,
-          );
+    final timestamp = isSameDayAsOriginal
+        ? existing.timestamp
+        : (isToday
+              ? now
+              : DateTime(
+                  _selectedDate.year,
+                  _selectedDate.month,
+                  _selectedDate.day,
+                  now.hour,
+                  now.minute,
+                  now.second,
+                ));
 
     final log = FuelLog(
-      id: 'fuel_${now.microsecondsSinceEpoch}',
-      motorcycleId: widget.motorcycleId ?? widget.service.activeMotorcycleId,
+      id: existing?.id ?? 'fuel_${now.microsecondsSinceEpoch}',
+      motorcycleId:
+          existing?.motorcycleId ??
+          widget.motorcycleId ??
+          widget.service.activeMotorcycleId,
       timestamp: timestamp,
       odometerKm: odo,
       volumeAmount: vol,
       volumeUnit: _volumeUnit,
       totalCost: cost,
+      currency: existing?.currency ?? FuelLog.defaultCurrency,
       isFullTank: effectiveFullTank,
       stationName: _stationCtrl.text.trim().isEmpty
           ? null
@@ -1437,7 +1544,14 @@ class _AddFuelLogSheetState extends State<_AddFuelLogSheet> {
     );
 
     try {
-      await widget.service.addLog(log, allowOdometerReset: allowOdometerReset);
+      if (_isEditing) {
+        await widget.service.updateLog(log);
+      } else {
+        await widget.service.addLog(
+          log,
+          allowOdometerReset: allowOdometerReset,
+        );
+      }
       if (mounted) {
         Navigator.of(context).pop(true);
       }
@@ -1482,7 +1596,7 @@ class _AddFuelLogSheetState extends State<_AddFuelLogSheet> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Text(
-                'Nueva tanqueada',
+                _isEditing ? 'Editar tanqueada' : 'Nueva tanqueada',
                 style: TextStyle(
                   color: _c.textPrimary,
                   fontSize: 18,
@@ -1543,7 +1657,7 @@ class _AddFuelLogSheetState extends State<_AddFuelLogSheet> {
                   clipBehavior: Clip.antiAlias,
                   child: ExpansionTile(
                     key: const Key('fuel_more_details_tile'),
-                    initiallyExpanded: false,
+                    initiallyExpanded: _expandDetailsInitially,
                     tilePadding: const EdgeInsets.symmetric(
                       horizontal: 12,
                       vertical: 2,
@@ -1713,9 +1827,12 @@ class _AddFuelLogSheetState extends State<_AddFuelLogSheet> {
                   ),
                 ),
                 onPressed: _isSaving ? null : () => _submit(),
-                child: const Text(
-                  'Guardar tanqueada',
-                  style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5),
+                child: Text(
+                  _isEditing ? 'Guardar cambios' : 'Guardar tanqueada',
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w800,
+                    fontSize: 14.5,
+                  ),
                 ),
               ),
             ],

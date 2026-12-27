@@ -12,8 +12,50 @@ import '../../domain/services/trip_distance_tracker.dart';
 /// en Android para mantener activo `GeolocatorLocationService`
 /// (`foregroundServiceType="location"`) y evitar que Android congele el stream
 /// GPS al apagar la pantalla o pasar la app a segundo plano.
-class GeolocatorTripLocationProvider implements TripLocationProvider {
+class GeolocatorTripLocationProvider
+    implements TripLocationProvider, TripCurrentPositionProvider {
   const GeolocatorTripLocationProvider();
+
+  @override
+  Future<TripLocationSample?> getCurrentPositionSnapshot({
+    Duration timeLimit = const Duration(seconds: 4),
+  }) async {
+    try {
+      final hasAccess = await hasLocationAccess();
+      if (!hasAccess) return null;
+
+      Position? pos;
+      try {
+        pos = await Geolocator.getCurrentPosition(
+          locationSettings: LocationSettings(
+            accuracy: LocationAccuracy.high,
+            timeLimit: timeLimit,
+          ),
+        );
+      } catch (_) {
+        pos = await Geolocator.getLastKnownPosition();
+      }
+      if (pos == null) return null;
+      if (!pos.latitude.isFinite ||
+          !pos.longitude.isFinite ||
+          pos.latitude < -90.0 ||
+          pos.latitude > 90.0 ||
+          pos.longitude < -180.0 ||
+          pos.longitude > 180.0) {
+        return null;
+      }
+      return TripLocationSample(
+        latitude: pos.latitude,
+        longitude: pos.longitude,
+        accuracyMeters: pos.accuracy.isFinite && pos.accuracy >= 0.0
+            ? pos.accuracy
+            : 999.0,
+        timestamp: pos.timestamp,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
 
   @override
   Future<bool> hasLocationAccess() async {

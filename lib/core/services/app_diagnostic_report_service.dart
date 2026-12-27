@@ -168,7 +168,18 @@ class AppDiagnosticReportService {
         'Última precisión GPS: ${tracker.lastAccuracyMeters != null ? "±${tracker.lastAccuracyMeters!.toStringAsFixed(1)} m" : "N/D"}',
       )
       ..writeln('Estado tracker: ${tracker.statusMessage ?? "OK"}')
+      ..writeln(
+        'Último cierre de viaje: ${tracker.lastFinalizeOutcome ?? "N/D"}',
+      )
       ..writeln('Total viajes guardados: ${tracker.sessions.length}');
+
+    final trackerEvents = tracker.diagnosticEvents;
+    if (trackerEvents.isNotEmpty) {
+      buffer.writeln('Eventos recientes del tracker:');
+      for (final ev in trackerEvents.reversed.take(10).toList().reversed) {
+        buffer.writeln('  $ev');
+      }
+    }
 
     final recentTrips = tracker.sessions.take(5).toList();
     if (recentTrips.isNotEmpty) {

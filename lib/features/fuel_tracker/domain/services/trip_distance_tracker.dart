@@ -75,6 +75,14 @@ abstract class TripLocationProvider {
   Stream<TripLocationSample> getPositionStream({int distanceFilterMeters = 15});
 }
 
+/// Extensión opcional de [TripLocationProvider] para obtener una lectura puntual
+/// de cierre/anclaje GPS (útil en modo `Solo Tripper` sin Maps en primer plano).
+abstract class TripCurrentPositionProvider implements TripLocationProvider {
+  Future<TripLocationSample?> getCurrentPositionSnapshot({
+    Duration timeLimit = const Duration(seconds: 4),
+  });
+}
+
 /// Servicio de registro automático de tramos (`trip_sessions`) ligado al enlace BLE
 /// con el Tripper Pod (`RE_DISP`) y controlado por [FeatureKey.gpsTripTracking].
 ///
@@ -180,6 +188,7 @@ class TripDistanceTracker extends ChangeNotifier {
   bool _initialized = false;
   bool _isDisposed = false;
   bool _startingTrip = false;
+  bool _finalizingTrip = false;
   bool _lastKnownBleReady = false;
 
   // Estado del tramo en curso
@@ -218,6 +227,9 @@ class TripDistanceTracker extends ChangeNotifier {
   double _currentSpeedKmh = 0.0;
   double? _lastBearingDegrees;
   TripMotionState _motionState = TripMotionState.paused;
+  String? _lastFinalizeOutcome;
+  final List<String> _diagnosticEvents = <String>[];
+  static const int _maxDiagnosticEvents = 25;
 
   TripDistanceTracker({
     required TripSessionRepository repository,
@@ -282,6 +294,14 @@ class TripDistanceTracker extends ChangeNotifier {
 
   // Getters de diagnóstico en solo lectura
   String? get statusMessage => _statusMessage;
+  String? get lastFinalizeOutcome => _lastFinalizeOutcome;
+  List<String> get diagnosticEvents => List<String>.unmodifiable(_diagnosticEvents);
+
+  /// Limpia únicamente el historial en memoria de eventos de diagnóstico de viajes.
+  void clearDiagnosticEvents() {
+    _diagnosticEvents.clear();
+    _lastFinalizeOutcome = null;
+  }
   int get receivedPointCount => _receivedPointCount;
   int get acceptedPointCount => _acceptedPointCount;
   int get discardedByAccuracyCount => _discardedByAccuracyCount;
@@ -387,10 +407,25 @@ class TripDistanceTracker extends ChangeNotifier {
 
   /// Finaliza y persiste inmediatamente el tramo activo (manual o automático),
   /// cancelando cualquier ventana de gracia pendiente y liberando el stream GPS.
+  ///
+  /// Antes de cerrar, intenta capturar un punto GPS de cierre si el stream no
+  /// recibió muestras recientes (común en modo `Solo Tripper` con pantalla apagada).
   Future<TripSession?> stopManualTrip() async {
-    if (_isDisposed || (!_isRecording && !_inGracePeriod)) {
+    if (_isDisposed || _finalizingTrip || (!_isRecording && !_inGracePeriod)) {
+      if (!_isDisposed && !_finalizingTrip) {
+        _recordFinalizeOutcome(
+          '[DESCARTADO] motivo=sin_tramo_activo al pulsar Finalizar viaje',
+        );
+      }
       return null;
     }
+
+    if (_isRecording &&
+        !_inGracePeriod &&
+        _locationProvider is TripCurrentPositionProvider) {
+      await _captureClosingFixIfNeeded();
+    }
+
     return _finalizeActiveTrip();
   }
 
@@ -671,6 +706,7 @@ class TripDistanceTracker extends ChangeNotifier {
         'Inicio tramo $_activeTripId (modo=${_activeMode.wireValue}, manual=$isManual, filter=${defaultDistanceFilterMeters}m)',
       );
       _subscribeLocationStream();
+      unawaited(_captureInitialAnchorFix());
       notifyListeners();
       return true;
     } catch (e) {
@@ -792,10 +828,63 @@ class TripDistanceTracker extends ChangeNotifier {
   }
 
   void _logDiagnostic(String message) {
+    final ts = _clock().toIso8601String();
+    final line = '[$ts] $message';
+    _diagnosticEvents.add(line);
+    if (_diagnosticEvents.length > _maxDiagnosticEvents) {
+      _diagnosticEvents.removeAt(0);
+    }
     debugPrint('[TripTracker] $message');
   }
 
-  void _onLocationSample(TripLocationSample sample) {
+  void _recordFinalizeOutcome(String outcome) {
+    _lastFinalizeOutcome = outcome;
+    _logDiagnostic(outcome);
+  }
+
+  Future<void> _captureInitialAnchorFix() async {
+    if (_isDisposed || !_isRecording || _inGracePeriod) return;
+    if (_lastValidSample != null) return;
+    final provider = _locationProvider;
+    if (provider is! TripCurrentPositionProvider) return;
+    try {
+      final fix = await provider.getCurrentPositionSnapshot(
+        timeLimit: const Duration(seconds: 4),
+      );
+      if (fix != null && _isRecording && !_inGracePeriod && _lastValidSample == null) {
+        _onLocationSample(fix);
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _captureClosingFixIfNeeded() async {
+    if (_isDisposed || !_isRecording || _inGracePeriod) return;
+    final provider = _locationProvider;
+    if (provider is! TripCurrentPositionProvider) return;
+
+    final lastAt = _lastSampleReceivedAt;
+    final staleStream =
+        lastAt == null || _clock().difference(lastAt).inSeconds >= 4;
+    final needsClosingFix =
+        _accumulatedMeters < minPersistableDistanceMeters || staleStream;
+    if (!needsClosingFix) return;
+
+    try {
+      final fix = await provider.getCurrentPositionSnapshot(
+        timeLimit: const Duration(seconds: 4),
+      );
+      if (fix != null && _isRecording && !_inGracePeriod) {
+        _onLocationSample(fix, isClosingFix: true);
+      }
+    } catch (e) {
+      _logDiagnostic('Fix GPS de cierre no disponible: $e');
+    }
+  }
+
+  void _onLocationSample(
+    TripLocationSample sample, {
+    bool isClosingFix = false,
+  }) {
     if (_isDisposed || !_isRecording || _inGracePeriod) return;
 
     _receivedPointCount += 1;
@@ -815,9 +904,10 @@ class TripDistanceTracker extends ChangeNotifier {
       return;
     }
 
-    // Filtro 1: descartar muestras con baja precisión (> 65 m)
+    // Filtro 1: descartar muestras con baja precisión (> 65 m; hasta 100 m en fix de cierre)
+    final effectiveMaxAccuracy = isClosingFix ? 100.0 : maxAccuracyMeters;
     if (!sample.accuracyMeters.isFinite ||
-        sample.accuracyMeters > maxAccuracyMeters) {
+        sample.accuracyMeters > effectiveMaxAccuracy) {
       _discardedByAccuracyCount += 1;
       notifyListeners();
       return;
@@ -1013,92 +1103,129 @@ class TripDistanceTracker extends ChangeNotifier {
   }
 
   Future<TripSession?> _finalizeActiveTrip() async {
-    _graceTimer?.cancel();
-    _graceTimer = null;
-    _stopStreamWatchdog();
-    final sub = _positionSubscription;
-    _positionSubscription = null;
-
-    final id = _activeTripId;
-    final startedAt = _activeTripStartedAt;
-    final endedAt = _graceStartedAt ?? _clock();
-    final totalMeters = _accumulatedMeters;
-    final pointCount = _pointCount;
-    final mode = _activeMode;
-    final hadExternalNav = _hadExternalNavigation;
-    final motoId = _activeMotorcycleId;
-    final motoName = _activeMotorcycleName;
-    final received = _receivedPointCount;
-    final discAcc = _discardedByAccuracyCount;
-    final discSpeed = _discardedBySpeedCount;
-    final discMove = _discardedByMinMoveCount;
-    final recup = _streamRecoveryCount;
-
-    _isRecording = false;
-    _inGracePeriod = false;
-    _isManualTrip = false;
-    _graceStartedAt = null;
-    _activeTripId = null;
-    _activeTripStartedAt = null;
-    _accumulatedMeters = 0.0;
-    _pointCount = 0;
-    _lastValidSample = null;
-    _activeMode = TripRecordingMode.freeRide;
-    _hadExternalNavigation = false;
-    _activeMotorcycleId = null;
-    _activeMotorcycleName = null;
-    _lastCheckpointMeters = 0.0;
-    _lastCheckpointAt = null;
-    _checkpointPending = false;
-    _pendingCheckpointEndedAt = null;
-    _consecutiveSpeedRejects = 0;
-    _lastSampleReceivedAt = null;
-    _currentSpeedKmh = 0.0;
-    _lastBearingDegrees = null;
-    _motionState = TripMotionState.paused;
-
-    _logDiagnostic(
-      'Fin tramo $id: ${(totalMeters / 1000.0).toStringAsFixed(2)} km | '
-      'rec=$received ok=$pointCount desc(prec=$discAcc, vel=$discSpeed, mov=$discMove) recup=$recup',
-    );
-
-    if (!_isDisposed) {
-      notifyListeners();
-    }
-
+    if (_finalizingTrip) return null;
+    _finalizingTrip = true;
     try {
-      await sub?.cancel();
-    } catch (_) {
-      // No impedir el guardado del tramo si falla la cancelación del canal nativo
+      _graceTimer?.cancel();
+      _graceTimer = null;
+      _stopStreamWatchdog();
+      final sub = _positionSubscription;
+      _positionSubscription = null;
+
+      final id = _activeTripId;
+      final startedAt = _activeTripStartedAt;
+      final endedAt = _graceStartedAt ?? _clock();
+      final totalMeters = _accumulatedMeters;
+      final pointCount = _pointCount;
+      final mode = _activeMode;
+      final hadExternalNav = _hadExternalNavigation;
+      final motoId = _activeMotorcycleId;
+      final motoName = _activeMotorcycleName;
+      final received = _receivedPointCount;
+      final discAcc = _discardedByAccuracyCount;
+      final discSpeed = _discardedBySpeedCount;
+      final discMove = _discardedByMinMoveCount;
+      final recup = _streamRecoveryCount;
+
+      _isRecording = false;
+      _inGracePeriod = false;
+      _isManualTrip = false;
+      _graceStartedAt = null;
+      _activeTripId = null;
+      _activeTripStartedAt = null;
+      _accumulatedMeters = 0.0;
+      _pointCount = 0;
+      _lastValidSample = null;
+      _activeMode = TripRecordingMode.freeRide;
+      _hadExternalNavigation = false;
+      _activeMotorcycleId = null;
+      _activeMotorcycleName = null;
+      _lastCheckpointMeters = 0.0;
+      _lastCheckpointAt = null;
+      _checkpointPending = false;
+      _pendingCheckpointEndedAt = null;
+      _consecutiveSpeedRejects = 0;
+      _lastSampleReceivedAt = null;
+      _currentSpeedKmh = 0.0;
+      _lastBearingDegrees = null;
+      _motionState = TripMotionState.paused;
+
+      if (!_isDisposed) {
+        notifyListeners();
+      }
+
+      if (sub != null) {
+        unawaited(sub.cancel().catchError((_) {}));
+      }
+
+      final session = _buildSessionSnapshot(
+        id: id,
+        startedAt: startedAt,
+        endedAt: endedAt,
+        totalMeters: totalMeters,
+        pointCount: pointCount,
+        mode: mode,
+        hadExternalNav: hadExternalNav,
+        motorcycleId: motoId,
+        motorcycleName: motoName,
+      );
+
+      // Descartar tramos vacíos o ruido menores a 50 m (0.05 km) con motivo explícito
+      if (session == null) {
+        final durSec = startedAt != null
+            ? math.max(0, endedAt.difference(startedAt).inSeconds)
+            : 0;
+        final String reason;
+        if (id == null || startedAt == null) {
+          reason = 'sin_sesion_activa';
+        } else if (received == 0) {
+          reason = 'sin_puntos_gps (0 muestras recibidas)';
+        } else if (pointCount <= 1) {
+          reason =
+              'sin_segmento_valido (aceptados=$pointCount, rec=$received, descPrec=$discAcc, descVel=$discSpeed, descMov=$discMove)';
+        } else {
+          reason =
+              'distancia_menor_umbral (${totalMeters.toStringAsFixed(0)}m < ${minPersistableDistanceMeters.toStringAsFixed(0)}m)';
+        }
+        _statusMessage = 'Viaje no guardado: $reason';
+        _recordFinalizeOutcome(
+          '[DESCARTADO] id=${id ?? "null"} | modo=${mode.wireValue} | dur=${durSec}s | '
+          'dist=${totalMeters.toStringAsFixed(0)}m | motivo=$reason | '
+          'rec=$received ok=$pointCount desc(prec=$discAcc, vel=$discSpeed, mov=$discMove) recup=$recup',
+        );
+        if (!_isDisposed) notifyListeners();
+        return null;
+      }
+
+      try {
+        await _repository.save(session);
+      } catch (e) {
+        _statusMessage = 'Error guardando viaje en BD local: $e';
+        _recordFinalizeOutcome(
+          '[DESCARTADO] id=${session.id} | modo=${mode.wireValue} | '
+          'dist=${session.distanceKm.toStringAsFixed(2)}km | motivo=error_persistencia ($e)',
+        );
+        if (!_isDisposed) notifyListeners();
+        return null;
+      }
+
+      if (_isDisposed) return session;
+
+      _sessions = await _repository.loadAll();
+      _statusMessage = null;
+      _recordFinalizeOutcome(
+        '[GUARDADO] id=${session.id} | modo=${mode.wireValue} | '
+        'dist=${session.distanceKm.toStringAsFixed(2)}km | dur=${session.durationSeconds}s | '
+        'pts=$pointCount | rec=$received desc(prec=$discAcc, vel=$discSpeed, mov=$discMove) recup=$recup',
+      );
+      if (!_isDisposed) {
+        notifyListeners();
+      }
+      SyncService.instance.scheduleAutoSync();
+      return session;
+    } finally {
+      _finalizingTrip = false;
     }
-
-    final session = _buildSessionSnapshot(
-      id: id,
-      startedAt: startedAt,
-      endedAt: endedAt,
-      totalMeters: totalMeters,
-      pointCount: pointCount,
-      mode: mode,
-      hadExternalNav: hadExternalNav,
-      motorcycleId: motoId,
-      motorcycleName: motoName,
-    );
-
-    // Descartar tramos vacíos o ruido menores a 50 m (0.05 km)
-    if (session == null) {
-      if (!_isDisposed) notifyListeners();
-      return null;
-    }
-
-    await _repository.save(session);
-    if (_isDisposed) return session;
-
-    _sessions = await _repository.loadAll();
-    if (!_isDisposed) {
-      notifyListeners();
-    }
-    SyncService.instance.scheduleAutoSync();
-    return session;
   }
 
   @override
