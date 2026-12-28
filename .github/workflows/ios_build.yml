@@ -1,0 +1,58 @@
+name: Build iOS Unsigned IPA (REstelar)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+
+jobs:
+  build-ios:
+    name: Build Unsigned iOS IPA
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Flutter (stable)
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+
+      - name: Check Flutter & CocoaPods versions
+        run: |
+          flutter --version
+          pod --version
+
+      - name: Install Flutter dependencies
+        run: |
+          flutter pub get
+          flutter precache --ios
+
+      - name: Install CocoaPods dependencies
+        working-directory: ios
+        run: pod install --repo-update
+
+      - name: Build iOS release (unsigned)
+        run: flutter build ios --release --no-codesign
+
+      - name: Package REstelar_unsigned.ipa
+        run: |
+          set -euo pipefail
+          test -d build/ios/iphoneos/Runner.app
+          rm -rf build/ios/ipa
+          mkdir -p build/ios/ipa/Payload
+          cp -R build/ios/iphoneos/Runner.app build/ios/ipa/Payload/
+          cd build/ios/ipa
+          zip -r -9 REstelar_unsigned.ipa Payload
+          ls -lh REstelar_unsigned.ipa
+
+      - name: Upload REstelar_unsigned.ipa artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: REstelar_unsigned.ipa
+          path: build/ios/ipa/REstelar_unsigned.ipa
+          if-no-files-found: error
+          retention-days: 14
