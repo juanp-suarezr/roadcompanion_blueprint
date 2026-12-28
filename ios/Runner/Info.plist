@@ -1,0 +1,134 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CADisableMinimumFrameDurationOnPhone</key>
+	<true/>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>$(DEVELOPMENT_LANGUAGE)</string>
+	<key>CFBundleDisplayName</key>
+	<string>REstelar</string>
+	<key>CFBundleExecutable</key>
+	<string>$(EXECUTABLE_NAME)</string>
+	<key>CFBundleIdentifier</key>
+	<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>REstelar</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>$(FLUTTER_BUILD_NAME)</string>
+	<key>CFBundleSignature</key>
+	<string>????</string>
+	<key>CFBundleVersion</key>
+	<string>$(FLUTTER_BUILD_NUMBER)</string>
+	<key>LSRequiresIPhoneOS</key>
+	<true/>
+
+	<!-- Permisos obligatorios de Bluetooth BLE (Tripper Pod RE_DISP) -->
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>REstelar usa Bluetooth para conectarse a tu Royal Enfield Tripper Pod (RE_DISP) y mostrar indicaciones de navegación paso a paso.</string>
+	<key>NSBluetoothPeripheralUsageDescription</key>
+	<string>REstelar requiere acceso a Bluetooth para comunicarse con tu Tripper Pod durante el recorrido.</string>
+
+	<!-- Permisos obligatorios de Ubicación y GPS en segundo plano -->
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>REstelar necesita tu ubicación para mostrar el mapa interno, calcular rutas y registrar los kilómetros de tus viajes.</string>
+	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+	<string>REstelar necesita acceso a tu ubicación en segundo plano para registrar tus recorridos y kilómetros incluso con la pantalla apagada.</string>
+
+	<!-- Modos en segundo plano (BLE central, GPS continuo y guía por voz) -->
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>bluetooth-central</string>
+		<string>location</string>
+		<string>audio</string>
+	</array>
+
+	<!-- Esquemas externos permitidos para abrir Maps, Waze, WhatsApp y enlaces web -->
+	<key>LSApplicationQueriesSchemes</key>
+	<array>
+		<string>comgooglemaps</string>
+		<string>waze</string>
+		<string>whatsapp</string>
+		<string>https</string>
+		<string>http</string>
+	</array>
+
+	<!-- Google Sign-In: reemplaza con el Client ID de iOS de Google Cloud Console -->
+	<key>GIDClientID</key>
+	<string>REEMPLAZAR-CON-IOS-CLIENT-ID.apps.googleusercontent.com</string>
+	<!-- Web Client ID del proyecto Estela en Google Cloud (para validar idToken en Hostinger) -->
+	<key>GIDServerClientID</key>
+	<string>700629416164-3i6pdgl03mmt84q4n7os3saeauk2unon.apps.googleusercontent.com</string>
+
+	<!-- URL Schemes: Share Extension (restelar://share) y retorno OAuth de Google Sign-In -->
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
+			<key>CFBundleURLName</key>
+			<string>com.taytech.restelar.share</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>restelar</string>
+			</array>
+		</dict>
+		<dict>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
+			<key>CFBundleURLName</key>
+			<string>com.taytech.restelar.google</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<!-- Reemplaza con el REVERSED_CLIENT_ID de tu cliente OAuth iOS -->
+				<string>com.googleusercontent.apps.REEMPLAZAR-CON-IOS-CLIENT-ID</string>
+			</array>
+		</dict>
+	</array>
+
+	<key>UIApplicationSceneManifest</key>
+	<dict>
+		<key>UIApplicationSupportsMultipleScenes</key>
+		<false/>
+		<key>UISceneConfigurations</key>
+		<dict>
+			<key>UIWindowSceneSessionRoleApplication</key>
+			<array>
+				<dict>
+					<key>UISceneClassName</key>
+					<string>UIWindowScene</string>
+					<key>UISceneConfigurationName</key>
+					<string>flutter</string>
+					<key>UISceneDelegateClassName</key>
+					<string>$(PRODUCT_MODULE_NAME).SceneDelegate</string>
+					<key>UISceneStoryboardFile</key>
+					<string>Main</string>
+				</dict>
+			</array>
+		</dict>
+	</dict>
+	<key>UIApplicationSupportsIndirectInputEvents</key>
+	<true/>
+	<key>UILaunchStoryboardName</key>
+	<string>LaunchScreen</string>
+	<key>UIMainStoryboardFile</key>
+	<string>Main</string>
+	<key>UISupportedInterfaceOrientations</key>
+	<array>
+		<string>UIInterfaceOrientationPortrait</string>
+		<string>UIInterfaceOrientationLandscapeLeft</string>
+		<string>UIInterfaceOrientationLandscapeRight</string>
+	</array>
+	<key>UISupportedInterfaceOrientations~ipad</key>
+	<array>
+		<string>UIInterfaceOrientationPortrait</string>
+		<string>UIInterfaceOrientationPortraitUpsideDown</string>
+		<string>UIInterfaceOrientationLandscapeLeft</string>
+		<string>UIInterfaceOrientationLandscapeRight</string>
+	</array>
+</dict>
+</plist>

@@ -43,8 +43,14 @@ enum EssentialPermissionType {
   }
 }
 
-/// Fotografía inmutable del estado actual de los 4 permisos esenciales.
+/// Fotografía inmutable del estado actual de los permisos esenciales aplicables
+/// a la plataforma (4 en Android; 2 en iOS: Bluetooth y GPS / Ubicación).
 class EssentialPermissionsSnapshot {
+  static const List<EssentialPermissionType> iosRelevantTypes = [
+    EssentialPermissionType.bluetooth,
+    EssentialPermissionType.locationGps,
+  ];
+
   final bool backgroundBatteryGranted;
   final bool bluetoothGranted;
   final bool notificationAccessGranted;
@@ -52,6 +58,7 @@ class EssentialPermissionsSnapshot {
   final bool isLocationServiceEnabled;
   final bool isBluetoothAdapterOn;
   final bool isBackgroundLocationGranted;
+  final List<EssentialPermissionType> relevantTypes;
 
   const EssentialPermissionsSnapshot({
     required this.backgroundBatteryGranted,
@@ -61,16 +68,18 @@ class EssentialPermissionsSnapshot {
     this.isLocationServiceEnabled = true,
     this.isBluetoothAdapterOn = true,
     this.isBackgroundLocationGranted = true,
+    this.relevantTypes = EssentialPermissionType.values,
   });
 
-  const EssentialPermissionsSnapshot.allReady()
-    : backgroundBatteryGranted = true,
-      bluetoothGranted = true,
-      notificationAccessGranted = true,
-      locationGpsGranted = true,
-      isLocationServiceEnabled = true,
-      isBluetoothAdapterOn = true,
-      isBackgroundLocationGranted = true;
+  const EssentialPermissionsSnapshot.allReady({
+    this.relevantTypes = EssentialPermissionType.values,
+  }) : backgroundBatteryGranted = true,
+       bluetoothGranted = true,
+       notificationAccessGranted = true,
+       locationGpsGranted = true,
+       isLocationServiceEnabled = true,
+       isBluetoothAdapterOn = true,
+       isBackgroundLocationGranted = true;
 
   bool isGranted(EssentialPermissionType type) {
     switch (type) {
@@ -85,15 +94,17 @@ class EssentialPermissionsSnapshot {
     }
   }
 
+  int get totalCount => relevantTypes.length;
+
   int get grantedCount {
     var count = 0;
-    for (final type in EssentialPermissionType.values) {
+    for (final type in relevantTypes) {
       if (isGranted(type)) count++;
     }
     return count;
   }
 
-  int get pendingCount => EssentialPermissionType.values.length - grantedCount;
+  int get pendingCount => relevantTypes.length - grantedCount;
   bool get allGranted => pendingCount == 0;
 
   /// Detalle contextual opcional para orientar al usuario cuando un ítem está pendiente.
@@ -122,12 +133,16 @@ class EssentialPermissionsSnapshot {
 /// Contrato desacoplado de plataforma para consultar y activar permisos esenciales.
 abstract class EssentialPermissionsBackend {
   bool get isSupportedPlatform;
+  bool get isIosPlatform => false;
+  List<EssentialPermissionType> get relevantPermissions => isIosPlatform
+      ? EssentialPermissionsSnapshot.iosRelevantTypes
+      : EssentialPermissionType.values;
   Future<EssentialPermissionsSnapshot> checkAll();
   Future<void> requestPermission(EssentialPermissionType type);
 }
 
-/// Implementación real para Android reutilizando `permission_handler`, `geolocator`,
-/// `flutter_blue_plus` y el canal nativo `es.estela/bridge_controls`.
+/// Implementación real para Android e iOS reutilizando `permission_handler`,
+/// `geolocator`, `flutter_blue_plus` y el canal nativo `es.estela/bridge_controls`.
 class DeviceEssentialPermissionsBackend implements EssentialPermissionsBackend {
   static const MethodChannel _controlChannel = MethodChannel(
     'es.estela/bridge_controls',
@@ -139,8 +154,19 @@ class DeviceEssentialPermissionsBackend implements EssentialPermissionsBackend {
     : _bridgeChannel = bridgeChannel ?? BridgeNativeChannel();
 
   @override
+  bool get isIosPlatform =>
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
+
+  @override
   bool get isSupportedPlatform =>
-      !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+      !kIsWeb &&
+      (defaultTargetPlatform == TargetPlatform.android ||
+          defaultTargetPlatform == TargetPlatform.iOS);
+
+  @override
+  List<EssentialPermissionType> get relevantPermissions => isIosPlatform
+      ? EssentialPermissionsSnapshot.iosRelevantTypes
+      : EssentialPermissionType.values;
 
   @override
   Future<EssentialPermissionsSnapshot> checkAll() async {
@@ -148,6 +174,11 @@ class DeviceEssentialPermissionsBackend implements EssentialPermissionsBackend {
       return const EssentialPermissionsSnapshot.allReady();
     }
 
+    if (isIosPlatform) {
+      return _checkAllIos();
+    }
+
+    // --- ANDROID (4 permisos críticos intactos) ---
     // 1. Optimización de batería / segundo plano
     var batteryOk = false;
     try {
@@ -226,12 +257,75 @@ class DeviceEssentialPermissionsBackend implements EssentialPermissionsBackend {
       isLocationServiceEnabled: gpsEnabled,
       isBluetoothAdapterOn: btAdapterOn,
       isBackgroundLocationGranted: bgLocOk,
+      relevantTypes: EssentialPermissionType.values,
+    );
+  }
+
+  /// En iOS solo se evalúan Bluetooth y GPS/Ubicación (no existe optimización de
+  /// batería agresiva de Android ni NotificationListenerService).
+  Future<EssentialPermissionsSnapshot> _checkAllIos() async {
+    var btPermsOk = false;
+    var btAdapterOn = true;
+    try {
+      final btStatus = await Permission.bluetooth.status;
+      btPermsOk = btStatus.isGranted;
+    } catch (_) {
+      btPermsOk = false;
+    }
+    try {
+      final adapterState = await FlutterBluePlus.adapterState.first.timeout(
+        const Duration(milliseconds: 450),
+        onTimeout: () => BluetoothAdapterState.unknown,
+      );
+      if (adapterState == BluetoothAdapterState.off ||
+          adapterState == BluetoothAdapterState.turningOff) {
+        btAdapterOn = false;
+      }
+    } catch (_) {
+      btAdapterOn = true;
+    }
+    final bluetoothOk = btPermsOk && btAdapterOn;
+
+    var gpsEnabled = false;
+    var whenInUseOk = false;
+    var bgLocOk = false;
+    try {
+      gpsEnabled = await Geolocator.isLocationServiceEnabled();
+      final locPerm = await Geolocator.checkPermission();
+      whenInUseOk =
+          locPerm == LocationPermission.whileInUse ||
+          locPerm == LocationPermission.always;
+      bgLocOk = locPerm == LocationPermission.always;
+      if (!bgLocOk) {
+        try {
+          bgLocOk = await Permission.locationAlways.isGranted;
+        } catch (_) {}
+      }
+    } catch (_) {
+      gpsEnabled = false;
+    }
+    final locationOk = gpsEnabled && whenInUseOk && bgLocOk;
+
+    return EssentialPermissionsSnapshot(
+      backgroundBatteryGranted: true,
+      bluetoothGranted: bluetoothOk,
+      notificationAccessGranted: true,
+      locationGpsGranted: locationOk,
+      isLocationServiceEnabled: gpsEnabled,
+      isBluetoothAdapterOn: btAdapterOn,
+      isBackgroundLocationGranted: bgLocOk,
+      relevantTypes: EssentialPermissionsSnapshot.iosRelevantTypes,
     );
   }
 
   @override
   Future<void> requestPermission(EssentialPermissionType type) async {
     if (!isSupportedPlatform) return;
+
+    if (isIosPlatform) {
+      await _requestPermissionIos(type);
+      return;
+    }
 
     switch (type) {
       case EssentialPermissionType.backgroundBattery:
@@ -308,6 +402,50 @@ class DeviceEssentialPermissionsBackend implements EssentialPermissionsBackend {
     }
   }
 
+  Future<void> _requestPermissionIos(EssentialPermissionType type) async {
+    switch (type) {
+      case EssentialPermissionType.bluetooth:
+        try {
+          final status = await Permission.bluetooth.request();
+          if (status.isPermanentlyDenied || status.isDenied) {
+            await _openAppSettings();
+          }
+        } catch (_) {
+          await _openAppSettings();
+        }
+        break;
+      case EssentialPermissionType.locationGps:
+        try {
+          final enabled = await Geolocator.isLocationServiceEnabled();
+          if (!enabled) {
+            await Geolocator.openLocationSettings();
+            return;
+          }
+          final inUse = await Permission.locationWhenInUse.request();
+          if (inUse.isPermanentlyDenied) {
+            await _openAppSettings();
+            return;
+          }
+          if (inUse.isGranted) {
+            final always = await Permission.locationAlways.status;
+            if (!always.isGranted) {
+              final reqAlways = await Permission.locationAlways.request();
+              if (reqAlways.isPermanentlyDenied || reqAlways.isDenied) {
+                await _openAppSettings();
+              }
+            }
+          }
+        } catch (_) {
+          await _openAppSettings();
+        }
+        break;
+      case EssentialPermissionType.backgroundBattery:
+      case EssentialPermissionType.notificationAccess:
+        // No aplican en iOS
+        break;
+    }
+  }
+
   Future<void> _openAppSettings() async {
     try {
       await _controlChannel.invokeMethod<bool>('openAppSettings');
@@ -356,6 +494,9 @@ class EssentialPermissionsService extends ChangeNotifier {
        _prefs = prefs;
 
   bool get isSupportedPlatform => _backend.isSupportedPlatform;
+  bool get isIosPlatform => _backend.isIosPlatform;
+  List<EssentialPermissionType> get relevantPermissions =>
+      _backend.relevantPermissions;
   EssentialPermissionsSnapshot get snapshot => _snapshot;
   bool get hasChecked => _hasChecked;
   bool get isChecking => _isChecking;

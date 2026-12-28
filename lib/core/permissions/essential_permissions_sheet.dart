@@ -96,7 +96,13 @@ class _EssentialPermissionsModalState extends State<_EssentialPermissionsModal>
   @override
   Widget build(BuildContext context) {
     final snapshot = widget.service.snapshot;
-    final allReady = snapshot.allGranted;
+    final relevantTypes = widget.service.relevantPermissions;
+    final totalCount = relevantTypes.length;
+    final grantedCount = relevantTypes
+        .where((t) => snapshot.isGranted(t))
+        .length;
+    final allReady = grantedCount == totalCount;
+    final isIos = widget.service.isIosPlatform;
 
     return Container(
       key: const Key('essential_permissions_sheet'),
@@ -156,7 +162,7 @@ class _EssentialPermissionsModalState extends State<_EssentialPermissionsModal>
                       borderRadius: BorderRadius.circular(8),
                     ),
                     child: Text(
-                      '${snapshot.grantedCount}/4 activos',
+                      '$grantedCount/$totalCount activos',
                       style: TextStyle(
                         color: allReady ? _c.success : _c.gold,
                         fontSize: 11,
@@ -169,16 +175,55 @@ class _EssentialPermissionsModalState extends State<_EssentialPermissionsModal>
               const SizedBox(height: 6),
               Text(
                 allReady
-                    ? 'Todo está listo para registrar viajes en segundo plano y conectarte al Tripper Pod sin cortes.'
-                    : 'Activa estos permisos para evitar cortes de GPS, Bluetooth o puente de Maps/Waze con la pantalla apagada.',
+                    ? (isIos
+                          ? 'Bluetooth y GPS listos para rodar y registrar viajes con tu Tripper Pod.'
+                          : 'Todo está listo para registrar viajes en segundo plano y conectarte al Tripper Pod sin cortes.')
+                    : (isIos
+                          ? 'Activa Bluetooth y Ubicación para conectarte al Tripper Pod y registrar tus viajes en segundo plano.'
+                          : 'Activa estos permisos para evitar cortes de GPS, Bluetooth o puente de Maps/Waze con la pantalla apagada.'),
                 style: TextStyle(
                   color: _c.textSecondary,
                   fontSize: 12.5,
                   height: 1.35,
                 ),
               ),
+              if (isIos) ...[
+                const SizedBox(height: 10),
+                Container(
+                  key: const Key('ios_tripper_internal_map_note'),
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: _c.accent.withValues(alpha: 0.10),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                      color: _c.accent.withValues(alpha: 0.35),
+                    ),
+                  ),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Icon(
+                        Icons.info_outline_rounded,
+                        size: 16,
+                        color: _c.accent,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'En iOS, la navegación hacia el Tripper Pod funciona directamente con el mapa interno de REstelar (Apple no permite leer notificaciones de Google Maps/Waze).',
+                          style: TextStyle(
+                            color: _c.textSecondary,
+                            fontSize: 11.5,
+                            height: 1.35,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
               const SizedBox(height: 14),
-              for (final type in EssentialPermissionType.values) ...[
+              for (final type in relevantTypes) ...[
                 _buildPermissionRow(type, snapshot),
                 const SizedBox(height: 10),
               ],

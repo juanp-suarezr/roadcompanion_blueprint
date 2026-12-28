@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import 'tripper_alert_event.dart';
@@ -28,9 +29,12 @@ class TripperAlertChannels {
 
   bool get isListening => _isListening;
 
+  bool get _isIos => !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
+
   /// Consulta el respaldo nativo persistido en Android (`getTripperAlertsEnabled`)
-  /// en solo lectura. Retorna `null` si nunca se guardó o en entornos sin canal nativo.
+  /// en solo lectura. Retorna `null` si nunca se guardó, en iOS o sin canal nativo.
   Future<bool?> readNativeEnabledFallback() async {
+    if (_isIos) return null;
     try {
       return await _controlChannel.invokeMethod<bool>(
         'getTripperAlertsEnabled',
@@ -44,6 +48,11 @@ class TripperAlertChannels {
   /// la suscripción al `EventChannel` de alertas.
   Future<void> setEnabled(bool enabled) async {
     await _arbiter.setEnabled(enabled);
+    if (_isIos) {
+      // En iOS no existe NotificationListenerService; evitar suscribir canal Android.
+      _stopListening();
+      return;
+    }
 
     try {
       await _controlChannel.invokeMethod<bool>('setTripperAlertsEnabled', {

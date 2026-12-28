@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -6,17 +7,28 @@ import 'package:road_companion/app/state/app_settings_service.dart';
 import 'package:road_companion/app/state/app_settings_state.dart';
 import 'package:road_companion/core/permissions/essential_permissions_service.dart';
 import 'package:road_companion/core/permissions/essential_permissions_sheet.dart';
+import 'package:road_companion/features/bridge/infrastructure/services/bridge_native_channel.dart';
+import 'package:road_companion/features/navigation/alerts/tripper_alert_channels.dart';
 import 'package:road_companion/features/settings/presentation/settings_screen.dart';
 
 class _FakePermissionsBackend implements EssentialPermissionsBackend {
   EssentialPermissionsSnapshot current;
+  final bool iosMode;
   final List<EssentialPermissionType> requested = [];
   int checkCount = 0;
 
-  _FakePermissionsBackend(this.current);
+  _FakePermissionsBackend(this.current, {this.iosMode = false});
 
   @override
   bool get isSupportedPlatform => true;
+
+  @override
+  bool get isIosPlatform => iosMode;
+
+  @override
+  List<EssentialPermissionType> get relevantPermissions => iosMode
+      ? EssentialPermissionsSnapshot.iosRelevantTypes
+      : EssentialPermissionType.values;
 
   @override
   Future<EssentialPermissionsSnapshot> checkAll() async {
@@ -233,6 +245,124 @@ void main() {
           findsOneWidget,
         );
         expect(find.text('Permisos esenciales para rodar'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'En iOS muestra únicamente Bluetooth y GPS con nota de mapa interno (sin pendientes imposibles de Android)',
+      (tester) async {
+        SharedPreferences.setMockInitialValues({});
+        final prefs = await SharedPreferences.getInstance();
+        final iosBackend = _FakePermissionsBackend(
+          const EssentialPermissionsSnapshot(
+            backgroundBatteryGranted: true,
+            bluetoothGranted: false,
+            notificationAccessGranted: true,
+            locationGpsGranted: true,
+            relevantTypes: EssentialPermissionsSnapshot.iosRelevantTypes,
+          ),
+          iosMode: true,
+        );
+        final service = EssentialPermissionsService(
+          backend: iosBackend,
+          prefs: prefs,
+        );
+        addTearDown(service.dispose);
+
+        tester.view.physicalSize = const Size(1080, 2400);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: ThemeData.dark(),
+            home: Scaffold(
+              body: Builder(
+                builder: (ctx) => Center(
+                  child: ElevatedButton(
+                    onPressed: () => showEssentialPermissionsSheet(
+                      ctx,
+                      service: service,
+                      showSkipButton: true,
+                    ),
+                    child: const Text('Abrir iOS'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        await tester.tap(find.text('Abrir iOS'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('1/2 activos'), findsOneWidget);
+        expect(find.byKey(const ValueKey('perm_item_bluetooth')), findsOneWidget);
+        expect(
+          find.byKey(const ValueKey('perm_item_locationGps')),
+          findsOneWidget,
+        );
+        // Nunca debe mostrar permisos exclusivos de Android en iOS
+        expect(
+          find.byKey(const ValueKey('perm_item_backgroundBattery')),
+          findsNothing,
+        );
+        expect(
+          find.byKey(const ValueKey('perm_item_notificationAccess')),
+          findsNothing,
+        );
+        // Muestra nota clara sobre mapa interno hacia el Tripper Pod en iOS
+        expect(
+          find.byKey(const Key('ios_tripper_internal_map_note')),
+          findsOneWidget,
+        );
+        expect(find.textContaining('mapa interno de REstelar'), findsOneWidget);
+
+        // Al conceder Bluetooth, pasa a 2/2 activos
+        iosBackend.current = const EssentialPermissionsSnapshot.allReady(
+          relevantTypes: EssentialPermissionsSnapshot.iosRelevantTypes,
+        );
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('2/2 activos'), findsOneWidget);
+        expect(find.text('¡Todo listo!'), findsOneWidget);
+      },
+    );
+
+    test(
+      'Canales exclusivos de Android (BridgeNativeChannel y TripperAlertChannels) no lanzan MissingPluginException en iOS',
+      () async {
+        debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+        try {
+          final bridge = BridgeNativeChannel();
+          expect(
+            await bridge.checkNotificationPermission(),
+            equals(BridgePermissionStatus.unknown),
+          );
+          expect(await bridge.openNotificationAccessSettings(), isFalse);
+          expect(await bridge.isListenerConnected(), isFalse);
+          expect(await bridge.getSelectedSourcePackage(), isNull);
+          await bridge.clearNativeCache();
+          await bridge.syncActiveNotifications();
+          await bridge.setSelectedSourcePackage('com.waze');
+
+          final sub = bridge.notificationStream.listen((_) {});
+          await sub.cancel();
+
+          final alertsChannel = TripperAlertChannels();
+          expect(await alertsChannel.readNativeEnabledFallback(), isNull);
+          await alertsChannel.setEnabled(true);
+          expect(alertsChannel.isListening, isFalse);
+          await alertsChannel.setEnabled(false);
+          alertsChannel.dispose();
+        } finally {
+          debugDefaultTargetPlatformOverride = null;
+        }
       },
     );
   });

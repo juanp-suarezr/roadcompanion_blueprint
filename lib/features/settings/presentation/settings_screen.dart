@@ -1036,11 +1036,15 @@ class _SettingsScreenState extends State<SettingsScreen>
             Builder(
               builder: (context) {
                 final snap = _permissionsService.snapshot;
-                final allReady = snap.allGranted;
-                final pendingNames = EssentialPermissionType.values
+                final relevant = _permissionsService.relevantPermissions;
+                final totalCount = relevant.length;
+                final pendingNames = relevant
                     .where((t) => !snap.isGranted(t))
                     .map((t) => t.title)
                     .toList();
+                final pendingCount = pendingNames.length;
+                final allReady = pendingCount == 0;
+                final isIos = _permissionsService.isIosPlatform;
                 return Card(
                   key: const Key('settings_permissions_card'),
                   child: Padding(
@@ -1076,8 +1080,8 @@ class _SettingsScreenState extends State<SettingsScreen>
                               ),
                               child: Text(
                                 allReady
-                                    ? '4/4 activos'
-                                    : '${snap.pendingCount} ${snap.pendingCount == 1 ? "pendiente" : "pendientes"}',
+                                    ? '$totalCount/$totalCount activos'
+                                    : '$pendingCount ${pendingCount == 1 ? "pendiente" : "pendientes"}',
                                 style: TextStyle(
                                   color: allReady
                                       ? colors.success
@@ -1092,7 +1096,9 @@ class _SettingsScreenState extends State<SettingsScreen>
                         const SizedBox(height: 6.0),
                         Text(
                           allReady
-                              ? 'Batería sin restricciones, Bluetooth, notificaciones y GPS listos para rodar.'
+                              ? (isIos
+                                    ? 'Bluetooth y GPS listos. En iOS, la navegación hacia el Tripper funciona con el mapa interno de REstelar.'
+                                    : 'Batería sin restricciones, Bluetooth, notificaciones y GPS listos para rodar.')
                               : 'Pendientes: ${pendingNames.join(" · ")}. Actívalos para evitar cortes en segundo plano.',
                           style: TextStyle(
                             fontSize: 12.5,

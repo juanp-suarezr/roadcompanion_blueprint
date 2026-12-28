@@ -115,6 +115,15 @@ class GeolocatorTripLocationProvider
           setOngoing: true,
         ),
       );
+    } else if (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS) {
+      settings = AppleSettings(
+        accuracy: LocationAccuracy.high,
+        activityType: ActivityType.automotiveNavigation,
+        distanceFilter: distanceFilterMeters,
+        pauseLocationUpdatesAutomatically: false,
+        showBackgroundLocationIndicator: true,
+        allowBackgroundLocationUpdates: true,
+      );
     } else {
       settings = LocationSettings(
         accuracy: LocationAccuracy.high,

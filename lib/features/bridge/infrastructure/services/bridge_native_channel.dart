@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import '../../domain/entities/bridge_source_type.dart';
 
@@ -126,8 +127,16 @@ class BridgeNativeChannel {
        _eventChannel = eventChannel ?? const EventChannel(_eventChannelName),
        _usesDefaultEventChannel = eventChannel == null;
 
+  bool get _isAndroidOnlyUnavailable =>
+      !kIsWeb &&
+      defaultTargetPlatform == TargetPlatform.iOS &&
+      _usesDefaultEventChannel;
+
   /// Consulta si el usuario ha habilitado el acceso a notificaciones para ESTELA.
   Future<BridgePermissionStatus> checkNotificationPermission() async {
+    if (_isAndroidOnlyUnavailable) {
+      return BridgePermissionStatus.unknown;
+    }
     try {
       final granted = await _controlChannel.invokeMethod<bool>(
         'isNotificationAccessGranted',
@@ -145,6 +154,7 @@ class BridgeNativeChannel {
 
   /// Abre la pantalla del sistema Android donde el usuario puede activar el permiso.
   Future<bool> openNotificationAccessSettings() async {
+    if (_isAndroidOnlyUnavailable) return false;
     try {
       final result = await _controlChannel.invokeMethod<bool>(
         'openNotificationAccessSettings',
@@ -159,6 +169,7 @@ class BridgeNativeChannel {
 
   /// Limpia la memoria de deduplicación nativa.
   Future<void> clearNativeCache() async {
+    if (_isAndroidOnlyUnavailable) return;
     try {
       await _controlChannel.invokeMethod<bool>('clearCache');
     } catch (_) {}
@@ -166,6 +177,7 @@ class BridgeNativeChannel {
 
   /// Solicita al servicio nativo inspeccionar inmediatamente las notificaciones activas en la barra de estado.
   Future<void> syncActiveNotifications() async {
+    if (_isAndroidOnlyUnavailable) return;
     try {
       await _controlChannel.invokeMethod<bool>('syncActiveNotifications');
     } catch (_) {}
@@ -173,6 +185,7 @@ class BridgeNativeChannel {
 
   /// Consulta si el servicio nativo NotificationListenerService está enlazado por Android.
   Future<bool> isListenerConnected() async {
+    if (_isAndroidOnlyUnavailable) return false;
     try {
       final connected = await _controlChannel.invokeMethod<bool>(
         'isNotificationListenerConnected',
@@ -186,6 +199,7 @@ class BridgeNativeChannel {
   /// Configura el paquete de navegación externo permitido para la sesión actual
   /// (`"com.waze"`, `"com.google.android.apps.maps"`, `"none"`, o `"all"`).
   Future<void> setSelectedSourcePackage(String? packageName) async {
+    if (_isAndroidOnlyUnavailable) return;
     try {
       await _controlChannel.invokeMethod<bool>('setSelectedSourcePackage', {
         'packageName': packageName,
@@ -195,6 +209,7 @@ class BridgeNativeChannel {
 
   /// Obtiene el paquete de navegación actualmente filtrado en la capa nativa.
   Future<String?> getSelectedSourcePackage() async {
+    if (_isAndroidOnlyUnavailable) return null;
     try {
       return await _controlChannel.invokeMethod<String>(
         'getSelectedSourcePackage',
@@ -206,10 +221,12 @@ class BridgeNativeChannel {
 
   /// Flujo continuo de eventos de notificación emitidos por Google Maps o Waze.
   ///
-  /// Cuando se utiliza el canal nativo por defecto, comparte un único broadcast stream
-  /// para que múltiples suscriptores en Flutter no sobrescriban ni cancelen prematuramente
-  /// el `StreamHandler` nativo en Android.
+  /// En iOS retorna un stream vacío sin invocar el canal nativo exclusivo de Android
+  /// (`NotificationListenerService`), evitando `MissingPluginException`.
   Stream<BridgeNotificationEvent> get notificationStream {
+    if (_isAndroidOnlyUnavailable) {
+      return const Stream<BridgeNotificationEvent>.empty();
+    }
     if (_usesDefaultEventChannel) {
       return _sharedDefaultNotificationStream ??= _eventChannel
           .receiveBroadcastStream()
