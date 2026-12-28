@@ -57,9 +57,9 @@
 		<string>http</string>
 	</array>
 
-	<!-- Google Sign-In: reemplaza con el Client ID de iOS de Google Cloud Console -->
+	<!-- Google Sign-In: Client ID de iOS (Bundle ID com.taytech.roadCompanion) -->
 	<key>GIDClientID</key>
-	<string>REEMPLAZAR-CON-IOS-CLIENT-ID.apps.googleusercontent.com</string>
+	<string>700629416164-22pgm0h67is803cfb100doip14bn81tf.apps.googleusercontent.com</string>
 	<!-- Web Client ID del proyecto Estela en Google Cloud (para validar idToken en Hostinger) -->
 	<key>GIDServerClientID</key>
 	<string>700629416164-3i6pdgl03mmt84q4n7os3saeauk2unon.apps.googleusercontent.com</string>
@@ -84,8 +84,7 @@
 			<string>com.taytech.restelar.google</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
-				<!-- Reemplaza con el REVERSED_CLIENT_ID de tu cliente OAuth iOS -->
-				<string>com.googleusercontent.apps.REEMPLAZAR-CON-IOS-CLIENT-ID</string>
+				<string>com.googleusercontent.apps.700629416164-22pgm0h67is803cfb100doip14bn81tf</string>
 			</array>
 		</dict>
 	</array>
