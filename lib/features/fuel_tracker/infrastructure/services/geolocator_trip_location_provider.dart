@@ -7,33 +7,57 @@ import '../../domain/services/trip_distance_tracker.dart';
 /// Implementación real de [TripLocationProvider] sobre `geolocator` para
 /// rastreo automático de tramos en primer y segundo plano.
 ///
-/// Usa `LocationAccuracy.high` (GNSS/GPS real), `distanceFilter: 15` metros y
+/// Usa `AndroidSettings` con `LocationAccuracy.high` (GNSS/GPS real),
+/// `distanceFilter: 15` metros, `intervalDuration: 4 s` y
 /// `ForegroundNotificationConfig` con `enableWakeLock: true` y `setOngoing: true`
 /// en Android para mantener activo `GeolocatorLocationService`
-/// (`foregroundServiceType="location"`) y evitar que Android congele el stream
-/// GPS al apagar la pantalla o pasar la app a segundo plano.
+/// (`foregroundServiceType="location"` en `AndroidManifest.xml`) y evitar que
+/// Samsung/Android congele el GPS al apagar la pantalla.
 class GeolocatorTripLocationProvider
     implements TripLocationProvider, TripCurrentPositionProvider {
+  static const Duration defaultAndroidIntervalDuration = Duration(seconds: 4);
+
   const GeolocatorTripLocationProvider();
 
   @override
   Future<TripLocationSample?> getCurrentPositionSnapshot({
-    Duration timeLimit = const Duration(seconds: 4),
+    Duration timeLimit = const Duration(seconds: 6),
   }) async {
     try {
       final hasAccess = await hasLocationAccess();
       if (!hasAccess) return null;
 
       Position? pos;
+      final isAndroid = !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
       try {
         pos = await Geolocator.getCurrentPosition(
-          locationSettings: LocationSettings(
-            accuracy: LocationAccuracy.high,
-            timeLimit: timeLimit,
-          ),
+          locationSettings: isAndroid
+              ? AndroidSettings(
+                  accuracy: LocationAccuracy.high,
+                  timeLimit: timeLimit,
+                )
+              : LocationSettings(
+                  accuracy: LocationAccuracy.high,
+                  timeLimit: timeLimit,
+                ),
         );
       } catch (_) {
-        pos = await Geolocator.getLastKnownPosition();
+        // Si FusedLocationProvider está dormido/estrangulado en segundo plano (ej. Samsung Doze),
+        // intentar lectura directa por Android LocationManager (chip GNSS) antes de recurrir a caché.
+        if (isAndroid) {
+          try {
+            pos = await Geolocator.getCurrentPosition(
+              locationSettings: AndroidSettings(
+                accuracy: LocationAccuracy.high,
+                forceLocationManager: true,
+                timeLimit: const Duration(seconds: 4),
+              ),
+            );
+          } catch (_) {
+            pos = null;
+          }
+        }
+        pos ??= await Geolocator.getLastKnownPosition();
       }
       if (pos == null) return null;
       if (!pos.latitude.isFinite ||
@@ -79,7 +103,7 @@ class GeolocatorTripLocationProvider
       settings = AndroidSettings(
         accuracy: LocationAccuracy.high,
         distanceFilter: distanceFilterMeters,
-        intervalDuration: const Duration(seconds: 3),
+        intervalDuration: defaultAndroidIntervalDuration,
         foregroundNotificationConfig: const ForegroundNotificationConfig(
           notificationTitle: 'REstelar · Registrando tramo',
           notificationText: 'Midiendo kilómetros de tu recorrido',

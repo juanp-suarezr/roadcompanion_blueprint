@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 /// Modo en el que se registró un tramo automático ligado al Tripper Pod.
 enum TripRecordingMode {
   /// Rodada libre conectado solo al Tripper Pod (sin app de navegación externa).
@@ -61,6 +63,11 @@ enum TripRecordingMode {
 
 /// Registro inmutable de un tramo recorrido automáticamente al conectarse al Tripper Pod.
 class TripSession {
+  static const String navAppGoogleMaps = 'google_maps';
+  static const String navAppWaze = 'waze';
+  static const String navAppInternalMap = 'internal_map';
+  static const String navAppNone = 'none';
+
   final String id;
   final DateTime startedAt;
   final DateTime? endedAt;
@@ -81,9 +88,12 @@ class TripSession {
   final int? discardedBySpeedCount;
   final int? discardedByMinMoveCount;
   final int? streamRecoveryCount;
+  final bool incompleteGps;
+  final String navigationApp;
+  final List<String> routeStops;
   final DateTime? updatedAt;
 
-  const TripSession({
+  TripSession({
     required this.id,
     required this.startedAt,
     this.endedAt,
@@ -104,10 +114,95 @@ class TripSession {
     this.discardedBySpeedCount,
     this.discardedByMinMoveCount,
     this.streamRecoveryCount,
+    this.incompleteGps = false,
+    String navigationApp = navAppNone,
+    List<String> routeStops = const [],
     this.updatedAt,
-  });
+  }) : navigationApp = normalizeNavigationApp(navigationApp),
+       routeStops = List<String>.unmodifiable(sanitizeRouteStops(routeStops));
 
   bool get hasDiagnosticStats => receivedPointCount != null;
+
+  /// Normaliza el identificador de aplicación de navegación.
+  static String normalizeNavigationApp(String? raw) {
+    final clean = (raw ?? '').trim().toLowerCase();
+    switch (clean) {
+      case 'google_maps':
+      case 'googlemaps':
+      case 'google maps':
+      case 'com.google.android.apps.maps':
+        return navAppGoogleMaps;
+      case 'waze':
+      case 'com.waze':
+        return navAppWaze;
+      case 'internal_map':
+      case 'internal_nav':
+      case 'internal':
+      case 'restelar':
+        return navAppInternalMap;
+      case 'none':
+      case '':
+      default:
+        return navAppNone;
+    }
+  }
+
+  /// Limpia una lista de paradas eliminando entradas vacías y espacios sobrantes.
+  static List<String> sanitizeRouteStops(Iterable<String>? rawStops) {
+    if (rawStops == null) return const [];
+    final out = <String>[];
+    for (final stop in rawStops) {
+      final clean = stop.trim();
+      if (clean.isNotEmpty) {
+        out.add(clean);
+      }
+    }
+    return out;
+  }
+
+  /// Parsea `routeStops` desde una lista JSON o cadena JSON serializada.
+  static List<String> parseRouteStops(dynamic raw) {
+    if (raw == null) return const [];
+    if (raw is List) {
+      return sanitizeRouteStops(raw.map((e) => e?.toString() ?? ''));
+    }
+    if (raw is String && raw.trim().isNotEmpty) {
+      final trimmed = raw.trim();
+      try {
+        final decoded = jsonDecode(trimmed);
+        if (decoded is List) {
+          return sanitizeRouteStops(decoded.map((e) => e?.toString() ?? ''));
+        }
+      } catch (_) {
+        // Tolerar cadena separada por flecha o coma como respaldo
+        if (trimmed.contains('→')) {
+          return sanitizeRouteStops(trimmed.split('→'));
+        }
+      }
+    }
+    return const [];
+  }
+
+  /// Etiqueta discreta legible de la app de navegación usada en el viaje, o `null` si fue `'none'`.
+  String? get navigationAppDisplayLabel {
+    switch (navigationApp) {
+      case navAppGoogleMaps:
+        return 'Google Maps';
+      case navAppWaze:
+        return 'Waze';
+      case navAppInternalMap:
+        return 'Mapa REstelar';
+      case navAppNone:
+      default:
+        return null;
+    }
+  }
+
+  /// Resumen legible de paradas (`A → B` o `A → B → C`), o `null` si hay menos de 2 paradas.
+  String? get routeStopsSummary {
+    if (routeStops.length < 2) return null;
+    return routeStops.join(' → ');
+  }
 
   /// Título legible para mostrar en el historial de Mis viajes.
   String get displayTitle {
@@ -145,6 +240,9 @@ class TripSession {
     int? discardedBySpeedCount,
     int? discardedByMinMoveCount,
     int? streamRecoveryCount,
+    bool? incompleteGps,
+    String? navigationApp,
+    List<String>? routeStops,
     DateTime? updatedAt,
   }) {
     return TripSession(
@@ -176,6 +274,9 @@ class TripSession {
       discardedByMinMoveCount:
           discardedByMinMoveCount ?? this.discardedByMinMoveCount,
       streamRecoveryCount: streamRecoveryCount ?? this.streamRecoveryCount,
+      incompleteGps: incompleteGps ?? this.incompleteGps,
+      navigationApp: navigationApp ?? this.navigationApp,
+      routeStops: routeStops ?? this.routeStops,
       updatedAt: updatedAt ?? this.updatedAt,
     );
   }
@@ -204,6 +305,9 @@ class TripSession {
     if (discardedByMinMoveCount != null)
       'discardedByMinMoveCount': discardedByMinMoveCount,
     if (streamRecoveryCount != null) 'streamRecoveryCount': streamRecoveryCount,
+    if (incompleteGps) 'incompleteGps': true,
+    if (navigationApp != navAppNone) 'navigationApp': navigationApp,
+    if (routeStops.isNotEmpty) 'routeStops': routeStops,
     if (updatedAt != null) 'updatedAt': updatedAt!.toUtc().toIso8601String(),
   };
 
@@ -249,8 +353,33 @@ class TripSession {
       discardedByMinMoveCount:
           (json['discardedByMinMoveCount'] as num?)?.toInt(),
       streamRecoveryCount: (json['streamRecoveryCount'] as num?)?.toInt(),
+      incompleteGps: _parseBool(
+        json['incompleteGps'] ?? json['incomplete_gps'],
+      ),
+      navigationApp: normalizeNavigationApp(
+        (json['navigationApp'] ?? json['navigation_app'])?.toString(),
+      ),
+      routeStops: parseRouteStops(json['routeStops'] ?? json['route_stops']),
       updatedAt: updatedRaw != null ? DateTime.tryParse(updatedRaw)?.toUtc() : null,
     );
+  }
+
+  static bool _parseBool(dynamic raw) {
+    if (raw is bool) return raw;
+    if (raw is num) return raw != 0;
+    if (raw is String) {
+      final clean = raw.trim().toLowerCase();
+      return clean == 'true' || clean == '1' || clean == 'yes';
+    }
+    return false;
+  }
+
+  static bool _listEquals(List<String> a, List<String> b) {
+    if (a.length != b.length) return false;
+    for (int i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
   }
 
   @override
@@ -276,7 +405,10 @@ class TripSession {
         other.discardedByAccuracyCount == discardedByAccuracyCount &&
         other.discardedBySpeedCount == discardedBySpeedCount &&
         other.discardedByMinMoveCount == discardedByMinMoveCount &&
-        other.streamRecoveryCount == streamRecoveryCount;
+        other.streamRecoveryCount == streamRecoveryCount &&
+        other.incompleteGps == incompleteGps &&
+        other.navigationApp == navigationApp &&
+        _listEquals(other.routeStops, routeStops);
   }
 
   @override
@@ -301,5 +433,8 @@ class TripSession {
     discardedBySpeedCount,
     discardedByMinMoveCount,
     streamRecoveryCount,
+    incompleteGps,
+    navigationApp,
+    Object.hashAll(routeStops),
   ]);
 }

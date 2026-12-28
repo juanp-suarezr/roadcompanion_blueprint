@@ -9,6 +9,7 @@ import '../../../entitlements/presentation/screens/estela_pro_paywall_screen.dar
 import '../../../fuel_tracker/domain/entities/trip_session.dart';
 import '../../../fuel_tracker/domain/services/trip_distance_tracker.dart';
 import '../../../settings/presentation/widgets/active_motorcycle_bar.dart';
+import '../../domain/services/trip_route_estimator_service.dart';
 import '../../domain/services/trip_stats_calculator.dart';
 
 /// Pantalla **Mis viajes**: bitácora real de recorridos GPS registrados por
@@ -17,11 +18,13 @@ import '../../domain/services/trip_stats_calculator.dart';
 /// por kilómetro).
 class MyTripsScreen extends StatefulWidget {
   final TripDistanceTracker? tripTracker;
+  final TripRouteEstimatorService? routeEstimator;
   final DateTime Function()? clock;
 
   const MyTripsScreen({
     super.key,
     this.tripTracker,
+    this.routeEstimator,
     this.clock,
   });
 
@@ -73,27 +76,43 @@ class _MyTripsScreenState extends State<MyTripsScreen> {
   Future<void> _stopTrip() async {
     final saved = await _tracker.stopManualTrip();
     if (!mounted) return;
+    final String msg;
+    if (saved == null) {
+      msg =
+          _tracker.statusMessage ??
+          'Viaje finalizado (menor a 50 m o sin señal GPS, no guardado).';
+    } else if (saved.incompleteGps) {
+      msg =
+          'Viaje guardado con GPS incompleto (${_formatDuration(saved.durationSeconds)} · 0.00 km). Puedes editar los km en el historial.';
+    } else {
+      msg = 'Viaje guardado: ${saved.distanceKm.toStringAsFixed(2)} km';
+    }
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text(
-          saved != null
-              ? 'Viaje guardado: ${saved.distanceKm.toStringAsFixed(2)} km'
-              : (_tracker.statusMessage ??
-                    'Viaje finalizado (menor a 50 m o sin señal GPS, no guardado).'),
-        ),
+        content: Text(msg),
         backgroundColor: AppColors.deepBlue,
       ),
     );
   }
 
   Future<void> _editTripDetails(TripSession trip) async {
-    final result = await showModalBottomSheet<({String title, String notes})>(
+    final estimator = widget.routeEstimator ?? TripRouteEstimatorService();
+    final result = await showModalBottomSheet<
+      ({
+        String title,
+        String notes,
+        double? distanceKm,
+        List<String> routeStops,
+      })
+    >(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (_) => _EditTripDetailsSheet(
         trip: trip,
         formattedDate: _formatDate(trip.startedAt),
+        formattedDuration: _formatDuration(trip.durationSeconds),
+        routeEstimator: estimator,
       ),
     );
 
@@ -102,6 +121,8 @@ class _MyTripsScreenState extends State<MyTripsScreen> {
         trip.id,
         title: result.title,
         notes: result.notes,
+        distanceKm: result.distanceKm,
+        routeStops: result.routeStops,
       );
     }
   }
@@ -1004,7 +1025,7 @@ class _MyTripsScreenState extends State<MyTripsScreen> {
                 ),
                 IconButton(
                   key: ValueKey('edit_trip_${trip.id}'),
-                  tooltip: 'Editar nombre y notas',
+                  tooltip: 'Editar viaje',
                   visualDensity: VisualDensity.compact,
                   icon: Icon(
                     Icons.edit_outlined,
@@ -1068,6 +1089,74 @@ class _MyTripsScreenState extends State<MyTripsScreen> {
                     ],
                   ),
                 ),
+                if (trip.navigationAppDisplayLabel != null)
+                  Container(
+                    key: ValueKey('trip_nav_app_badge_${trip.id}'),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 3,
+                    ),
+                    decoration: BoxDecoration(
+                      color: _c.surfaceInset,
+                      borderRadius: BorderRadius.circular(6),
+                      border: Border.all(
+                        color: _c.accent.withValues(alpha: 0.4),
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.navigation_outlined,
+                          size: 11.5,
+                          color: _c.accent,
+                        ),
+                        const SizedBox(width: 4),
+                        Text(
+                          trip.navigationAppDisplayLabel!,
+                          style: TextStyle(
+                            color: _c.textSecondary,
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                if (trip.incompleteGps)
+                  Container(
+                    key: ValueKey('trip_incomplete_gps_badge_${trip.id}'),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 3,
+                    ),
+                    decoration: BoxDecoration(
+                      color: _c.gold.withValues(alpha: 0.16),
+                      borderRadius: BorderRadius.circular(6),
+                      border: Border.all(
+                        color: _c.gold.withValues(alpha: 0.55),
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.gps_off_rounded,
+                          size: 11.5,
+                          color: _c.gold,
+                        ),
+                        const SizedBox(width: 4),
+                        Text(
+                          'GPS incompleto',
+                          style: TextStyle(
+                            color: _c.gold,
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
                 if (trip.motorcycleName != null &&
                     trip.motorcycleName!.isNotEmpty)
                   Container(
@@ -1154,6 +1243,35 @@ class _MyTripsScreenState extends State<MyTripsScreen> {
                 ],
               ],
             ),
+            if (trip.routeStopsSummary != null) ...[
+              const SizedBox(height: 8),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.only(top: 1.5),
+                    child: Icon(
+                      Icons.route_rounded,
+                      size: 14,
+                      color: _c.accent,
+                    ),
+                  ),
+                  const SizedBox(width: 5),
+                  Expanded(
+                    child: Text(
+                      trip.routeStopsSummary!,
+                      key: ValueKey('trip_route_stops_${trip.id}'),
+                      style: TextStyle(
+                        color: _c.textPrimary,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        height: 1.3,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
             if (isManualAdjustment) ...[
               const SizedBox(height: 6),
               Text(
@@ -1258,10 +1376,14 @@ class _MyTripsScreenState extends State<MyTripsScreen> {
 class _EditTripDetailsSheet extends StatefulWidget {
   final TripSession trip;
   final String formattedDate;
+  final String formattedDuration;
+  final TripRouteEstimatorService routeEstimator;
 
   const _EditTripDetailsSheet({
     required this.trip,
     required this.formattedDate,
+    required this.formattedDuration,
+    required this.routeEstimator,
   });
 
   @override
@@ -1271,20 +1393,162 @@ class _EditTripDetailsSheet extends StatefulWidget {
 class _EditTripDetailsSheetState extends State<_EditTripDetailsSheet> {
   AppAdaptiveColors get _c => AppAdaptiveColors.of(context);
   late final TextEditingController _titleCtrl;
+  late final TextEditingController _distanceCtrl;
   late final TextEditingController _notesCtrl;
+  late final List<TextEditingController> _stopCtrls;
+
+  bool _isEstimating = false;
+  String? _estimateMessage;
+  bool _estimateIsError = false;
+  String? _distanceError;
+
+  /// Solo permite editar/calcular distancia con OSRM si el viaje tuvo fallo GPS
+  /// (`incompleteGps == true`) o no registró kilómetros (`distanceKm <= 0`).
+  bool get _canEditDistance =>
+      widget.trip.incompleteGps || widget.trip.distanceKm <= 0;
 
   @override
   void initState() {
     super.initState();
     _titleCtrl = TextEditingController(text: widget.trip.title ?? '');
+    _distanceCtrl = TextEditingController(
+      text: widget.trip.distanceKm.toStringAsFixed(2),
+    );
     _notesCtrl = TextEditingController(text: widget.trip.notes ?? '');
+    if (widget.trip.routeStops.isNotEmpty) {
+      _stopCtrls = widget.trip.routeStops
+          .map((stop) => TextEditingController(text: stop))
+          .toList();
+    } else {
+      _stopCtrls = [TextEditingController(), TextEditingController()];
+    }
   }
 
   @override
   void dispose() {
     _titleCtrl.dispose();
+    _distanceCtrl.dispose();
     _notesCtrl.dispose();
+    for (final c in _stopCtrls) {
+      c.dispose();
+    }
     super.dispose();
+  }
+
+  String _stopLetter(int index) {
+    if (index < 26) {
+      return String.fromCharCode(65 + index);
+    }
+    return '${index + 1}';
+  }
+
+  void _addStop() {
+    setState(() {
+      _stopCtrls.add(TextEditingController());
+    });
+  }
+
+  void _removeStop(int index) {
+    if (index < 0 || index >= _stopCtrls.length) return;
+    setState(() {
+      final removed = _stopCtrls.removeAt(index);
+      removed.dispose();
+    });
+  }
+
+  Future<void> _estimateKmWithOsrm() async {
+    if (_isEstimating) return;
+    final stops = _stopCtrls
+        .map((c) => c.text.trim())
+        .where((s) => s.isNotEmpty)
+        .toList();
+    if (stops.length < 2) {
+      setState(() {
+        _estimateIsError = true;
+        _estimateMessage =
+            'Ingresa al menos 2 paradas (A y B) para calcular los km estimados.';
+      });
+      return;
+    }
+
+    setState(() {
+      _isEstimating = true;
+      _estimateMessage = null;
+      _estimateIsError = false;
+    });
+
+    final result = await widget.routeEstimator.estimateDistanceKmForStops(
+      stops,
+    );
+    if (!mounted) return;
+    setState(() {
+      _isEstimating = false;
+      if (result.ok && result.distanceKm != null) {
+        _distanceCtrl.text = result.distanceKm!.toStringAsFixed(2);
+        _distanceError = null;
+        _estimateIsError = false;
+        _estimateMessage =
+            'Ruta estimada por OSRM: ${result.distanceKm!.toStringAsFixed(2)} km (${stops.join(" → ")}). Puedes ajustarlo manualmente.';
+      } else {
+        _estimateIsError = true;
+        _estimateMessage =
+            result.errorMessage ?? 'No se pudo calcular la distancia estimada.';
+      }
+    });
+  }
+
+  void _submit() {
+    double? parsedDist;
+    if (_canEditDistance) {
+      final rawDist = _distanceCtrl.text.trim().replaceAll(',', '.');
+      if (rawDist.isNotEmpty) {
+        parsedDist = double.tryParse(rawDist);
+        if (parsedDist == null || !parsedDist.isFinite || parsedDist < 0) {
+          setState(() {
+            _distanceError =
+                'Ingresa una distancia válida en kilómetros (≥ 0).';
+          });
+          return;
+        }
+      }
+    }
+
+    final stops = _stopCtrls
+        .map((c) => c.text.trim())
+        .where((s) => s.isNotEmpty)
+        .toList(growable: false);
+
+    Navigator.of(context).pop((
+      title: _titleCtrl.text.trim(),
+      notes: _notesCtrl.text.trim(),
+      distanceKm: parsedDist,
+      routeStops: stops,
+    ));
+  }
+
+  InputDecoration _fieldDecoration({
+    required String label,
+    String? hint,
+    String? errorText,
+  }) {
+    return InputDecoration(
+      labelText: label,
+      hintText: hint,
+      errorText: errorText,
+      labelStyle: TextStyle(color: _c.textSecondary),
+      hintStyle: TextStyle(color: _c.textMuted),
+      filled: true,
+      fillColor: _c.fieldBg,
+      isDense: true,
+      border: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(12),
+        borderSide: BorderSide(color: _c.borderStrong),
+      ),
+      enabledBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(12),
+        borderSide: BorderSide(color: _c.borderStrong),
+      ),
+    );
   }
 
   @override
@@ -1299,98 +1563,240 @@ class _EditTripDetailsSheetState extends State<_EditTripDetailsSheet> {
       ),
       child: SafeArea(
         top: false,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(
-              'Editar detalles del viaje',
-              style: TextStyle(
-                color: _c.textPrimary,
-                fontSize: 16.5,
-                fontWeight: FontWeight.w800,
-              ),
-            ),
-            const SizedBox(height: 4),
-            Text(
-              '${widget.formattedDate} · ${widget.trip.distanceKm.toStringAsFixed(2)} km',
-              style: TextStyle(color: _c.textSecondary, fontSize: 12),
-            ),
-            const SizedBox(height: 14),
-            TextField(
-              key: const Key('edit_trip_title_field'),
-              controller: _titleCtrl,
-              textCapitalization: TextCapitalization.sentences,
-              style: TextStyle(color: _c.textPrimary),
-              decoration: InputDecoration(
-                labelText: 'Nombre del viaje (opcional)',
-                hintText: 'Ej. Medellín → Santa Elena',
-                labelStyle: TextStyle(color: _c.textSecondary),
-                hintStyle: TextStyle(color: _c.textMuted),
-                filled: true,
-                fillColor: _c.fieldBg,
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(12),
-                  borderSide: BorderSide(color: _c.borderStrong),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                'Editar viaje',
+                style: TextStyle(
+                  color: _c.textPrimary,
+                  fontSize: 16.5,
+                  fontWeight: FontWeight.w800,
                 ),
               ),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              key: const Key('edit_trip_notes_field'),
-              controller: _notesCtrl,
-              maxLines: 3,
-              textCapitalization: TextCapitalization.sentences,
-              style: TextStyle(color: _c.textPrimary),
-              decoration: InputDecoration(
-                labelText: 'Notas de la ruta (opcional)',
-                hintText: 'Clima, paradas, estado de la vía...',
-                labelStyle: TextStyle(color: _c.textSecondary),
-                hintStyle: TextStyle(color: _c.textMuted),
-                filled: true,
-                fillColor: _c.fieldBg,
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(12),
-                  borderSide: BorderSide(color: _c.borderStrong),
+              const SizedBox(height: 4),
+              Text(
+                _canEditDistance
+                    ? '${widget.formattedDate} · Duración real: ${widget.formattedDuration}'
+                    : '${widget.formattedDate} · ${widget.trip.distanceKm.toStringAsFixed(2)} km (GPS real) · Duración: ${widget.formattedDuration}',
+                style: TextStyle(color: _c.textSecondary, fontSize: 12),
+              ),
+              const SizedBox(height: 14),
+              TextField(
+                key: const Key('edit_trip_title_field'),
+                controller: _titleCtrl,
+                textCapitalization: TextCapitalization.sentences,
+                style: TextStyle(color: _c.textPrimary),
+                decoration: _fieldDecoration(
+                  label: 'Título del viaje (opcional)',
+                  hint: 'Ej. Pereira → Santa Rosa',
                 ),
               ),
-            ),
-            const SizedBox(height: 16),
-            Row(
-              children: [
-                Expanded(
-                  child: OutlinedButton(
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: _c.textSecondary,
-                      side: BorderSide(color: _c.borderStrong),
-                      padding: const EdgeInsets.symmetric(vertical: 12),
-                    ),
-                    onPressed: () => Navigator.of(context).pop(),
-                    child: const Text('Cancelar'),
+              if (_canEditDistance) ...[
+                const SizedBox(height: 12),
+                TextField(
+                  key: const Key('edit_trip_distance_field'),
+                  controller: _distanceCtrl,
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
                   ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: ElevatedButton(
-                    key: const Key('save_trip_details_btn'),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: _c.accent,
-                      foregroundColor: _c.onAccent,
-                      padding: const EdgeInsets.symmetric(vertical: 12),
-                    ),
-                    onPressed: () => Navigator.of(context).pop((
-                      title: _titleCtrl.text.trim(),
-                      notes: _notesCtrl.text.trim(),
-                    )),
-                    child: const Text(
-                      'Guardar',
-                      style: TextStyle(fontWeight: FontWeight.w800),
-                    ),
+                  style: TextStyle(color: _c.textPrimary),
+                  onChanged: (_) {
+                    if (_distanceError != null) {
+                      setState(() => _distanceError = null);
+                    }
+                  },
+                  decoration: _fieldDecoration(
+                    label: 'Distancia (km)',
+                    hint: 'Ej. 18.50',
+                    errorText: _distanceError,
                   ),
                 ),
               ],
-            ),
-          ],
+              const SizedBox(height: 14),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    'PARADAS DE LA RUTA (A → B → C)',
+                    style: AppTypography.badgeLabel.copyWith(
+                      color: _c.textSecondary,
+                      letterSpacing: 0.9,
+                    ),
+                  ),
+                  TextButton.icon(
+                    key: const Key('add_trip_stop_btn'),
+                    style: TextButton.styleFrom(
+                      foregroundColor: _c.accent,
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(horizontal: 6),
+                    ),
+                    onPressed: _addStop,
+                    icon: const Icon(Icons.add_location_alt_outlined, size: 16),
+                    label: const Text(
+                      'Añadir parada',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              for (int i = 0; i < _stopCtrls.length; i++) ...[
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 24,
+                        height: 24,
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          color: _c.accent.withValues(alpha: 0.16),
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Text(
+                          _stopLetter(i),
+                          style: TextStyle(
+                            color: _c.accent,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: TextField(
+                          key: ValueKey('edit_trip_stop_field_$i'),
+                          controller: _stopCtrls[i],
+                          textCapitalization: TextCapitalization.words,
+                          style: TextStyle(
+                            color: _c.textPrimary,
+                            fontSize: 13.5,
+                          ),
+                          decoration: _fieldDecoration(
+                            label: i == 0
+                                ? 'Origen (A)'
+                                : (i == _stopCtrls.length - 1
+                                      ? 'Destino (${_stopLetter(i)})'
+                                      : 'Parada ${_stopLetter(i)}'),
+                            hint: i == 0
+                                ? 'Ej. Pereira'
+                                : 'Ej. Santa Rosa de Cabal',
+                          ),
+                        ),
+                      ),
+                      if (_stopCtrls.length > 1)
+                        IconButton(
+                          key: ValueKey('remove_trip_stop_$i'),
+                          tooltip: 'Eliminar parada',
+                          visualDensity: VisualDensity.compact,
+                          icon: Icon(
+                            Icons.close_rounded,
+                            color: _c.textMuted,
+                            size: 18,
+                          ),
+                          onPressed: () => _removeStop(i),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+              if (_canEditDistance) ...[
+                OutlinedButton.icon(
+                  key: const Key('estimate_trip_km_btn'),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: _c.accent,
+                    side: BorderSide(color: _c.accent.withValues(alpha: 0.65)),
+                    padding: const EdgeInsets.symmetric(vertical: 10),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                  ),
+                  onPressed: _isEstimating ? null : _estimateKmWithOsrm,
+                  icon: _isEstimating
+                      ? SizedBox(
+                          width: 15,
+                          height: 15,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: _c.accent,
+                          ),
+                        )
+                      : const Icon(Icons.alt_route_rounded, size: 17),
+                  label: Text(
+                    _isEstimating
+                        ? 'Calculando km con OSRM...'
+                        : 'Calcular km estimado',
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+                if (_estimateMessage != null) ...[
+                  const SizedBox(height: 6),
+                  Text(
+                    _estimateMessage!,
+                    key: const Key('estimate_trip_km_feedback'),
+                    style: TextStyle(
+                      color: _estimateIsError ? _c.gold : _c.success,
+                      fontSize: 11.5,
+                      height: 1.3,
+                    ),
+                  ),
+                ],
+              ],
+              const SizedBox(height: 12),
+              TextField(
+                key: const Key('edit_trip_notes_field'),
+                controller: _notesCtrl,
+                maxLines: 3,
+                textCapitalization: TextCapitalization.sentences,
+                style: TextStyle(color: _c.textPrimary),
+                decoration: _fieldDecoration(
+                  label: 'Notas de la ruta (opcional)',
+                  hint: 'Clima, paradas, estado de la vía...',
+                ),
+              ),
+              const SizedBox(height: 16),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: _c.textSecondary,
+                        side: BorderSide(color: _c.borderStrong),
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                      ),
+                      onPressed: () => Navigator.of(context).pop(),
+                      child: const Text('Cancelar'),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: ElevatedButton(
+                      key: const Key('save_trip_details_btn'),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: _c.accent,
+                        foregroundColor: _c.onAccent,
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                      ),
+                      onPressed: _submit,
+                      child: const Text(
+                        'Guardar',
+                        style: TextStyle(fontWeight: FontWeight.w800),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
         ),
       ),
     );

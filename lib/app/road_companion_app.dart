@@ -5,6 +5,8 @@ import 'state/app_settings_state.dart';
 import 'theme/app_theme.dart';
 import '../core/network/auth_service.dart';
 import '../core/network/sync_service.dart';
+import '../core/permissions/essential_permissions_service.dart';
+import '../core/permissions/essential_permissions_sheet.dart';
 import '../domain/entities/coordinates.dart';
 import '../features/beta_gate/beta_gate_config.dart';
 import '../features/beta_gate/beta_gate_wrapper.dart';
@@ -32,8 +34,14 @@ import '../features/navigation/presentation/state/imported_route_state.dart';
 class RoadCompanionApp extends StatefulWidget {
   final AppSettingsState settings;
   final ImportedRouteState? routeState;
+  final EssentialPermissionsService? permissionsService;
 
-  const RoadCompanionApp({super.key, required this.settings, this.routeState});
+  const RoadCompanionApp({
+    super.key,
+    required this.settings,
+    this.routeState,
+    this.permissionsService,
+  });
 
   @override
   State<RoadCompanionApp> createState() => _RoadCompanionAppState();
@@ -51,13 +59,17 @@ class _RoadCompanionAppState extends State<RoadCompanionApp>
   final SharedLocationParser _sharedLocationParser = SharedLocationParser();
   StreamSubscription<String>? _sharedLocationSub;
   late final ImportedRouteState _routeState;
+  late final EssentialPermissionsService _permissionsService;
   String? _lastAutoSelectedTripperMac;
+  bool _startupPermissionsPromptShown = false;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _routeState = widget.routeState ?? ImportedRouteState();
+    _permissionsService =
+        widget.permissionsService ?? EssentialPermissionsService.instance;
     try {
       NavigationInstructionBridge.instance.start();
     } catch (_) {
@@ -103,8 +115,29 @@ class _RoadCompanionAppState extends State<RoadCompanionApp>
       );
       EntitlementService.instance.addListener(_syncAutoReconnectEntitlement);
       unawaited(_initializeEntitlementsAndReconnection());
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        unawaited(_maybePromptEssentialPermissions());
+      });
     } catch (_) {
       // Tolerar fallos no fatales al cargar entitlements y dispositivos emparejados
+    }
+  }
+
+  Future<void> _maybePromptEssentialPermissions() async {
+    if (!mounted || _startupPermissionsPromptShown) return;
+    try {
+      final shouldShow = await _permissionsService.shouldShowStartupPrompt();
+      if (!mounted || !shouldShow || _startupPermissionsPromptShown) return;
+      final navCtx = _navigatorKey.currentContext;
+      if (navCtx == null || !navCtx.mounted) return;
+      _startupPermissionsPromptShown = true;
+      await showEssentialPermissionsSheet(
+        navCtx,
+        service: _permissionsService,
+        showSkipButton: true,
+      );
+    } catch (_) {
+      // Nunca bloquear el inicio de la app si falla el chequeo de permisos
     }
   }
 
@@ -113,6 +146,7 @@ class _RoadCompanionAppState extends State<RoadCompanionApp>
     final isResumed = state == AppLifecycleState.resumed;
     SyncService.instance.setAppInForeground(isResumed);
     if (isResumed) {
+      unawaited(_permissionsService.refresh());
       unawaited(widget.settings.syncTripperAlertsFromStorage());
       unawaited(SyncService.instance.triggerSyncIfStale(force: true));
     }

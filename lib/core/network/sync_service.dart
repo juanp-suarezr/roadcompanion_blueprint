@@ -956,6 +956,9 @@ class SyncService extends ChangeNotifier {
                 'odometer_end_km': t.odometerEndKm,
                 'title': t.title,
                 'notes': t.notes,
+                'navigation_app': t.navigationApp,
+                'route_stops': t.routeStops,
+                'incomplete_gps': t.incompleteGps,
                 'client_updated_at': (t.updatedAt ?? t.endedAt ?? t.startedAt)
                     .toUtc()
                     .toIso8601String(),
@@ -1282,6 +1285,14 @@ class SyncService extends ChangeNotifier {
             notes: (item['notes'] as String?)?.trim(),
             motorcycleId: (item['motorcycle_local_uuid'] as String?)?.trim(),
             motorcycleName: (item['motorcycle_name'] as String?)?.trim(),
+            navigationApp: TripSession.normalizeNavigationApp(
+              item['navigation_app']?.toString(),
+            ),
+            routeStops: TripSession.parseRouteStops(item['route_stops']),
+            incompleteGps:
+                item['incomplete_gps'] == true ||
+                item['incomplete_gps'] == 1 ||
+                item['incomplete_gps'] == '1',
             updatedAt: remoteUpdatedAt,
           );
           final merged = await tripTracker.mergeRemoteSession(session);

@@ -269,41 +269,83 @@ final class SyncController
                 }
             }
 
-            // 4. Upsert trip_sessions
+            // 4. Upsert trip_sessions (soporte seguro para navigation_app, route_stops e incomplete_gps si existen en BD)
             $currentStep = 'trip_sessions';
             if (isset($body['trip_sessions']) && is_array($body['trip_sessions'])) {
-                $stmt = $pdo->prepare(
-                    'INSERT INTO trip_sessions (
-                        local_uuid, user_id, motorcycle_id, started_at, ended_at,
-                        distance_km, duration_seconds, mode, had_external_navigation,
-                        point_count, estimated_avg_speed_kmh, odometer_start_km, odometer_end_km,
-                        title, notes, deleted_at, client_updated_at
-                     ) VALUES (
-                        :local_uuid, :user_id, :motorcycle_id, :started_at, :ended_at,
-                        :distance_km, :duration_seconds, :mode, :had_external_navigation,
-                        :point_count, :estimated_avg_speed_kmh, :odometer_start_km, :odometer_end_km,
-                        :title, :notes, :deleted_at, :client_updated_at
-                     )
-                     ON DUPLICATE KEY UPDATE
-                        user_id = COALESCE(user_id, VALUES(user_id)),
-                        motorcycle_id = IF((user_id = VALUES(user_id) OR user_id IS NULL) AND VALUES(client_updated_at) >= client_updated_at, VALUES(motorcycle_id), motorcycle_id),
-                        started_at = IF((user_id = VALUES(user_id) OR user_id IS NULL) AND VALUES(client_updated_at) >= client_updated_at, VALUES(started_at), started_at),
-                        ended_at = IF((user_id = VALUES(user_id) OR user_id IS NULL) AND VALUES(client_updated_at) >= client_updated_at, VALUES(ended_at), ended_at),
-                        distance_km = IF((user_id = VALUES(user_id) OR user_id IS NULL) AND VALUES(client_updated_at) >= client_updated_at, VALUES(distance_km), distance_km),
-                        duration_seconds = IF((user_id = VALUES(user_id) OR user_id IS NULL) AND VALUES(client_updated_at) >= client_updated_at, VALUES(duration_seconds), duration_seconds),
-                        mode = IF((user_id = VALUES(user_id) OR user_id IS NULL) AND VALUES(client_updated_at) >= client_updated_at, VALUES(mode), mode),
-                        had_external_navigation = IF((user_id = VALUES(user_id) OR user_id IS NULL) AND VALUES(client_updated_at) >= client_updated_at, VALUES(had_external_navigation), had_external_navigation),
-                        point_count = IF((user_id = VALUES(user_id) OR user_id IS NULL) AND VALUES(client_updated_at) >= client_updated_at, VALUES(point_count), point_count),
-                        estimated_avg_speed_kmh = IF((user_id = VALUES(user_id) OR user_id IS NULL) AND VALUES(client_updated_at) >= client_updated_at, VALUES(estimated_avg_speed_kmh), estimated_avg_speed_kmh),
-                        odometer_start_km = IF((user_id = VALUES(user_id) OR user_id IS NULL) AND VALUES(client_updated_at) >= client_updated_at, VALUES(odometer_start_km), odometer_start_km),
-                        odometer_end_km = IF((user_id = VALUES(user_id) OR user_id IS NULL) AND VALUES(client_updated_at) >= client_updated_at, VALUES(odometer_end_km), odometer_end_km),
-                        title = IF((user_id = VALUES(user_id) OR user_id IS NULL) AND (VALUES(client_updated_at) >= client_updated_at OR title IS NULL), VALUES(title), title),
-                        notes = IF((user_id = VALUES(user_id) OR user_id IS NULL) AND (VALUES(client_updated_at) >= client_updated_at OR notes IS NULL), VALUES(notes), notes),
-                        deleted_at = IF((user_id = VALUES(user_id) OR user_id IS NULL) AND VALUES(client_updated_at) >= client_updated_at, VALUES(deleted_at), deleted_at),
-                        client_updated_at = IF((user_id = VALUES(user_id) OR user_id IS NULL) AND VALUES(client_updated_at) >= client_updated_at, VALUES(client_updated_at), client_updated_at)'
-                );
+                $hasExtendedTripCols =
+                    self::tableHasColumn($pdo, 'trip_sessions', 'navigation_app') &&
+                    self::tableHasColumn($pdo, 'trip_sessions', 'route_stops') &&
+                    self::tableHasColumn($pdo, 'trip_sessions', 'incomplete_gps');
+
+                if ($hasExtendedTripCols) {
+                    $stmt = $pdo->prepare(
+                        'INSERT INTO trip_sessions (
+                            local_uuid, user_id, motorcycle_id, started_at, ended_at,
+                            distance_km, duration_seconds, mode, navigation_app, had_external_navigation,
+                            point_count, incomplete_gps, estimated_avg_speed_kmh, odometer_start_km, odometer_end_km,
+                            title, notes, route_stops, deleted_at, client_updated_at
+                         ) VALUES (
+                            :local_uuid, :user_id, :motorcycle_id, :started_at, :ended_at,
+                            :distance_km, :duration_seconds, :mode, :navigation_app, :had_external_navigation,
+                            :point_count, :incomplete_gps, :estimated_avg_speed_kmh, :odometer_start_km, :odometer_end_km,
+                            :title, :notes, :route_stops, :deleted_at, :client_updated_at
+                         )
+                         ON DUPLICATE KEY UPDATE
+                            user_id = COALESCE(user_id, VALUES(user_id)),
+                            motorcycle_id = IF((user_id = VALUES(user_id) OR user_id IS NULL) AND VALUES(client_updated_at) >= client_updated_at, VALUES(motorcycle_id), motorcycle_id),
+                            started_at = IF((user_id = VALUES(user_id) OR user_id IS NULL) AND VALUES(client_updated_at) >= client_updated_at, VALUES(started_at), started_at),
+                            ended_at = IF((user_id = VALUES(user_id) OR user_id IS NULL) AND VALUES(client_updated_at) >= client_updated_at, VALUES(ended_at), ended_at),
+                            distance_km = IF((user_id = VALUES(user_id) OR user_id IS NULL) AND VALUES(client_updated_at) >= client_updated_at, VALUES(distance_km), distance_km),
+                            duration_seconds = IF((user_id = VALUES(user_id) OR user_id IS NULL) AND VALUES(client_updated_at) >= client_updated_at, VALUES(duration_seconds), duration_seconds),
+                            mode = IF((user_id = VALUES(user_id) OR user_id IS NULL) AND VALUES(client_updated_at) >= client_updated_at, VALUES(mode), mode),
+                            navigation_app = IF((user_id = VALUES(user_id) OR user_id IS NULL) AND (VALUES(client_updated_at) >= client_updated_at OR navigation_app = \'none\'), IF(VALUES(navigation_app) <> \'none\', VALUES(navigation_app), navigation_app), navigation_app),
+                            had_external_navigation = IF((user_id = VALUES(user_id) OR user_id IS NULL) AND VALUES(client_updated_at) >= client_updated_at, VALUES(had_external_navigation), had_external_navigation),
+                            point_count = IF((user_id = VALUES(user_id) OR user_id IS NULL) AND VALUES(client_updated_at) >= client_updated_at, VALUES(point_count), point_count),
+                            incomplete_gps = IF((user_id = VALUES(user_id) OR user_id IS NULL) AND VALUES(client_updated_at) >= client_updated_at, VALUES(incomplete_gps), incomplete_gps),
+                            estimated_avg_speed_kmh = IF((user_id = VALUES(user_id) OR user_id IS NULL) AND VALUES(client_updated_at) >= client_updated_at, VALUES(estimated_avg_speed_kmh), estimated_avg_speed_kmh),
+                            odometer_start_km = IF((user_id = VALUES(user_id) OR user_id IS NULL) AND VALUES(client_updated_at) >= client_updated_at, VALUES(odometer_start_km), odometer_start_km),
+                            odometer_end_km = IF((user_id = VALUES(user_id) OR user_id IS NULL) AND VALUES(client_updated_at) >= client_updated_at, VALUES(odometer_end_km), odometer_end_km),
+                            title = IF((user_id = VALUES(user_id) OR user_id IS NULL) AND (VALUES(client_updated_at) >= client_updated_at OR title IS NULL), VALUES(title), title),
+                            notes = IF((user_id = VALUES(user_id) OR user_id IS NULL) AND (VALUES(client_updated_at) >= client_updated_at OR notes IS NULL), VALUES(notes), notes),
+                            route_stops = IF((user_id = VALUES(user_id) OR user_id IS NULL) AND (VALUES(client_updated_at) >= client_updated_at OR route_stops IS NULL), COALESCE(VALUES(route_stops), route_stops), route_stops),
+                            deleted_at = IF((user_id = VALUES(user_id) OR user_id IS NULL) AND VALUES(client_updated_at) >= client_updated_at, VALUES(deleted_at), deleted_at),
+                            client_updated_at = IF((user_id = VALUES(user_id) OR user_id IS NULL) AND VALUES(client_updated_at) >= client_updated_at, VALUES(client_updated_at), client_updated_at)'
+                    );
+                } else {
+                    $stmt = $pdo->prepare(
+                        'INSERT INTO trip_sessions (
+                            local_uuid, user_id, motorcycle_id, started_at, ended_at,
+                            distance_km, duration_seconds, mode, had_external_navigation,
+                            point_count, estimated_avg_speed_kmh, odometer_start_km, odometer_end_km,
+                            title, notes, deleted_at, client_updated_at
+                         ) VALUES (
+                            :local_uuid, :user_id, :motorcycle_id, :started_at, :ended_at,
+                            :distance_km, :duration_seconds, :mode, :had_external_navigation,
+                            :point_count, :estimated_avg_speed_kmh, :odometer_start_km, :odometer_end_km,
+                            :title, :notes, :deleted_at, :client_updated_at
+                         )
+                         ON DUPLICATE KEY UPDATE
+                            user_id = COALESCE(user_id, VALUES(user_id)),
+                            motorcycle_id = IF((user_id = VALUES(user_id) OR user_id IS NULL) AND VALUES(client_updated_at) >= client_updated_at, VALUES(motorcycle_id), motorcycle_id),
+                            started_at = IF((user_id = VALUES(user_id) OR user_id IS NULL) AND VALUES(client_updated_at) >= client_updated_at, VALUES(started_at), started_at),
+                            ended_at = IF((user_id = VALUES(user_id) OR user_id IS NULL) AND VALUES(client_updated_at) >= client_updated_at, VALUES(ended_at), ended_at),
+                            distance_km = IF((user_id = VALUES(user_id) OR user_id IS NULL) AND VALUES(client_updated_at) >= client_updated_at, VALUES(distance_km), distance_km),
+                            duration_seconds = IF((user_id = VALUES(user_id) OR user_id IS NULL) AND VALUES(client_updated_at) >= client_updated_at, VALUES(duration_seconds), duration_seconds),
+                            mode = IF((user_id = VALUES(user_id) OR user_id IS NULL) AND VALUES(client_updated_at) >= client_updated_at, VALUES(mode), mode),
+                            had_external_navigation = IF((user_id = VALUES(user_id) OR user_id IS NULL) AND VALUES(client_updated_at) >= client_updated_at, VALUES(had_external_navigation), had_external_navigation),
+                            point_count = IF((user_id = VALUES(user_id) OR user_id IS NULL) AND VALUES(client_updated_at) >= client_updated_at, VALUES(point_count), point_count),
+                            estimated_avg_speed_kmh = IF((user_id = VALUES(user_id) OR user_id IS NULL) AND VALUES(client_updated_at) >= client_updated_at, VALUES(estimated_avg_speed_kmh), estimated_avg_speed_kmh),
+                            odometer_start_km = IF((user_id = VALUES(user_id) OR user_id IS NULL) AND VALUES(client_updated_at) >= client_updated_at, VALUES(odometer_start_km), odometer_start_km),
+                            odometer_end_km = IF((user_id = VALUES(user_id) OR user_id IS NULL) AND VALUES(client_updated_at) >= client_updated_at, VALUES(odometer_end_km), odometer_end_km),
+                            title = IF((user_id = VALUES(user_id) OR user_id IS NULL) AND (VALUES(client_updated_at) >= client_updated_at OR title IS NULL), VALUES(title), title),
+                            notes = IF((user_id = VALUES(user_id) OR user_id IS NULL) AND (VALUES(client_updated_at) >= client_updated_at OR notes IS NULL), VALUES(notes), notes),
+                            deleted_at = IF((user_id = VALUES(user_id) OR user_id IS NULL) AND VALUES(client_updated_at) >= client_updated_at, VALUES(deleted_at), deleted_at),
+                            client_updated_at = IF((user_id = VALUES(user_id) OR user_id IS NULL) AND VALUES(client_updated_at) >= client_updated_at, VALUES(client_updated_at), client_updated_at)'
+                    );
+                }
 
                 $validModes = ['free_ride', 'guided_bridge', 'internal_nav', 'manual_adjustment'];
+                $validNavApps = ['google_maps', 'waze', 'internal_map', 'none'];
                 $skippedTrips = 0;
                 foreach ($body['trip_sessions'] as $item) {
                     if (!is_array($item) || empty($item['local_uuid'])) {
@@ -316,6 +358,24 @@ final class SyncController
                         continue;
                     }
                     $mode = in_array($item['mode'] ?? '', $validModes, true) ? (string) $item['mode'] : 'free_ride';
+                    $rawNavApp = strtolower(trim((string) ($item['navigation_app'] ?? 'none')));
+                    $navApp = in_array($rawNavApp, $validNavApps, true) ? $rawNavApp : 'none';
+                    $routeStopsJson = null;
+                    if (isset($item['route_stops']) && is_array($item['route_stops'])) {
+                        $cleanStops = [];
+                        foreach ($item['route_stops'] as $stop) {
+                            $s = trim((string) $stop);
+                            if ($s !== '') {
+                                $cleanStops[] = substr($s, 0, 120);
+                            }
+                        }
+                        if ($cleanStops !== []) {
+                            $encodedStops = json_encode($cleanStops, JSON_UNESCAPED_UNICODE);
+                            if (is_string($encodedStops)) {
+                                $routeStopsJson = $encodedStops;
+                            }
+                        }
+                    }
                     $title = isset($item['title']) && trim((string) $item['title']) !== ''
                         ? substr(trim((string) $item['title']), 0, 120)
                         : null;
@@ -337,7 +397,7 @@ final class SyncController
                         ? max(0.0, min(9999999.99, (float) $item['odometer_end_km']))
                         : null;
 
-                    $stmt->execute([
+                    $tripParams = [
                         ':local_uuid' => $scopedTripUuid,
                         ':user_id' => $userId,
                         ':motorcycle_id' => $motoId,
@@ -355,7 +415,13 @@ final class SyncController
                         ':notes' => $notes,
                         ':deleted_at' => estela_parse_iso_to_mysql($item['deleted_at'] ?? null),
                         ':client_updated_at' => estela_parse_iso_to_mysql($item['client_updated_at'] ?? null) ?? gmdate('Y-m-d H:i:s'),
-                    ]);
+                    ];
+                    if ($hasExtendedTripCols) {
+                        $tripParams[':navigation_app'] = $navApp;
+                        $tripParams[':incomplete_gps'] = !empty($item['incomplete_gps']) ? 1 : 0;
+                        $tripParams[':route_stops'] = $routeStopsJson;
+                    }
+                    $stmt->execute($tripParams);
                     $counts['trip_sessions']++;
                 }
 
@@ -668,40 +734,67 @@ final class SyncController
         ], $stmtFuel->fetchAll());
 
         // 4. Trip sessions
+        $hasExtendedTripCols =
+            self::tableHasColumn($pdo, 'trip_sessions', 'navigation_app') &&
+            self::tableHasColumn($pdo, 'trip_sessions', 'route_stops') &&
+            self::tableHasColumn($pdo, 'trip_sessions', 'incomplete_gps');
+        $extraTripSelect = $hasExtendedTripCols
+            ? ', t.navigation_app, t.route_stops, t.incomplete_gps'
+            : '';
+
         $stmtTrips = $pdo->prepare(
             "SELECT t.local_uuid, m.local_uuid AS motorcycle_local_uuid, m.custom_name AS motorcycle_custom_name,
                     m.model_name AS motorcycle_model_name, t.started_at, t.ended_at,
                     t.distance_km, t.duration_seconds, t.mode, t.had_external_navigation,
                     t.point_count, t.estimated_avg_speed_kmh, t.odometer_start_km, t.odometer_end_km,
-                    t.title, t.notes, t.deleted_at, t.client_updated_at, t.updated_at
+                    t.title, t.notes, t.deleted_at, t.client_updated_at, t.updated_at{$extraTripSelect}
              FROM trip_sessions t
              INNER JOIN motorcycles m ON m.id = t.motorcycle_id
              WHERE t.user_id = :user_id{$whereSince}
              ORDER BY t.started_at DESC"
         );
         $stmtTrips->execute($params);
-        $trips = array_map(static fn(array $r): array => [
-            'local_uuid' => self::stripUserScope($userId, (string) $r['local_uuid']),
-            'motorcycle_local_uuid' => self::stripUserScope($userId, (string) $r['motorcycle_local_uuid']),
-            'motorcycle_name' => trim((string) ($r['motorcycle_custom_name'] ?? '')) !== ''
-                ? trim((string) $r['motorcycle_custom_name']) . ' · ' . trim((string) ($r['motorcycle_model_name'] ?? ''))
-                : trim((string) ($r['motorcycle_model_name'] ?? '')),
-            'started_at' => estela_mysql_to_iso($r['started_at']),
-            'ended_at' => estela_mysql_to_iso($r['ended_at']),
-            'distance_km' => (float) $r['distance_km'],
-            'duration_seconds' => (int) $r['duration_seconds'],
-            'mode' => $r['mode'],
-            'had_external_navigation' => (bool) $r['had_external_navigation'],
-            'point_count' => (int) $r['point_count'],
-            'estimated_avg_speed_kmh' => (float) $r['estimated_avg_speed_kmh'],
-            'odometer_start_km' => $r['odometer_start_km'] !== null ? (float) $r['odometer_start_km'] : null,
-            'odometer_end_km' => $r['odometer_end_km'] !== null ? (float) $r['odometer_end_km'] : null,
-            'title' => $r['title'] !== null ? (string) $r['title'] : null,
-            'notes' => $r['notes'] !== null ? (string) $r['notes'] : null,
-            'deleted_at' => estela_mysql_to_iso($r['deleted_at']),
-            'client_updated_at' => estela_mysql_to_iso($r['client_updated_at']),
-            'updated_at' => estela_mysql_to_iso($r['updated_at']),
-        ], $stmtTrips->fetchAll());
+        $trips = array_map(static function (array $r) use ($userId, $hasExtendedTripCols): array {
+            $stops = [];
+            if ($hasExtendedTripCols && !empty($r['route_stops'])) {
+                $decodedStops = json_decode((string) $r['route_stops'], true);
+                if (is_array($decodedStops)) {
+                    foreach ($decodedStops as $st) {
+                        $clean = trim((string) $st);
+                        if ($clean !== '') {
+                            $stops[] = $clean;
+                        }
+                    }
+                }
+            }
+            return [
+                'local_uuid' => self::stripUserScope($userId, (string) $r['local_uuid']),
+                'motorcycle_local_uuid' => self::stripUserScope($userId, (string) $r['motorcycle_local_uuid']),
+                'motorcycle_name' => trim((string) ($r['motorcycle_custom_name'] ?? '')) !== ''
+                    ? trim((string) $r['motorcycle_custom_name']) . ' · ' . trim((string) ($r['motorcycle_model_name'] ?? ''))
+                    : trim((string) ($r['motorcycle_model_name'] ?? '')),
+                'started_at' => estela_mysql_to_iso($r['started_at']),
+                'ended_at' => estela_mysql_to_iso($r['ended_at']),
+                'distance_km' => (float) $r['distance_km'],
+                'duration_seconds' => (int) $r['duration_seconds'],
+                'mode' => $r['mode'],
+                'navigation_app' => $hasExtendedTripCols
+                    ? (string) ($r['navigation_app'] ?? 'none')
+                    : 'none',
+                'had_external_navigation' => (bool) $r['had_external_navigation'],
+                'point_count' => (int) $r['point_count'],
+                'incomplete_gps' => $hasExtendedTripCols ? (bool) ($r['incomplete_gps'] ?? false) : false,
+                'estimated_avg_speed_kmh' => (float) $r['estimated_avg_speed_kmh'],
+                'odometer_start_km' => $r['odometer_start_km'] !== null ? (float) $r['odometer_start_km'] : null,
+                'odometer_end_km' => $r['odometer_end_km'] !== null ? (float) $r['odometer_end_km'] : null,
+                'title' => $r['title'] !== null ? (string) $r['title'] : null,
+                'notes' => $r['notes'] !== null ? (string) $r['notes'] : null,
+                'route_stops' => $stops,
+                'deleted_at' => estela_mysql_to_iso($r['deleted_at']),
+                'client_updated_at' => estela_mysql_to_iso($r['client_updated_at']),
+                'updated_at' => estela_mysql_to_iso($r['updated_at']),
+            ];
+        }, $stmtTrips->fetchAll());
 
         // 5. Maintenance reminders
         $stmtMaint = $pdo->prepare(
@@ -832,5 +925,28 @@ final class SyncController
             return null;
         }
         return $motoMap[trim($motoLocalUuid)] ?? null;
+    }
+
+    /** @var array<string, bool> */
+    private static array $columnExistsCache = [];
+
+    private static function tableHasColumn(PDO $pdo, string $table, string $column): bool
+    {
+        $key = $table . '.' . $column;
+        if (array_key_exists($key, self::$columnExistsCache)) {
+            return self::$columnExistsCache[$key];
+        }
+        try {
+            $stmt = $pdo->prepare(
+                'SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS
+                 WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = :tbl AND COLUMN_NAME = :col'
+            );
+            $stmt->execute([':tbl' => $table, ':col' => $column]);
+            $exists = ((int) $stmt->fetchColumn()) > 0;
+            self::$columnExistsCache[$key] = $exists;
+            return $exists;
+        } catch (PDOException) {
+            return false;
+        }
     }
 }

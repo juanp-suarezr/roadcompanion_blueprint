@@ -4,12 +4,14 @@ import 'package:flutter/foundation.dart';
 
 import '../../../../core/network/sync_service.dart';
 import '../../../../domain/entities/coordinates.dart';
+import '../../../bridge/domain/entities/bridge_source_type.dart';
 import '../../../entitlements/domain/entities/feature_key.dart';
 import '../../../entitlements/domain/services/entitlement_service.dart';
 import '../../../navigation/domain/entities/tripper_connection_state.dart';
 import '../../../navigation/infrastructure/services/flutter_blue_plus_tripper_service.dart';
 import '../../../navigation/infrastructure/services/internal_navigation_session_manager.dart';
 import '../../../navigation/infrastructure/services/navigation_instruction_bridge.dart';
+import '../../../navigation/infrastructure/services/nominatim_geocoding_service.dart';
 import '../../infrastructure/repositories/shared_preferences_trip_session_repository.dart';
 import '../../infrastructure/services/geolocator_trip_location_provider.dart';
 import '../entities/trip_session.dart';
@@ -101,14 +103,15 @@ abstract class TripCurrentPositionProvider implements TripLocationProvider {
 /// - **Cero consumo en plan Gratis**: nunca abre el stream GPS si `FeatureKey.gpsTripTracking` es `false`.
 class TripDistanceTracker extends ChangeNotifier {
   static const Duration defaultGraceDuration = Duration(minutes: 2);
-  static const Duration defaultWatchdogInterval = Duration(seconds: 25);
-  static const Duration defaultStreamStallThreshold = Duration(seconds: 45);
+  static const Duration defaultWatchdogInterval = Duration(seconds: 20);
+  static const Duration defaultStreamStallThreshold = Duration(seconds: 35);
   static const Duration defaultStreamRecoveryRetryDelay = Duration(seconds: 5);
   static const int defaultDistanceFilterMeters = 15;
   static const double maxAccuracyMeters = 65.0;
   static const double maxPlausibleSpeedKmh = 160.0;
   static const double minMovementMeters = 10.0;
   static const double minPersistableDistanceMeters = 50.0;
+  static const int minIncompleteGpsPersistSeconds = 300;
   static const double checkpointDistanceStepMeters = 250.0;
   static const Duration checkpointInterval = Duration(seconds: 15);
   static const double minHeadingMotionSpeedKmh = 12.0;
@@ -117,6 +120,45 @@ class TripDistanceTracker extends ChangeNotifier {
   static const double reanchorMaxAccuracyMeters = 35.0;
 
   static TripDistanceTracker? _instance;
+
+  static String _bridgeSourceToNavApp(BridgeSourceType source) {
+    switch (source) {
+      case BridgeSourceType.googleMaps:
+        return TripSession.navAppGoogleMaps;
+      case BridgeSourceType.waze:
+        return TripSession.navAppWaze;
+      case BridgeSourceType.simulation:
+      case BridgeSourceType.unknown:
+        return TripSession.navAppNone;
+    }
+  }
+
+  static Future<String?> _defaultReverseGeocodeStop(
+    double lat,
+    double lng,
+  ) async {
+    try {
+      final geocoder = NominatimGeocodingService(
+        requestTimeout: const Duration(seconds: 4),
+        minRequestInterval: const Duration(milliseconds: 500),
+      );
+      final dest = await geocoder
+          .reverseGeocode(Coordinates(lat, lng))
+          .timeout(const Duration(seconds: 5));
+      if (dest == null) return null;
+      final title = dest.title.trim();
+      if (title.isNotEmpty && !title.startsWith('Coordenadas:')) {
+        return title;
+      }
+      final sub = dest.subtitle.trim();
+      if (sub.isNotEmpty) {
+        return sub.split(',').first.trim();
+      }
+      return null;
+    } catch (_) {
+      return null;
+    }
+  }
 
   static TripDistanceTracker get instance {
     if (_instance == null) {
@@ -136,6 +178,47 @@ class TripDistanceTracker extends ChangeNotifier {
               !instr.isEmptyNotification &&
               !instr.isStale;
         }),
+        navigationAppStream: bridge.eventsStream.map((event) {
+          final instr = event.instruction;
+          if (instr == null ||
+              !instr.isRecognized ||
+              instr.isAppRunningNotification ||
+              instr.isEmptyNotification ||
+              instr.isStale) {
+            return TripSession.navAppNone;
+          }
+          return _bridgeSourceToNavApp(instr.source);
+        }),
+        currentNavigationAppProvider: () {
+          final instr = bridge.lastInstruction;
+          if (instr != null &&
+              instr.isRecognized &&
+              !instr.isAppRunningNotification &&
+              !instr.isEmptyNotification &&
+              !instr.isStale) {
+            final app = _bridgeSourceToNavApp(instr.source);
+            if (app != TripSession.navAppNone) return app;
+          }
+          if (InternalNavigationSessionManager.instance.isNavigating) {
+            return TripSession.navAppInternalMap;
+          }
+          return TripSession.navAppNone;
+        },
+        activeDestinationLabelProvider: () {
+          final instr = bridge.lastInstruction;
+          final bridgeDest = instr?.destinationStreet?.trim();
+          if (bridgeDest != null && bridgeDest.isNotEmpty) {
+            return bridgeDest;
+          }
+          final internalName =
+              InternalNavigationSessionManager.instance.activeRoute?.summary
+                  .trim();
+          if (internalName != null && internalName.isNotEmpty) {
+            return internalName;
+          }
+          return null;
+        },
+        reverseGeocodeStopProvider: _defaultReverseGeocodeStop,
         isExternalNavigationActiveProvider: () {
           final instr = bridge.lastInstruction;
           return instr != null &&
@@ -168,6 +251,11 @@ class TripDistanceTracker extends ChangeNotifier {
   final Stream<TripperConnectionState>? _bleStateStream;
   final TripperConnectionState Function()? _currentBleStateProvider;
   final Stream<bool>? _externalNavigationActiveStream;
+  final Stream<String>? _navigationAppStream;
+  final String? Function()? _currentNavigationAppProvider;
+  final String? Function()? _activeDestinationLabelProvider;
+  final Future<String?> Function(double lat, double lng)?
+      _reverseGeocodeStopProvider;
   final bool Function()? _isExternalNavigationActiveProvider;
   final bool Function()? _isInternalNavigationActiveProvider;
   ActiveMotorcycleSnapshot? Function()? _activeMotorcycleProvider;
@@ -179,6 +267,7 @@ class TripDistanceTracker extends ChangeNotifier {
 
   StreamSubscription<TripperConnectionState>? _bleSubscription;
   StreamSubscription<bool>? _externalNavSubscription;
+  StreamSubscription<String>? _navigationAppSubscription;
   StreamSubscription<TripLocationSample>? _positionSubscription;
   Timer? _graceTimer;
   Timer? _watchdogTimer;
@@ -200,9 +289,12 @@ class TripDistanceTracker extends ChangeNotifier {
   DateTime? _activeTripStartedAt;
   double _accumulatedMeters = 0.0;
   int _pointCount = 0;
+  TripLocationSample? _firstValidSample;
   TripLocationSample? _lastValidSample;
   TripRecordingMode _activeMode = TripRecordingMode.freeRide;
   bool _hadExternalNavigation = false;
+  String _activeNavigationApp = TripSession.navAppNone;
+  String? _capturedDestinationLabel;
   String? _activeMotorcycleId;
   String? _activeMotorcycleName;
 
@@ -221,6 +313,8 @@ class TripDistanceTracker extends ChangeNotifier {
   int _discardedBySpeedCount = 0;
   int _discardedByMinMoveCount = 0;
   int _streamRecoveryCount = 0;
+  int _watchdogSnapshotCount = 0;
+  bool _watchdogPollInFlight = false;
   int _consecutiveSpeedRejects = 0;
   DateTime? _lastSampleReceivedAt;
   double? _lastAccuracyMeters;
@@ -238,6 +332,10 @@ class TripDistanceTracker extends ChangeNotifier {
     Stream<TripperConnectionState>? bleStateStream,
     TripperConnectionState Function()? currentBleStateProvider,
     Stream<bool>? externalNavigationActiveStream,
+    Stream<String>? navigationAppStream,
+    String? Function()? currentNavigationAppProvider,
+    String? Function()? activeDestinationLabelProvider,
+    Future<String?> Function(double lat, double lng)? reverseGeocodeStopProvider,
     bool Function()? isExternalNavigationActiveProvider,
     bool Function()? isInternalNavigationActiveProvider,
     ActiveMotorcycleSnapshot? Function()? activeMotorcycleProvider,
@@ -252,6 +350,10 @@ class TripDistanceTracker extends ChangeNotifier {
        _bleStateStream = bleStateStream,
        _currentBleStateProvider = currentBleStateProvider,
        _externalNavigationActiveStream = externalNavigationActiveStream,
+       _navigationAppStream = navigationAppStream,
+       _currentNavigationAppProvider = currentNavigationAppProvider,
+       _activeDestinationLabelProvider = activeDestinationLabelProvider,
+       _reverseGeocodeStopProvider = reverseGeocodeStopProvider,
        _isExternalNavigationActiveProvider = isExternalNavigationActiveProvider,
        _isInternalNavigationActiveProvider = isInternalNavigationActiveProvider,
        _activeMotorcycleProvider = activeMotorcycleProvider,
@@ -287,6 +389,7 @@ class TripDistanceTracker extends ChangeNotifier {
   double get activeDistanceKm => _accumulatedMeters / 1000.0;
   double get activeDistanceMeters => _accumulatedMeters;
   TripRecordingMode get activeMode => _activeMode;
+  String get activeNavigationApp => _activeNavigationApp;
   bool get activeHadExternalNavigation => _hadExternalNavigation;
   int get activePointCount => _pointCount;
   DateTime? get activeTripStartedAt => _activeTripStartedAt;
@@ -308,6 +411,7 @@ class TripDistanceTracker extends ChangeNotifier {
   int get discardedBySpeedCount => _discardedBySpeedCount;
   int get discardedByMinMoveCount => _discardedByMinMoveCount;
   int get streamRecoveryCount => _streamRecoveryCount;
+  int get watchdogSnapshotCount => _watchdogSnapshotCount;
   double? get lastAccuracyMeters => _lastAccuracyMeters;
   double get currentSpeedKmh =>
       (_isRecording && !_inGracePeriod) ? _currentSpeedKmh : 0.0;
@@ -338,6 +442,15 @@ class TripDistanceTracker extends ChangeNotifier {
       ) {
         if (isActive) {
           notifyExternalNavigationActive();
+        }
+      }, onError: (_) {});
+      _navigationAppSubscription = _navigationAppStream?.listen((rawApp) {
+        final normalized = TripSession.normalizeNavigationApp(rawApp);
+        if (normalized != TripSession.navAppNone) {
+          notifyNavigationApp(
+            normalized,
+            destinationLabel: _activeDestinationLabelProvider?.call(),
+          );
         }
       }, onError: (_) {});
     }
@@ -429,11 +542,18 @@ class TripDistanceTracker extends ChangeNotifier {
     return _finalizeActiveTrip();
   }
 
-  /// Actualiza el título y/o notas personalizadas de un viaje guardado por [id].
+  /// Actualiza los detalles editables de un viaje guardado conservando su [id]:
+  /// título, notas, distancia en km y paradas (`routeStops`).
+  ///
+  /// Al editar [distanceKm] conserva la duración real registrada, recalcula la
+  /// velocidad promedio estimada, limpia `incompleteGps` si `distanceKm > 0`
+  /// y dispara `SyncService.instance.scheduleAutoSync()`.
   Future<TripSession?> updateSessionDetails(
     String id, {
     String? title,
     String? notes,
+    double? distanceKm,
+    List<String>? routeStops,
   }) async {
     if (_isDisposed) return null;
     TripSession? existing;
@@ -447,11 +567,32 @@ class TripDistanceTracker extends ChangeNotifier {
 
     final cleanTitle = title?.trim();
     final cleanNotes = notes?.trim();
+    final double resolvedDistance =
+        (distanceKm != null && distanceKm.isFinite && distanceKm >= 0)
+        ? distanceKm
+        : existing.distanceKm;
+    final double resolvedAvgSpeed = distanceKm != null
+        ? (existing.durationSeconds > 0
+              ? resolvedDistance / (existing.durationSeconds / 3600.0)
+              : 0.0)
+        : existing.estimatedAvgSpeedKmh;
+    final bool resolvedIncompleteGps =
+        (distanceKm != null && resolvedDistance > 0)
+        ? false
+        : existing.incompleteGps;
+    final List<String> resolvedStops = routeStops != null
+        ? TripSession.sanitizeRouteStops(routeStops)
+        : existing.routeStops;
+
     final updated = existing.copyWith(
       title: (cleanTitle != null && cleanTitle.isNotEmpty) ? cleanTitle : null,
-      clearTitle: cleanTitle == null || cleanTitle.isEmpty,
+      clearTitle: title != null && (cleanTitle == null || cleanTitle.isEmpty),
       notes: (cleanNotes != null && cleanNotes.isNotEmpty) ? cleanNotes : null,
-      clearNotes: cleanNotes == null || cleanNotes.isEmpty,
+      clearNotes: notes != null && (cleanNotes == null || cleanNotes.isEmpty),
+      distanceKm: resolvedDistance,
+      estimatedAvgSpeedKmh: resolvedAvgSpeed.isFinite ? resolvedAvgSpeed : 0.0,
+      incompleteGps: resolvedIncompleteGps,
+      routeStops: resolvedStops,
       updatedAt: _clock().toUtc(),
     );
 
@@ -495,11 +636,29 @@ class TripDistanceTracker extends ChangeNotifier {
             remote.title!.trim().isNotEmpty) ||
         ((existing.notes == null || existing.notes!.trim().isEmpty) &&
             remote.notes != null &&
-            remote.notes!.trim().isNotEmpty);
+            remote.notes!.trim().isNotEmpty) ||
+        (existing.navigationApp == TripSession.navAppNone &&
+            remote.navigationApp != TripSession.navAppNone) ||
+        (existing.routeStops.isEmpty && remote.routeStops.isNotEmpty);
 
     if (!isRemoteStrictlyNewer && !fillsMissingMetadata) {
       return false;
     }
+
+    final mergedNavApp = isRemoteStrictlyNewer
+        ? (remote.navigationApp != TripSession.navAppNone
+              ? remote.navigationApp
+              : existing.navigationApp)
+        : (existing.navigationApp != TripSession.navAppNone
+              ? existing.navigationApp
+              : remote.navigationApp);
+    final mergedStops = isRemoteStrictlyNewer
+        ? (remote.routeStops.isNotEmpty
+              ? remote.routeStops
+              : existing.routeStops)
+        : (existing.routeStops.isNotEmpty
+              ? existing.routeStops
+              : remote.routeStops);
 
     final merged = isRemoteStrictlyNewer
         ? existing.copyWith(
@@ -527,6 +686,11 @@ class TripDistanceTracker extends ChangeNotifier {
             clearNotes: remote.notes == null || remote.notes!.trim().isEmpty,
             motorcycleId: remote.motorcycleId ?? existing.motorcycleId,
             motorcycleName: remote.motorcycleName ?? existing.motorcycleName,
+            incompleteGps: remote.distanceKm > 0
+                ? false
+                : (remote.incompleteGps || existing.incompleteGps),
+            navigationApp: mergedNavApp,
+            routeStops: mergedStops,
             updatedAt: remoteStamp,
           )
         : existing.copyWith(
@@ -536,6 +700,8 @@ class TripDistanceTracker extends ChangeNotifier {
             notes: (existing.notes == null || existing.notes!.trim().isEmpty)
                 ? remote.notes
                 : existing.notes,
+            navigationApp: mergedNavApp,
+            routeStops: mergedStops,
           );
 
     await _repository.save(merged);
@@ -551,10 +717,76 @@ class TripDistanceTracker extends ChangeNotifier {
     SyncService.instance.scheduleAutoSync();
   }
 
+  /// Registra la aplicación de navegación activa (`google_maps`, `waze`, `internal_map`)
+  /// de forma persistente para toda la sesión: nunca se sobrescribe a `none` aunque el
+  /// usuario cancele la ruta antes de llegar al destino.
+  void notifyNavigationApp(String rawApp, {String? destinationLabel}) {
+    if (_isDisposed || !_isRecording) return;
+    final normalized = TripSession.normalizeNavigationApp(rawApp);
+    if (normalized == TripSession.navAppNone) return;
+
+    var changed = false;
+    final cleanDest = destinationLabel?.trim();
+    if (cleanDest != null && cleanDest.isNotEmpty) {
+      _capturedDestinationLabel = cleanDest;
+    }
+
+    final isExternalApp =
+        normalized == TripSession.navAppGoogleMaps ||
+        normalized == TripSession.navAppWaze;
+    if (isExternalApp) {
+      if (_activeNavigationApp != normalized) {
+        _activeNavigationApp = normalized;
+        changed = true;
+      }
+      if (!_hadExternalNavigation ||
+          _activeMode != TripRecordingMode.guidedBridge) {
+        _hadExternalNavigation = true;
+        _activeMode = TripRecordingMode.guidedBridge;
+        changed = true;
+      }
+    } else if (normalized == TripSession.navAppInternalMap) {
+      if (_activeNavigationApp == TripSession.navAppNone) {
+        _activeNavigationApp = TripSession.navAppInternalMap;
+        changed = true;
+      }
+      if (_activeMode == TripRecordingMode.freeRide) {
+        _activeMode = TripRecordingMode.internalNav;
+        changed = true;
+      }
+    }
+
+    if (changed) {
+      if (_lastCheckpointAt != null &&
+          _accumulatedMeters >= minPersistableDistanceMeters) {
+        unawaited(_persistCheckpoint());
+      }
+      notifyListeners();
+    }
+  }
+
   /// Promueve el tramo activo a modo [TripRecordingMode.guidedBridge] cuando
   /// se detecta navegación externa activa (Waze/Google Maps), sin reiniciar los km.
-  void notifyExternalNavigationActive() {
+  void notifyExternalNavigationActive({
+    String? navigationApp,
+    String? destinationLabel,
+  }) {
     if (_isDisposed || !_isRecording) return;
+    final resolvedApp = TripSession.normalizeNavigationApp(
+      navigationApp ?? _currentNavigationAppProvider?.call(),
+    );
+    final resolvedDest =
+        destinationLabel ?? _activeDestinationLabelProvider?.call();
+    if (resolvedApp == TripSession.navAppGoogleMaps ||
+        resolvedApp == TripSession.navAppWaze) {
+      notifyNavigationApp(resolvedApp, destinationLabel: resolvedDest);
+      return;
+    }
+
+    final cleanDest = resolvedDest?.trim();
+    if (cleanDest != null && cleanDest.isNotEmpty) {
+      _capturedDestinationLabel = cleanDest;
+    }
     final changed =
         !_hadExternalNavigation || _activeMode != TripRecordingMode.guidedBridge;
     _hadExternalNavigation = true;
@@ -569,12 +801,13 @@ class TripDistanceTracker extends ChangeNotifier {
   }
 
   /// Marca el tramo activo como navegación interna de Estela si aún estaba en `freeRide`.
-  void notifyInternalNavigationActive() {
+  void notifyInternalNavigationActive({String? destinationLabel}) {
     if (_isDisposed || !_isRecording) return;
-    if (_activeMode == TripRecordingMode.freeRide) {
-      _activeMode = TripRecordingMode.internalNav;
-      notifyListeners();
-    }
+    notifyNavigationApp(
+      TripSession.navAppInternalMap,
+      destinationLabel:
+          destinationLabel ?? _activeDestinationLabelProvider?.call(),
+    );
   }
 
   void _onEntitlementChanged() {
@@ -666,6 +899,17 @@ class TripDistanceTracker extends ChangeNotifier {
       final now = _clock();
       final extActive = _isExternalNavigationActiveProvider?.call() ?? false;
       final intActive = _isInternalNavigationActiveProvider?.call() ?? false;
+      final detectedNavApp = TripSession.normalizeNavigationApp(
+        _currentNavigationAppProvider?.call(),
+      );
+      final initialNavApp = detectedNavApp != TripSession.navAppNone
+          ? detectedNavApp
+          : (intActive
+                ? TripSession.navAppInternalMap
+                : TripSession.navAppNone);
+      final isExternalNavApp =
+          initialNavApp == TripSession.navAppGoogleMaps ||
+          initialNavApp == TripSession.navAppWaze;
 
       _isRecording = true;
       _inGracePeriod = false;
@@ -675,12 +919,17 @@ class TripDistanceTracker extends ChangeNotifier {
       _activeTripStartedAt = now;
       _accumulatedMeters = 0.0;
       _pointCount = 0;
+      _firstValidSample = null;
       _lastValidSample = null;
-      _hadExternalNavigation = extActive;
+      _hadExternalNavigation = extActive || isExternalNavApp;
+      _activeNavigationApp = initialNavApp;
+      final initialDest = _activeDestinationLabelProvider?.call()?.trim();
+      _capturedDestinationLabel =
+          (initialDest != null && initialDest.isNotEmpty) ? initialDest : null;
       final activeMoto = _activeMotorcycleProvider?.call();
       _activeMotorcycleId = activeMoto?.id;
       _activeMotorcycleName = activeMoto?.name;
-      _activeMode = extActive
+      _activeMode = (extActive || isExternalNavApp)
           ? TripRecordingMode.guidedBridge
           : (intActive
                 ? TripRecordingMode.internalNav
@@ -694,6 +943,8 @@ class TripDistanceTracker extends ChangeNotifier {
       _discardedBySpeedCount = 0;
       _discardedByMinMoveCount = 0;
       _streamRecoveryCount = 0;
+      _watchdogSnapshotCount = 0;
+      _watchdogPollInFlight = false;
       _consecutiveSpeedRejects = 0;
       _lastSampleReceivedAt = now;
       _lastAccuracyMeters = null;
@@ -796,14 +1047,55 @@ class TripDistanceTracker extends ChangeNotifier {
       if (silence >= _streamStallThreshold) {
         _streamRecoveryCount += 1;
         _statusMessage =
-            'Sin señal GPS (${silence.inSeconds}s) · re-suscribiendo...';
+            'Sin señal GPS (${silence.inSeconds}s) · despertando GNSS...';
         _logDiagnostic(
-          'Watchdog detectó silencio GPS de ${silence.inSeconds}s (recup #$_streamRecoveryCount) -> re-suscribiendo',
+          'Watchdog detectó silencio GPS de ${silence.inSeconds}s (recup #$_streamRecoveryCount) -> polling GNSS + re-suscribiendo',
         );
         _subscribeLocationStream();
+        unawaited(_pollWatchdogSnapshot());
         notifyListeners();
       }
     });
+  }
+
+  /// Polling activo de respaldo disparado por el watchdog cuando el stream GPS
+  /// queda silenciado (ej. pantalla apagada en Samsung/Android Doze).
+  /// Fuerza al chip GNSS a entregar un fix real actual e ignora caché obsoleta.
+  Future<void> _pollWatchdogSnapshot() async {
+    if (_isDisposed || !_isRecording || _inGracePeriod || _watchdogPollInFlight) {
+      return;
+    }
+    final provider = _locationProvider;
+    if (provider is! TripCurrentPositionProvider) return;
+
+    _watchdogPollInFlight = true;
+    try {
+      final fix = await provider.getCurrentPositionSnapshot(
+        timeLimit: const Duration(seconds: 6),
+      );
+      if (_isDisposed || !_isRecording || _inGracePeriod || fix == null) {
+        return;
+      }
+
+      // Evitar procesar una lectura vieja de getLastKnownPosition() anterior al último punto válido
+      final prev = _lastValidSample;
+      if (prev != null && !fix.timestamp.isAfter(prev.timestamp)) {
+        return;
+      }
+
+      final beforeAccepted = _acceptedPointCount;
+      _onLocationSample(fix);
+      if (_acceptedPointCount > beforeAccepted) {
+        _watchdogSnapshotCount += 1;
+        _logDiagnostic(
+          'Watchdog rescató punto GNSS puntual (#$_watchdogSnapshotCount, acc=${fix.accuracyMeters.toStringAsFixed(0)}m, dist=${activeDistanceKm.toStringAsFixed(2)}km)',
+        );
+      }
+    } catch (e) {
+      _logDiagnostic('Watchdog polling GNSS sin fix disponible: $e');
+    } finally {
+      _watchdogPollInFlight = false;
+    }
   }
 
   void _stopStreamWatchdog() {
@@ -915,6 +1207,7 @@ class TripDistanceTracker extends ChangeNotifier {
 
     final prev = _lastValidSample;
     if (prev == null) {
+      _firstValidSample = sample;
       _lastValidSample = sample;
       _pointCount = 1;
       _acceptedPointCount += 1;
@@ -1022,19 +1315,32 @@ class TripDistanceTracker extends ChangeNotifier {
     required int pointCount,
     required TripRecordingMode mode,
     required bool hadExternalNav,
+    String navigationApp = TripSession.navAppNone,
+    List<String> routeStops = const [],
     String? motorcycleId,
     String? motorcycleName,
+    bool allowIncompleteGps = false,
   }) {
-    if (id == null ||
-        startedAt == null ||
-        totalMeters < minPersistableDistanceMeters) {
+    if (id == null || startedAt == null) {
       return null;
     }
 
-    final distanceKm = totalMeters / 1000.0;
-    final rawDurationSec = endedAt.difference(startedAt).inSeconds;
+    final rawDurationSec = math.max(0, endedAt.difference(startedAt).inSeconds);
+    final hasEnoughDistance = totalMeters >= minPersistableDistanceMeters;
+    final isIncompleteLongTrip =
+        !hasEnoughDistance &&
+        allowIncompleteGps &&
+        rawDurationSec >= minIncompleteGpsPersistSeconds;
+
+    if (!hasEnoughDistance && !isIncompleteLongTrip) {
+      return null;
+    }
+
+    final distanceKm = hasEnoughDistance ? (totalMeters / 1000.0) : 0.0;
     final durationSeconds = math.max(1, rawDurationSec);
-    final avgSpeedKmh = distanceKm / (durationSeconds / 3600.0);
+    final avgSpeedKmh = hasEnoughDistance
+        ? (distanceKm / (durationSeconds / 3600.0))
+        : 0.0;
 
     return TripSession(
       id: id,
@@ -1053,6 +1359,9 @@ class TripDistanceTracker extends ChangeNotifier {
       discardedBySpeedCount: _discardedBySpeedCount,
       discardedByMinMoveCount: _discardedByMinMoveCount,
       streamRecoveryCount: _streamRecoveryCount,
+      incompleteGps: isIncompleteLongTrip,
+      navigationApp: navigationApp,
+      routeStops: routeStops,
       updatedAt: endedAt.toUtc(),
     );
   }
@@ -1074,6 +1383,7 @@ class TripDistanceTracker extends ChangeNotifier {
       pointCount: _pointCount,
       mode: _activeMode,
       hadExternalNav: _hadExternalNavigation,
+      navigationApp: _activeNavigationApp,
       motorcycleId: _activeMotorcycleId,
       motorcycleName: _activeMotorcycleName,
     );
@@ -1119,6 +1429,10 @@ class TripDistanceTracker extends ChangeNotifier {
       final pointCount = _pointCount;
       final mode = _activeMode;
       final hadExternalNav = _hadExternalNavigation;
+      final navigationApp = _activeNavigationApp;
+      final capturedDestLabel = _capturedDestinationLabel;
+      final firstSample = _firstValidSample;
+      final lastSample = _lastValidSample;
       final motoId = _activeMotorcycleId;
       final motoName = _activeMotorcycleName;
       final received = _receivedPointCount;
@@ -1135,9 +1449,12 @@ class TripDistanceTracker extends ChangeNotifier {
       _activeTripStartedAt = null;
       _accumulatedMeters = 0.0;
       _pointCount = 0;
+      _firstValidSample = null;
       _lastValidSample = null;
       _activeMode = TripRecordingMode.freeRide;
       _hadExternalNavigation = false;
+      _activeNavigationApp = TripSession.navAppNone;
+      _capturedDestinationLabel = null;
       _activeMotorcycleId = null;
       _activeMotorcycleName = null;
       _lastCheckpointMeters = 0.0;
@@ -1166,11 +1483,13 @@ class TripDistanceTracker extends ChangeNotifier {
         pointCount: pointCount,
         mode: mode,
         hadExternalNav: hadExternalNav,
+        navigationApp: navigationApp,
         motorcycleId: motoId,
         motorcycleName: motoName,
+        allowIncompleteGps: true,
       );
 
-      // Descartar tramos vacíos o ruido menores a 50 m (0.05 km) con motivo explícito
+      // Descartar únicamente tramos cortos (< 5 min) sin segmento válido (< 50 m)
       if (session == null) {
         final durSec = startedAt != null
             ? math.max(0, endedAt.difference(startedAt).inSeconds)
@@ -1212,9 +1531,12 @@ class TripDistanceTracker extends ChangeNotifier {
       if (_isDisposed) return session;
 
       _sessions = await _repository.loadAll();
-      _statusMessage = null;
+      _statusMessage = session.incompleteGps
+          ? 'Viaje guardado con GPS incompleto (0.00 km · puedes editar los km manualmente).'
+          : null;
+      final tag = session.incompleteGps ? '[GUARDADO][GPS_INCOMPLETO]' : '[GUARDADO]';
       _recordFinalizeOutcome(
-        '[GUARDADO] id=${session.id} | modo=${mode.wireValue} | '
+        '$tag id=${session.id} | modo=${mode.wireValue} | nav=$navigationApp | '
         'dist=${session.distanceKm.toStringAsFixed(2)}km | dur=${session.durationSeconds}s | '
         'pts=$pointCount | rec=$received desc(prec=$discAcc, vel=$discSpeed, mov=$discMove) recup=$recup',
       );
@@ -1222,9 +1544,99 @@ class TripDistanceTracker extends ChangeNotifier {
         notifyListeners();
       }
       SyncService.instance.scheduleAutoSync();
+
+      // Enriquecer paradas origen/destino en segundo plano sin bloquear el guardado offline
+      if (_reverseGeocodeStopProvider != null &&
+          (firstSample != null || capturedDestLabel != null)) {
+        unawaited(
+          _enrichSessionStopsAsync(
+            sessionId: session.id,
+            originSample: firstSample,
+            destinationSample: lastSample,
+            knownDestinationLabel: capturedDestLabel,
+          ),
+        );
+      }
       return session;
     } finally {
       _finalizingTrip = false;
+    }
+  }
+
+  /// Resuelve de forma asíncrona (no bloqueante) nombres cortos de origen y destino
+  /// al finalizar un viaje, sin retrasar el guardado offline ni sobrescribir ediciones.
+  Future<void> _enrichSessionStopsAsync({
+    required String sessionId,
+    required TripLocationSample? originSample,
+    required TripLocationSample? destinationSample,
+    String? knownDestinationLabel,
+  }) async {
+    final resolver = _reverseGeocodeStopProvider;
+    if (_isDisposed || resolver == null) return;
+
+    try {
+      String? originName;
+      if (originSample != null) {
+        originName = (await resolver(
+          originSample.latitude,
+          originSample.longitude,
+        ))?.trim();
+      }
+
+      String? destName = knownDestinationLabel?.trim();
+      if ((destName == null || destName.isEmpty) &&
+          destinationSample != null &&
+          (originSample == null ||
+              Coordinates(originSample.latitude, originSample.longitude)
+                      .distanceTo(
+                        Coordinates(
+                          destinationSample.latitude,
+                          destinationSample.longitude,
+                        ),
+                      ) >=
+                  minPersistableDistanceMeters)) {
+        destName = (await resolver(
+          destinationSample.latitude,
+          destinationSample.longitude,
+        ))?.trim();
+      }
+
+      final stops = <String>[];
+      if (originName != null && originName.isNotEmpty) {
+        stops.add(originName);
+      }
+      if (destName != null &&
+          destName.isNotEmpty &&
+          (stops.isEmpty ||
+              stops.last.toLowerCase() != destName.toLowerCase())) {
+        stops.add(destName);
+      }
+      if (stops.length < 2 || _isDisposed) return;
+
+      // Releer la sesión más reciente para no pisar ediciones manuales del usuario
+      final latestAll = await _repository.loadAll();
+      TripSession? current;
+      for (final s in latestAll) {
+        if (s.id == sessionId) {
+          current = s;
+          break;
+        }
+      }
+      if (current == null || current.routeStops.isNotEmpty || _isDisposed) {
+        return;
+      }
+
+      final enriched = current.copyWith(
+        routeStops: stops,
+        updatedAt: _clock().toUtc(),
+      );
+      await _repository.save(enriched);
+      if (_isDisposed) return;
+      _sessions = await _repository.loadAll();
+      if (!_isDisposed) notifyListeners();
+      SyncService.instance.scheduleAutoSync();
+    } catch (_) {
+      // Sin red o timeout: conservar el viaje intacto sin errores visibles
     }
   }
 
@@ -1241,6 +1653,8 @@ class TripDistanceTracker extends ChangeNotifier {
     _bleSubscription = null;
     _externalNavSubscription?.cancel();
     _externalNavSubscription = null;
+    _navigationAppSubscription?.cancel();
+    _navigationAppSubscription = null;
     if (_initialized) {
       _entitlementService.removeListener(_onEntitlementChanged);
     }

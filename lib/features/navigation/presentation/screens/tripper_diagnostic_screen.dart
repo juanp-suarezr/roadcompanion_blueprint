@@ -18,6 +18,7 @@ import '../../domain/entities/tripper_gatt_info.dart';
 import '../../domain/repositories/paired_device_repository.dart';
 import '../../domain/services/navigation_diagnostic_logger.dart';
 import '../../domain/services/tripper_ble_service.dart';
+import '../../domain/services/tripper_device_sorter.dart';
 import '../../domain/services/tripper_protocol.dart';
 import '../../domain/services/voice_navigation_service.dart';
 import '../../domain/services/navigation_simulator_service.dart';
@@ -2508,14 +2509,48 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
               ],
             ),
             const SizedBox(height: 8),
-            Column(children: _devices.map((d) => _buildDeviceItem(d)).toList()),
+            Builder(
+              builder: (context) {
+                final settings = AppSettingsScope.maybeOf(context);
+                final savedTripperMac = settings?.motorcycleTripperMac;
+                final hasSavedTripperMac =
+                    TripperDeviceSorter.normalizeMacForComparison(
+                      savedTripperMac,
+                    ).isNotEmpty;
+                final activeMotoName = settings?.activeMotorcycle.displayName;
+                final sortedDevices = TripperDeviceSorter.sortDiscoveredDevices(
+                  _devices,
+                  activeMotorcycleTripperMac: savedTripperMac,
+                );
+                return Column(
+                  children: sortedDevices
+                      .map(
+                        (d) => _buildDeviceItem(
+                          d,
+                          isMyTripper: TripperDeviceSorter.matchesSavedMac(
+                            d,
+                            savedTripperMac,
+                          ),
+                          hasSavedTripperMac: hasSavedTripperMac,
+                          activeMotoName: activeMotoName,
+                        ),
+                      )
+                      .toList(),
+                );
+              },
+            ),
           ],
         ],
       ),
     );
   }
 
-  Widget _buildDeviceItem(TripperDevice device) {
+  Widget _buildDeviceItem(
+    TripperDevice device, {
+    bool isMyTripper = false,
+    bool hasSavedTripperMac = false,
+    String? activeMotoName,
+  }) {
     final bool isThisConnected =
         widget.bleService.connectedDevice?.id == device.id &&
         _connectionState.isReadyForNavigation;
@@ -2532,6 +2567,12 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
     final String effectiveId = device.id.trim().isEmpty
         ? 'ID no disponible'
         : device.id.trim();
+    final bool isOtherNearbyTripper =
+        !isMyTripper && device.isTripperCandidate && hasSavedTripperMac;
+    final String cleanMotoName = (activeMotoName ?? '').trim();
+    final String myTripperBadgeLabel = cleanMotoName.isNotEmpty
+        ? 'Mi Tripper · $cleanMotoName'
+        : 'Mi Tripper';
 
     Color rssiColor;
     if (device.rssi >= -65) {
@@ -2542,29 +2583,45 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
       rssiColor = _c.gold;
     }
 
+    final Color cardBgColor = isMyTripper
+        ? _c.accent.withValues(alpha: 0.12)
+        : (isOtherNearbyTripper
+              ? _c.surfaceInset
+              : (device.isTripperCandidate
+                    ? _c.gold.withValues(alpha: 0.08)
+                    : _c.surfaceInset));
+    final Color cardBorderColor = isMyTripper
+        ? _c.accent.withValues(alpha: 0.78)
+        : (isOtherNearbyTripper
+              ? _c.borderStrong
+              : (device.isTripperCandidate
+                    ? _c.gold.withValues(alpha: 0.4)
+                    : _c.border));
+    final Color leadingIconColor = isMyTripper
+        ? _c.accent
+        : (isOtherNearbyTripper
+              ? _c.textSecondary
+              : (device.isTripperCandidate ? _c.gold : _c.textSecondary));
+
     return Container(
+      key: ValueKey('discovered_ble_device_${device.id}'),
       margin: const EdgeInsets.only(bottom: 8),
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: device.isTripperCandidate
-            ? _c.gold.withValues(alpha: 0.08)
-            : _c.surfaceInset,
+        color: cardBgColor,
         borderRadius: BorderRadius.circular(10),
         border: Border.all(
-          color: device.isTripperCandidate
-              ? _c.gold.withValues(alpha: 0.4)
-              : _c.border,
+          color: cardBorderColor,
+          width: isMyTripper ? 1.5 : 1.0,
         ),
       ),
       child: Row(
         children: [
           Icon(
-            device.isTripperCandidate
+            (isMyTripper || device.isTripperCandidate)
                 ? Icons.two_wheeler_rounded
                 : Icons.bluetooth_rounded,
-            color: device.isTripperCandidate
-                ? _c.gold
-                : _c.textSecondary,
+            color: leadingIconColor,
             size: 24,
           ),
           const SizedBox(width: 10),
@@ -2572,28 +2629,70 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
-                    Flexible(
-                      child: Text(
-                        effectiveName,
-                        style: TextStyle(
-                          color: isUnnamed
-                              ? _c.textSecondary
-                              : _c.textPrimary,
-                          fontWeight: isUnnamed
-                              ? FontWeight.normal
-                              : FontWeight.bold,
-                          fontStyle: isUnnamed
-                              ? FontStyle.italic
-                              : FontStyle.normal,
-                          fontSize: 13,
-                        ),
-                        overflow: TextOverflow.ellipsis,
+                    Text(
+                      effectiveName,
+                      style: TextStyle(
+                        color: isUnnamed ? _c.textSecondary : _c.textPrimary,
+                        fontWeight: isUnnamed
+                            ? FontWeight.normal
+                            : FontWeight.bold,
+                        fontStyle: isUnnamed
+                            ? FontStyle.italic
+                            : FontStyle.normal,
+                        fontSize: 13,
                       ),
+                      overflow: TextOverflow.ellipsis,
                     ),
-                    if (device.isTripperCandidate) ...[
-                      const SizedBox(width: 6),
+                    if (isMyTripper)
+                      Container(
+                        key: ValueKey('my_tripper_badge_${device.id}'),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 7,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: _c.accent.withValues(alpha: 0.18),
+                          borderRadius: BorderRadius.circular(6),
+                          border: Border.all(
+                            color: _c.accent.withValues(alpha: 0.65),
+                          ),
+                        ),
+                        child: Text(
+                          myTripperBadgeLabel,
+                          style: TextStyle(
+                            color: _c.accent,
+                            fontSize: 9.5,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      )
+                    else if (isOtherNearbyTripper)
+                      Container(
+                        key: ValueKey('other_tripper_badge_${device.id}'),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: _c.border.withValues(alpha: 0.45),
+                          borderRadius: BorderRadius.circular(6),
+                          border: Border.all(color: _c.borderStrong),
+                        ),
+                        child: Text(
+                          'Otro Tripper cercano',
+                          style: TextStyle(
+                            color: _c.textSecondary,
+                            fontSize: 9.5,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      )
+                    else if (device.isTripperCandidate)
                       Container(
                         padding: const EdgeInsets.symmetric(
                           horizontal: 6,
@@ -2612,7 +2711,6 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
                           ),
                         ),
                       ),
-                    ],
                   ],
                 ),
                 const SizedBox(height: 3),
@@ -2763,12 +2861,20 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
                 const SizedBox(width: 8),
                 ElevatedButton(
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: device.isTripperCandidate
-                        ? _c.gold
-                        : _c.border,
-                    foregroundColor: device.isTripperCandidate
-                        ? _c.pageBg
-                        : _c.textPrimary,
+                    backgroundColor: isMyTripper
+                        ? _c.accent
+                        : (isOtherNearbyTripper
+                              ? _c.borderStrong
+                              : (device.isTripperCandidate
+                                    ? _c.gold
+                                    : _c.border)),
+                    foregroundColor: isMyTripper
+                        ? _c.onAccent
+                        : (isOtherNearbyTripper
+                              ? _c.textPrimary
+                              : (device.isTripperCandidate
+                                    ? _c.pageBg
+                                    : _c.textPrimary)),
                     minimumSize: const Size(0, 36),
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(8),

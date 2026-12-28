@@ -7,6 +7,8 @@ import '../../../app/theme/app_colors.dart';
 import '../../../app/theme/app_typography.dart';
 import '../../../core/network/auth_service.dart';
 import '../../../core/network/sync_service.dart';
+import '../../../core/permissions/essential_permissions_service.dart';
+import '../../../core/permissions/essential_permissions_sheet.dart';
 import '../../../core/services/app_diagnostic_report_service.dart';
 import '../../../core/widgets/estela_logo.dart';
 import '../../../core/widgets/app_build_info_widget.dart';
@@ -30,6 +32,7 @@ class SettingsScreen extends StatefulWidget {
   final SyncService? syncService;
   final AuthService? authService;
   final TripDistanceTracker? tripTracker;
+  final EssentialPermissionsService? permissionsService;
 
   const SettingsScreen({
     super.key,
@@ -37,19 +40,22 @@ class SettingsScreen extends StatefulWidget {
     this.syncService,
     this.authService,
     this.tripTracker,
+    this.permissionsService,
   });
 
   @override
   State<SettingsScreen> createState() => _SettingsScreenState();
 }
 
-class _SettingsScreenState extends State<SettingsScreen> {
+class _SettingsScreenState extends State<SettingsScreen>
+    with WidgetsBindingObserver {
   late final TextEditingController _brandController;
   late final TextEditingController _modelController;
   late final TextEditingController _customNameController;
   late final VoiceNavigationService _voiceService;
   late final SyncService _syncService;
   late final AuthService _authService;
+  late final EssentialPermissionsService _permissionsService;
   bool _initialized = false;
   bool _isExportingReport = false;
   int _versionTapCount = 0;
@@ -58,14 +64,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _voiceService = widget.voiceService ?? FlutterTtsVoiceNavigationService();
     _voiceService.init().then((_) {
       if (mounted) setState(() {});
     });
     _syncService = widget.syncService ?? SyncService.instance;
     _authService = widget.authService ?? AuthService.instance;
+    _permissionsService =
+        widget.permissionsService ?? EssentialPermissionsService.instance;
     _syncService.addListener(_onSyncChanged);
     _authService.addListener(_onSyncChanged);
+    _permissionsService.addListener(_onSyncChanged);
+    unawaited(_permissionsService.refresh());
     if (!_syncService.isInitialized) {
       unawaited(_syncService.initialize(fetchRemoteStatus: false));
     }
@@ -73,6 +84,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
       unawaited(_authService.initialize());
     } else if (!_authService.isSignedIn) {
       unawaited(_authService.tryRestoreSilentSession());
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      unawaited(_permissionsService.refresh());
     }
   }
 
@@ -97,8 +115,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _syncService.removeListener(_onSyncChanged);
     _authService.removeListener(_onSyncChanged);
+    _permissionsService.removeListener(_onSyncChanged);
     _brandController.dispose();
     _modelController.dispose();
     _customNameController.dispose();
@@ -1004,6 +1024,123 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ],
                 ),
               ),
+            ),
+            const SizedBox(height: 24.0),
+
+            // --- SECCIÓN 4B: PERMISOS ESENCIALES Y SEGUNDO PLANO ---
+            _buildSectionHeader(
+              'PERMISOS Y SEGUNDO PLANO',
+              Icons.verified_user_outlined,
+            ),
+            const SizedBox(height: 10.0),
+            Builder(
+              builder: (context) {
+                final snap = _permissionsService.snapshot;
+                final allReady = snap.allGranted;
+                final pendingNames = EssentialPermissionType.values
+                    .where((t) => !snap.isGranted(t))
+                    .map((t) => t.title)
+                    .toList();
+                return Card(
+                  key: const Key('settings_permissions_card'),
+                  child: Padding(
+                    padding: const EdgeInsets.all(16.0),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                'Estado de permisos y segundo plano',
+                                style: TextStyle(
+                                  fontSize: 15.0,
+                                  fontWeight: FontWeight.w700,
+                                  color: theme.colorScheme.onSurface,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8.0),
+                            Container(
+                              key: const Key('settings_permissions_status_badge'),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8.0,
+                                vertical: 3.0,
+                              ),
+                              decoration: BoxDecoration(
+                                color: (allReady
+                                        ? colors.success
+                                        : colors.gold)
+                                    .withValues(alpha: 0.16),
+                                borderRadius: BorderRadius.circular(8.0),
+                              ),
+                              child: Text(
+                                allReady
+                                    ? '4/4 activos'
+                                    : '${snap.pendingCount} ${snap.pendingCount == 1 ? "pendiente" : "pendientes"}',
+                                style: TextStyle(
+                                  color: allReady
+                                      ? colors.success
+                                      : colors.gold,
+                                  fontSize: 11.0,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 6.0),
+                        Text(
+                          allReady
+                              ? 'Batería sin restricciones, Bluetooth, notificaciones y GPS listos para rodar.'
+                              : 'Pendientes: ${pendingNames.join(" · ")}. Actívalos para evitar cortes en segundo plano.',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            color: isDark
+                                ? AppColors.secondaryTextDark
+                                : AppColors.secondaryTextLight,
+                            height: 1.35,
+                          ),
+                        ),
+                        const SizedBox(height: 12.0),
+                        OutlinedButton.icon(
+                          key: const Key('settings_open_permissions_btn'),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: AppColors.cyanLuminous,
+                            side: BorderSide(
+                              color: AppColors.cyanLuminous.withValues(
+                                alpha: 0.65,
+                              ),
+                            ),
+                            padding: const EdgeInsets.symmetric(vertical: 11.0),
+                          ),
+                          onPressed: () {
+                            unawaited(
+                              showEssentialPermissionsSheet(
+                                context,
+                                service: _permissionsService,
+                                showSkipButton: false,
+                              ),
+                            );
+                          },
+                          icon: const Icon(
+                            Icons.checklist_rounded,
+                            size: 18.0,
+                          ),
+                          label: Text(
+                            allReady
+                                ? 'Ver estado de permisos'
+                                : 'Revisar y activar permisos',
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              },
             ),
             const SizedBox(height: 24.0),
 

@@ -281,6 +281,106 @@ void main() {
         await provider.dispose();
       },
     );
+
+    test(
+      'Watchdog dispara getCurrentPositionSnapshot() de rescate ante silencio del stream, ignora caché vieja y acumula distancia real',
+      () async {
+        SharedPreferences.setMockInitialValues({});
+        final prefs = await SharedPreferences.getInstance();
+        final repo = SharedPreferencesTripSessionRepository(prefs: prefs);
+        final entitlement = EntitlementService(
+          repository: _InMemoryEntitlementRepo(
+            EntitlementSnapshot(tier: UserTier.pro),
+          ),
+        );
+        await entitlement.initialize();
+
+        DateTime clock = DateTime(2026, 12, 27, 21, 0, 0);
+        final pointA = TripLocationSample(
+          latitude: 4.8133,
+          longitude: -75.6961,
+          accuracyMeters: 12.0,
+          timestamp: clock,
+        );
+        // Caché obsoleta (mismo timestamp que pointA): el watchdog debe ignorarla sin marcar salto de velocidad
+        final staleCached = TripLocationSample(
+          latitude: 4.8150,
+          longitude: -75.6961,
+          accuracyMeters: 15.0,
+          timestamp: clock,
+        );
+        // Rescate 1 tras silencio de 40s (~1.11 km al norte, ~100 km/h)
+        final pointB = TripLocationSample(
+          latitude: 4.8233,
+          longitude: -75.6961,
+          accuracyMeters: 14.0,
+          timestamp: clock.add(const Duration(seconds: 40)),
+        );
+        // Rescate 2 tras otro silencio de 40s (~1.11 km más al norte)
+        final pointC = TripLocationSample(
+          latitude: 4.8333,
+          longitude: -75.6961,
+          accuracyMeters: 16.0,
+          timestamp: clock.add(const Duration(seconds: 80)),
+        );
+
+        final provider = _SnapshotLocationProvider(
+          snapshots: [pointA, staleCached, pointB, pointC],
+        );
+        final bleController =
+            StreamController<TripperConnectionState>.broadcast();
+
+        final tracker = TripDistanceTracker(
+          repository: repo,
+          entitlementService: entitlement,
+          locationProvider: provider,
+          bleStateStream: bleController.stream,
+          isExternalNavigationActiveProvider: () => false,
+          isInternalNavigationActiveProvider: () => false,
+          watchdogInterval: const Duration(milliseconds: 30),
+          streamStallThreshold: const Duration(seconds: 35),
+          clock: () => clock,
+        );
+
+        await tracker.initialize();
+        expect(await tracker.startManualTrip(), isTrue);
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+        expect(tracker.activePointCount, equals(1));
+
+        // 1) Silencio de 40s: watchdog devuelve caché vieja -> ignorada sin error de velocidad
+        clock = clock.add(const Duration(seconds: 40));
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        expect(tracker.streamRecoveryCount, greaterThanOrEqualTo(1));
+        expect(tracker.discardedBySpeedCount, equals(0));
+        expect(tracker.activePointCount, equals(1));
+
+        // 2) Siguiente disparo de watchdog tras 40s más -> rescata pointB (~1.11 km)
+        clock = clock.add(const Duration(seconds: 40));
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        expect(tracker.watchdogSnapshotCount, equals(1));
+        expect(tracker.activePointCount, equals(2));
+        expect(tracker.activeDistanceKm, greaterThan(1.0));
+
+        // 3) Otro silencio de 40s -> rescata pointC (~2.22 km acumulados)
+        clock = clock.add(const Duration(seconds: 40));
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        expect(tracker.watchdogSnapshotCount, equals(2));
+        expect(tracker.activePointCount, equals(3));
+        expect(tracker.activeDistanceKm, greaterThan(2.1));
+
+        // Al finalizar guarda el tramo completo rescatado por polling GNSS
+        final saved = await tracker.stopManualTrip();
+        expect(saved, isNotNull);
+        expect(saved!.mode, equals(TripRecordingMode.freeRide));
+        expect(saved.distanceKm, greaterThan(2.1));
+        expect(saved.pointCount, equals(3));
+        expect(tracker.lastFinalizeOutcome, contains('[GUARDADO]'));
+
+        tracker.dispose();
+        await bleController.close();
+        await provider.dispose();
+      },
+    );
   });
 
   group('2. Visualización clara y conteo de manualAdjustment en Mis viajes', () {
