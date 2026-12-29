@@ -7,6 +7,7 @@ import '../../../../app/theme/app_colors.dart';
 import '../../../../app/theme/app_typography.dart';
 import '../../../entitlements/domain/entities/feature_key.dart';
 import '../../../entitlements/domain/services/billing_sync_controller.dart';
+import '../../../entitlements/domain/services/cockpit_usage_quota_service.dart';
 import '../../../entitlements/presentation/screens/estela_pro_paywall_screen.dart';
 import '../../../maintenance/domain/entities/maintenance_reminder.dart';
 import '../../../maintenance/domain/services/maintenance_service.dart';
@@ -28,6 +29,7 @@ class SoloCockpitScreen extends StatefulWidget {
   final MaintenanceService? maintenanceService;
   final TripperBleService? bleService;
   final BillingSyncController? billingController;
+  final CockpitUsageQuotaService? cockpitQuotaService;
 
   const SoloCockpitScreen({
     super.key,
@@ -36,6 +38,7 @@ class SoloCockpitScreen extends StatefulWidget {
     this.maintenanceService,
     this.bleService,
     this.billingController,
+    this.cockpitQuotaService,
   });
 
   @override
@@ -47,6 +50,8 @@ class _SoloCockpitScreenState extends State<SoloCockpitScreen> {
   late final FuelAnalyticsService _analytics;
   late final MaintenanceService _maintenance;
   late final TripperBleService _bleService;
+  late final CockpitUsageQuotaService _quotaService;
+  late final bool _ownsQuotaService;
 
   StreamSubscription<TripperConnectionState>? _bleStateSub;
   TripperConnectionState _bleState = TripperConnectionState.disconnected;
@@ -60,6 +65,18 @@ class _SoloCockpitScreenState extends State<SoloCockpitScreen> {
     _analytics = widget.analyticsService ?? FuelAnalyticsService.instance;
     _maintenance = widget.maintenanceService ?? MaintenanceService.instance;
     _bleService = widget.bleService ?? FlutterBluePlusTripperService();
+    if (widget.cockpitQuotaService != null) {
+      _quotaService = widget.cockpitQuotaService!;
+      _ownsQuotaService = false;
+    } else if (widget.tripDistanceTracker != null) {
+      _quotaService = CockpitUsageQuotaService(
+        entitlementService: _tripTracker.entitlementService,
+      );
+      _ownsQuotaService = true;
+    } else {
+      _quotaService = CockpitUsageQuotaService.instance;
+      _ownsQuotaService = false;
+    }
 
     _bleState = _bleService.currentState;
     _bleStateSub = _bleService.stateStream.listen((state) {
@@ -72,6 +89,7 @@ class _SoloCockpitScreenState extends State<SoloCockpitScreen> {
     _tripTracker.addListener(_onStateChanged);
     _analytics.addListener(_onStateChanged);
     _maintenance.addListener(_onStateChanged);
+    _quotaService.addListener(_onStateChanged);
 
     _syncDurationTicker();
     unawaited(_bootstrap());
@@ -81,6 +99,9 @@ class _SoloCockpitScreenState extends State<SoloCockpitScreen> {
     try {
       if (!_tripTracker.entitlementService.isInitialized) {
         await _tripTracker.entitlementService.initialize();
+      }
+      if (!_quotaService.isInitialized) {
+        await _quotaService.initialize();
       }
       if (!_tripTracker.isInitialized) {
         await _tripTracker.initialize();
@@ -129,6 +150,13 @@ class _SoloCockpitScreenState extends State<SoloCockpitScreen> {
     _tripTracker.removeListener(_onStateChanged);
     _analytics.removeListener(_onStateChanged);
     _maintenance.removeListener(_onStateChanged);
+    _quotaService.removeListener(_onStateChanged);
+    if (!_tripTracker.isRecording) {
+      _quotaService.endActiveFreeSession();
+    }
+    if (_ownsQuotaService) {
+      _quotaService.dispose();
+    }
     super.dispose();
   }
 
@@ -155,13 +183,9 @@ class _SoloCockpitScreenState extends State<SoloCockpitScreen> {
   }
 
   Future<void> _onToggleTrip() async {
-    if (!_tripTracker.hasTrackingAccess) {
-      _openPaywall();
-      return;
-    }
-
     if (_tripTracker.isRecording) {
       final saved = await _tripTracker.stopManualTrip();
+      _quotaService.endActiveFreeSession();
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -176,7 +200,22 @@ class _SoloCockpitScreenState extends State<SoloCockpitScreen> {
       return;
     }
 
-    final started = await _tripTracker.startManualTrip();
+    final bool allowFreeQuota;
+    if (_tripTracker.hasTrackingAccess) {
+      allowFreeQuota = false;
+    } else {
+      final granted = await _quotaService.consumeSessionIfAllowed();
+      if (!mounted) return;
+      if (!granted) {
+        _openPaywall();
+        return;
+      }
+      allowFreeQuota = true;
+    }
+
+    final started = await _tripTracker.startManualTrip(
+      allowCockpitFreeQuota: allowFreeQuota,
+    );
     if (!mounted) return;
     if (!started && _tripTracker.statusMessage != null) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -585,8 +624,49 @@ class _SoloCockpitScreenState extends State<SoloCockpitScreen> {
               ),
             ),
           ],
+          if (!hasTripAccess) ...[
+            const SizedBox(height: 10),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 9),
+              decoration: BoxDecoration(
+                color: (_quotaService.canUseCockpitNow ? c.accent : c.gold)
+                    .withValues(alpha: 0.11),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(
+                  color: (_quotaService.canUseCockpitNow ? c.accent : c.gold)
+                      .withValues(alpha: 0.45),
+                ),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(
+                    _quotaService.canUseCockpitNow
+                        ? Icons.speed_rounded
+                        : Icons.schedule_rounded,
+                    color: _quotaService.canUseCockpitNow ? c.accent : c.gold,
+                    size: 17,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      _quotaService.hasActiveFreeSession
+                          ? 'Sesión gratis de Cockpit activa hoy (1/día · quedan ${_quotaService.monthlyRemaining}/15 este mes).'
+                          : _quotaService.renewalMessage,
+                      style: TextStyle(
+                        color: c.textPrimary,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        height: 1.3,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
           const SizedBox(height: 14),
-          if (!hasTripAccess)
+          if (!hasTripAccess && !_quotaService.canUseCockpitNow && !isRecording)
             OutlinedButton.icon(
               style: OutlinedButton.styleFrom(
                 foregroundColor: c.accent,
@@ -596,9 +676,9 @@ class _SoloCockpitScreenState extends State<SoloCockpitScreen> {
                   borderRadius: BorderRadius.circular(12),
                 ),
               ),
-              icon: const Icon(Icons.lock_outline_rounded, size: 18),
+              icon: const Icon(Icons.workspace_premium_rounded, size: 18),
               label: const Text(
-                'Desbloquear tramos · REstelar Pro',
+                'Pasar a REstelar Pro',
                 style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
               ),
               onPressed: _openPaywall,

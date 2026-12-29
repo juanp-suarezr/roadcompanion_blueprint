@@ -44,6 +44,15 @@ class TripperAlertDisplayProfile {
 
 /// Constantes centralizadas de alertas temporales en el Tripper Pod.
 ///
+/// ### Tabla oficial de códigos de alerta REstelar (Bytes `[2]`, `[3..5]`, `[6]`, `[7]`):
+/// - **`111 m`** — Llamada entrante (`0x1C`, byte6 `0x50` 4 barras + destello, next `0x3C`).
+/// - **`222 m`** — Mensaje prioritario (`0x45`, byte6 `0x30` 3 barras, next `0xFF`, cooldown 2 min).
+/// - **`777 m`** — Lluvia fuerte / tormenta (`0x3C`, byte6 `0x40` 4 barras sólidas, next `0x3C`).
+/// - **`999 m`** — Accidente / peligro en la vía (`0x1C`, byte6 `0x50` 4 barras + destello,
+///   next `0x3C`, cooldown 3 min, jamás pisa giros `< 150 m`).
+/// - **Radares Waze/Maps** — No interrumpen la flecha; encienden la seta superior
+///   `TripperProtocol.nextManeuverRadar` (`0x3C` en byte `[7]`) sobre la trama activa.
+///
 /// Todos los íconos, códigos numéricos, umbrales y tiempos están aquí para
 /// facilitar el ajuste fino tras pruebas físicas en ruta real sin tocar
 /// la lógica del árbitro ni el transporte BLE.
@@ -51,11 +60,18 @@ class TripperAlertMappings {
   TripperAlertMappings._();
 
   /// Umbral de maniobra crítica (Prioridad 1): por debajo de esta distancia
-  /// jamás se interrumpe la indicación de navegación.
+  /// jamás se interrumpe la indicación de navegación por llamadas/mensajes/clima.
   static const int defaultCriticalManeuverThresholdMeters = 300;
+
+  /// Umbral de maniobra inminente para alertas de accidente/peligro en la vía:
+  /// jamás se pisa una maniobra de giro a menos de 150 m.
+  static const int defaultRoadHazardCriticalThresholdMeters = 150;
 
   /// Enfriamiento mínimo entre mensajes prioritarios para evitar spam en ruta.
   static const Duration defaultMessageCooldown = Duration(minutes: 2);
+
+  /// Enfriamiento mínimo entre alertas de accidente/peligro en la vía.
+  static const Duration defaultRoadHazardCooldown = Duration(minutes: 3);
 
   /// Tiempo máximo de espera breve si una alerta llega durante una maniobra crítica (< 300 m).
   static const Duration defaultPendingAlertTtl = Duration(seconds: 6);
@@ -102,6 +118,21 @@ class TripperAlertMappings {
         shortLabel: 'Clima adverso (777 m)',
       );
 
+  /// Perfil para alerta de accidente o peligro en la vía (`999 m` + 4 barras + destello).
+  ///
+  /// Solo se emite cuando NO hay maniobra de giro inminente (`< 150 m`) y con cooldown de 3 min.
+  static const TripperAlertDisplayProfile roadHazard =
+      TripperAlertDisplayProfile(
+        type: TripperAlertType.roadHazard,
+        maneuverOpcode: TripperProtocol.maneuverReRouting, // 0x1C
+        distanceCodeMeters: 999,
+        byte6Intensity: 0x50, // 4 barras + destello
+        nextManeuverOpcode: TripperProtocol.nextManeuverRadar, // 0x3C
+        navigationDuration: Duration(seconds: 4),
+        standbyDuration: Duration(seconds: 6),
+        shortLabel: 'Accidente / Peligro (999 m)',
+      );
+
   /// Retorna el perfil configurado para un [TripperAlertType].
   static TripperAlertDisplayProfile profileFor(TripperAlertType type) {
     switch (type) {
@@ -111,7 +142,28 @@ class TripperAlertMappings {
         return priorityMessage;
       case TripperAlertType.severeWeather:
         return severeWeather;
+      case TripperAlertType.roadHazard:
+        return roadHazard;
     }
+  }
+
+  /// Devuelve una copia de una trama de navegación `0x10 0x11` encendiendo la
+  /// seta superior de radar (`0x3C` en byte `[7]`) y recalculando el CRC-16.
+  static Uint8List withRadarIndicator(
+    List<int> navPacket, {
+    int? radarDistanceMeters,
+  }) {
+    if (navPacket.length != 20 || navPacket[0] != 0x10 || navPacket[1] != 0x11) {
+      return Uint8List.fromList(navPacket);
+    }
+    final payload18 = List<int>.from(navPacket.sublist(0, 18));
+    payload18[7] = TripperProtocol.nextManeuverRadar; // 0x3C
+    if (radarDistanceMeters != null && radarDistanceMeters >= 0) {
+      final clamped = radarDistanceMeters.clamp(0, 0xFFFE);
+      payload18[8] = (clamped >> 8) & 0xFF;
+      payload18[9] = clamped & 0xFF;
+    }
+    return TripperProtocol.withCrc(payload18);
   }
 
   /// Construye la trama BLE de 20 bytes con CRC-16 válido para la alerta dada,

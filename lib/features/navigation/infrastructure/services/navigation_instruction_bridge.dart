@@ -4,9 +4,12 @@ import '../../../../domain/entities/maneuver_type.dart';
 import '../../../bridge/domain/entities/bridge_instruction_status.dart';
 import '../../../bridge/domain/entities/bridge_navigation_instruction.dart';
 import '../../../bridge/infrastructure/services/bridge_navigation_source.dart';
+import '../../alerts/tripper_alert_event.dart';
+import '../../alerts/tripper_display_arbiter.dart';
 import '../../domain/services/navigation_diagnostic_logger.dart';
 import '../../domain/services/tripper_ble_service.dart';
 import '../../domain/services/tripper_navigation_adapter.dart';
+import '../../domain/services/tripper_protocol.dart';
 import 'flutter_blue_plus_tripper_service.dart';
 
 /// Evento de ciclo de vida del puente de navegación entre Waze/Maps y el Tripper Pod.
@@ -63,6 +66,7 @@ class NavigationInstructionBridge {
   final BridgeNavigationSource _navigationSource;
   final TripperNavigationAdapter _adapter;
   final TripperBleService _bleService;
+  final TripperDisplayArbiter? _alertArbiter;
 
   StreamSubscription<BridgeNavigationInstruction>? _sourceSubscription;
   StreamSubscription? _bleStateSubscription;
@@ -76,9 +80,14 @@ class NavigationInstructionBridge {
     required BridgeNavigationSource navigationSource,
     required TripperBleService bleService,
     TripperNavigationAdapter? adapter,
+    TripperDisplayArbiter? alertArbiter,
   }) : _navigationSource = navigationSource,
        _bleService = bleService,
-       _adapter = adapter ?? const TripperNavigationAdapter();
+       _adapter = adapter ?? const TripperNavigationAdapter(),
+       _alertArbiter = alertArbiter;
+
+  TripperDisplayArbiter get _effectiveAlertArbiter =>
+      _alertArbiter ?? TripperDisplayArbiter.instance;
 
   /// Fuente de navegación externa asociada al puente.
   BridgeNavigationSource get navigationSource => _navigationSource;
@@ -190,7 +199,19 @@ class NavigationInstructionBridge {
       );
     }
 
-    final adaptation = _adapter.adaptBridgeInstruction(instruction);
+    final bool includeRadarOnTurn =
+        instruction.roadAlertKind == BridgeRoadAlertKind.radar ||
+        _effectiveAlertArbiter.isRadarIndicatorActive;
+
+    final adaptation = _adapter.adaptBridgeInstruction(
+      instruction,
+      nextManeuverCode: includeRadarOnTurn
+          ? TripperProtocol.nextManeuverRadar
+          : TripperProtocol.nextManeuverNone,
+      nextDistanceMeters: includeRadarOnTurn
+          ? (instruction.distanceMeters ?? -1)
+          : -1,
+    );
     NavigationDiagnosticLogger.logPipeline(
       stage: DiagnosticPipelineStage.l3InternalModel,
       source: instruction.source.displayName,
@@ -198,6 +219,27 @@ class NavigationInstructionBridge {
     );
 
     if (!adaptation.isSupported || adaptation.packet == null) {
+      // Rescatar alertas viales de Waze/Maps (radar o accidente/peligro) sin pisar giros < 150 m
+      if (instruction.roadAlertKind == BridgeRoadAlertKind.radar) {
+        unawaited(
+          _effectiveAlertArbiter.activateRadarIndicator(
+            radarDistanceMeters: instruction.distanceMeters,
+          ),
+        );
+      } else if (instruction.roadAlertKind ==
+          BridgeRoadAlertKind.hazardOrAccident) {
+        unawaited(
+          _effectiveAlertArbiter.handleAlert(
+            TripperAlertEvent(
+              type: TripperAlertType.roadHazard,
+              id: eventId,
+              source: srcLabel,
+              createdAt: instruction.receivedAt,
+            ),
+          ),
+        );
+      }
+
       NavigationDiagnosticLogger.logCorrelatedEvent(
         step: CorrelatedBridgeTraceStep.navPacketRejected,
         eventId: eventId,

@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 
 /// Variante visual para [FeatureBadge].
-enum FeatureBadgeVariant { pro, royalEnfield }
+enum FeatureBadgeVariant { pro, royalEnfield, freeQuota }
 
 /// Pill pequeño de alto contraste para distinguir funciones `PRO` y exclusivas
 /// de hardware Royal Enfield (`RE · TRIPPER` / `RE`).
@@ -23,6 +23,10 @@ class FeatureBadge extends StatelessWidget {
   const FeatureBadge.royalEnfield({super.key, this.label = 'RE · TRIPPER'})
     : variant = FeatureBadgeVariant.royalEnfield;
 
+  /// Badge informativo para funciones con cuota gratuita diaria/mensual (ej. `1/día`).
+  const FeatureBadge.freeQuota({super.key, required this.label})
+    : variant = FeatureBadgeVariant.freeQuota;
+
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
@@ -34,6 +38,9 @@ class FeatureBadge extends StatelessWidget {
         break;
       case FeatureBadgeVariant.royalEnfield:
         accent = isDark ? const Color(0xFFE05A6D) : const Color(0xFFBE123C);
+        break;
+      case FeatureBadgeVariant.freeQuota:
+        accent = isDark ? const Color(0xFF38BDF8) : const Color(0xFF0369A1);
         break;
     }
 

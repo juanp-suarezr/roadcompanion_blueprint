@@ -4,6 +4,21 @@ import 'bridge_source_type.dart';
 
 const Object _sentinel = Object();
 
+/// Clasificación de alertas viales detectadas en notificaciones de Waze o Google Maps.
+enum BridgeRoadAlertKind {
+  /// Sin alerta vial especial.
+  none,
+
+  /// Radar fijo, radar móvil o cámara de velocidad (`nextManeuverRadar = 0x3C`).
+  radar,
+
+  /// Accidente, peligro u objeto en la vía (alerta breve `999 m`, sin pisar giros < 150 m).
+  hazardOrAccident,
+
+  /// Tráfico intenso o congestión reportada en la vía.
+  heavyTraffic,
+}
+
 /// Representación inmutable de una instrucción de navegación normalizada en ESTELA Bridge.
 ///
 /// Encapsula datos provenientes de fuentes externas (como Google Maps o Waze)
@@ -68,6 +83,9 @@ class BridgeNavigationInstruction {
   /// Textos extraídos de `RemoteViews` personalizados en Android, si existían.
   final List<String> remoteViewsTexts;
 
+  /// Alerta vial detectada (radar, accidente/peligro o tráfico intenso) en Waze/Maps.
+  final BridgeRoadAlertKind roadAlertKind;
+
   const BridgeNavigationInstruction({
     required this.source,
     required this.maneuverType,
@@ -87,6 +105,7 @@ class BridgeNavigationInstruction {
     this.discardReason,
     this.availableExtras = const [],
     this.remoteViewsTexts = const [],
+    this.roadAlertKind = BridgeRoadAlertKind.none,
   });
 
   /// Indica si la instrucción fue plenamente reconocida y sus datos son válidos.
@@ -145,6 +164,7 @@ class BridgeNavigationInstruction {
     Object? discardReason = _sentinel,
     List<String>? availableExtras,
     List<String>? remoteViewsTexts,
+    BridgeRoadAlertKind? roadAlertKind,
   }) {
     return BridgeNavigationInstruction(
       source: source ?? this.source,
@@ -182,6 +202,7 @@ class BridgeNavigationInstruction {
           : discardReason as String?,
       availableExtras: availableExtras ?? this.availableExtras,
       remoteViewsTexts: remoteViewsTexts ?? this.remoteViewsTexts,
+      roadAlertKind: roadAlertKind ?? this.roadAlertKind,
     );
   }
 

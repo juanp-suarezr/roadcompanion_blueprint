@@ -173,12 +173,16 @@ class NavigationInstructionParser {
       usefulRemoteTexts,
     );
 
-    // 2. Extraer maniobra giro a giro real y salida de rotonda (evaluando título/cuerpo antes que avisos secundarios).
+    // 2. Detectar alertas viales (radar, accidente/peligro, tráfico intenso)
+    // sin perder la detección de maniobras reales cuando vengan combinadas.
+    final roadAlertKind = _detectRoadAlertKind(lowerCombined);
+
+    // 3. Extraer maniobra giro a giro real y salida de rotonda (evaluando título/cuerpo antes que avisos secundarios).
     final (maneuverType, exitNumber) = _detectManeuver(
       primaryManeuverText.isNotEmpty ? primaryManeuverText : combinedText,
     );
 
-    // 3. Clasificar explícitamente si es orientación cardinal ("Head north"), rumbo/destino ("Head toward..."),
+    // 4. Clasificar explícitamente si es orientación cardinal ("Head north"), rumbo/destino ("Head toward..."),
     // inicio ("Starting navigation"), recálculo ("Rerouting") o aviso de tráfico sin maniobra giro a giro válida.
     final nonManeuverReason = maneuverType == ManeuverType.unknown
         ? _classifyNonManeuverReason(lowerCombined)
@@ -187,7 +191,7 @@ class NavigationInstructionParser {
     final isDestInfo = nonManeuverReason != null &&
         _isDestinationHeadingPrompt(lowerCombined);
 
-    // 4. Extraer calle destino únicamente cuando exista una maniobra real.
+    // 5. Extraer calle destino únicamente cuando exista una maniobra real.
     final street =
         (maneuverType == ManeuverType.unknown ||
             _isNonManeuverStatus(lowerCombined))
@@ -202,8 +206,10 @@ class NavigationInstructionParser {
         lowerCombined.contains('gira ya') ||
         lowerCombined.contains('dobla ya');
 
-    // Si la maniobra es llegada a destino o giro inmediato y no incluye cifra explícita en metros, usar 0 m.
-    final effectiveDistanceMeters = nonManeuverReason != null
+    // Preservar la distancia numérica también en alertas viales de radar/peligro
+    // para que el puente conozca la proximidad del radar o incidente.
+    final effectiveDistanceMeters =
+        (nonManeuverReason != null && roadAlertKind == BridgeRoadAlertKind.none)
         ? null
         : (distanceResult?.meters ??
               (maneuverType == ManeuverType.arrive ||
@@ -255,6 +261,7 @@ class NavigationInstructionParser {
       discardReason: discardReason,
       availableExtras: availableExtras,
       remoteViewsTexts: remoteViewsTexts,
+      roadAlertKind: roadAlertKind,
     );
   }
 
@@ -483,8 +490,9 @@ class NavigationInstructionParser {
   (ManeuverType, int?) _detectManeuver(String text) {
     final lower = text.toLowerCase();
 
-    // Textos informativos de estado, banners o rumbo sin maniobra:
-    if (_isNonManeuverStatus(lower)) {
+    // Textos informativos de estado, banners o rumbo sin maniobra (salvo cuando
+    // una notificación combina un verbo de giro real con un aviso de radar/peligro).
+    if (_isNonManeuverStatus(lower) && !_hasTurnOrManeuverKeyword(lower)) {
       return (ManeuverType.unknown, null);
     }
 
@@ -885,6 +893,50 @@ class NavigationInstructionParser {
         lower.contains('dirijase al ');
   }
 
+  /// Detecta alertas viales útiles en notificaciones de Waze o Google Maps:
+  /// - Radar (`radar fijo`, `radar móvil`, `cámara`, `fotomulta`, `speed camera`)
+  /// - Accidente / Peligro (`accidente`, `crash`, `peligro`, `objeto en la vía`, `hazard`)
+  /// - Tráfico intenso (`tráfico intenso`, `tráfico pesado`, `heavy traffic`, `congestión`)
+  BridgeRoadAlertKind _detectRoadAlertKind(String lower) {
+    if (lower.contains('radar fijo') ||
+        lower.contains('radar móvil') ||
+        lower.contains('radar movil') ||
+        lower.contains('speed camera') ||
+        lower.contains('cámara') ||
+        lower.contains('camara') ||
+        lower.contains('fotomulta') ||
+        RegExp(r'\bradar\b').hasMatch(lower)) {
+      return BridgeRoadAlertKind.radar;
+    }
+
+    if (lower.contains('accidente') ||
+        lower.contains('crash') ||
+        lower.contains('peligro') ||
+        lower.contains('objeto en la vía') ||
+        lower.contains('objeto en la via') ||
+        lower.contains('hazard') ||
+        lower.contains('vehículo detenido') ||
+        lower.contains('vehiculo detenido') ||
+        lower.contains('animal en la vía') ||
+        lower.contains('animal en la via')) {
+      return BridgeRoadAlertKind.hazardOrAccident;
+    }
+
+    if (lower.contains('tráfico intenso') ||
+        lower.contains('trafico intenso') ||
+        lower.contains('tráfico pesado') ||
+        lower.contains('trafico pesado') ||
+        lower.contains('heavy traffic') ||
+        lower.contains('congestión') ||
+        lower.contains('congestion') ||
+        lower.contains('trancón') ||
+        lower.contains('trancon')) {
+      return BridgeRoadAlertKind.heavyTraffic;
+    }
+
+    return BridgeRoadAlertKind.none;
+  }
+
   String? _classifyNonManeuverReason(String lower) {
     if (_isCardinalHeadingPrompt(lower)) {
       return 'Orientación cardinal inicial (ej. "Head north" / brújula): descartada para no inventar flecha recta en el Tripper';
@@ -921,6 +973,14 @@ class NavigationInstructionParser {
         lower.contains('precaucion') ||
         lower.contains('radar fijo') ||
         lower.contains('radar móvil') ||
+        lower.contains('radar movil') ||
+        lower.contains('cámara') ||
+        lower.contains('camara') ||
+        lower.contains('fotomulta') ||
+        lower.contains('peligro') ||
+        lower.contains('objeto en la vía') ||
+        lower.contains('objeto en la via') ||
+        lower.contains('hazard') ||
         lower.contains('accidente') ||
         lower.contains('crash') ||
         lower.contains('delay') ||

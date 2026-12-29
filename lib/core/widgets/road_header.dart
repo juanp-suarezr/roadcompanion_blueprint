@@ -10,9 +10,15 @@ import 'estela_logo.dart';
 /// y acceso táctil a Ajustes.
 class RoadHeader extends StatelessWidget {
   final VoidCallback onSettingsTap;
+  final Widget? statusBadge;
   final Widget? trailing;
 
-  const RoadHeader({super.key, required this.onSettingsTap, this.trailing});
+  const RoadHeader({
+    super.key,
+    required this.onSettingsTap,
+    this.statusBadge,
+    this.trailing,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -63,6 +69,11 @@ class RoadHeader extends StatelessWidget {
               ],
             ),
           ),
+
+          if (statusBadge != null) ...[
+            const SizedBox(width: 8.0),
+            statusBadge!,
+          ],
 
           // Acceso a Ajustes con área táctil cómoda (mínimo 48x48)
           trailing ??

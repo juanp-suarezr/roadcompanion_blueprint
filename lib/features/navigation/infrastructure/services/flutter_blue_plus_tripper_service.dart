@@ -298,6 +298,13 @@ class FlutterBluePlusTripperService implements TripperBleService {
 
   void _setState(TripperConnectionState state) {
     _currentState = state;
+    if (state.isReadyForNavigation) {
+      // Limpia el estado de error visible en UI cuando el enlace ya está activo
+      // (el historial completo permanece intacto en _diagnosticLogs).
+      _lastErrorStage = null;
+      _lastErrorDetail = null;
+      _lastScanError = null;
+    }
     if (!_stateController.isClosed) {
       _stateController.add(state);
     }

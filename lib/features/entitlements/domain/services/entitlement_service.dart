@@ -15,10 +15,20 @@ import '../repositories/entitlement_repository.dart';
 /// - Protección básica contra manipulación del reloj hacia atrás (`maxSeenTimestamp`).
 /// - Hooks limpios para futura integración con Google Play Billing (`grantPro`, `revokeProToFree`).
 class EntitlementService extends ChangeNotifier {
+  /// Interruptor centralizado de Beta / Focus Group.
+  ///
+  /// Cuando está en `true`, todos los usuarios en producción
+  /// (`EntitlementService.instance`) reciben acceso Pro completo durante las
+  /// pruebas del Focus Group. Al cambiarlo a `false`, se reactivan
+  /// automáticamente las reglas normales de Free (`1/día · 15/mes` en Cockpit,
+  /// tanqueadas ilimitadas y paywall en funciones Pro) y Trial.
+  static const bool focusGroupAllProAccess = true;
+
   static EntitlementService? _instance;
 
   static EntitlementService get instance => _instance ??= EntitlementService(
     repository: SharedPreferencesEntitlementRepository.instance,
+    focusGroupAllProAccess: focusGroupAllProAccess,
   );
 
   @visibleForTesting
@@ -34,6 +44,7 @@ class EntitlementService extends ChangeNotifier {
 
   final EntitlementRepository _repository;
   final DateTime Function() _clock;
+  final bool _focusGroupAllProAccess;
 
   EntitlementSnapshot _snapshot = EntitlementSnapshot.initial();
   bool _initialized = false;
@@ -42,11 +53,27 @@ class EntitlementService extends ChangeNotifier {
   EntitlementService({
     required EntitlementRepository repository,
     DateTime Function()? clock,
+    bool focusGroupAllProAccess = false,
   }) : _repository = repository,
-       _clock = clock ?? DateTime.now;
+       _clock = clock ?? DateTime.now,
+       _focusGroupAllProAccess = focusGroupAllProAccess;
 
   EntitlementSnapshot get snapshot => _snapshot;
-  UserTier get currentTier => _snapshot.tier;
+
+  /// `true` cuando el acceso Pro completo está activo por el interruptor de Focus Group.
+  bool get isFocusGroupProActive => _focusGroupAllProAccess;
+
+  /// Tier efectivo vigente (respeta `focusGroupAllProAccess` sin sobrescribir el tier guardado).
+  UserTier get currentTier {
+    if (_focusGroupAllProAccess && _snapshot.tier != UserTier.plus) {
+      return UserTier.pro;
+    }
+    return _snapshot.tier;
+  }
+
+  /// Tier persistido real sin aplicar el interruptor temporal de Focus Group.
+  UserTier get persistedTier => _snapshot.tier;
+
   bool get isInitialized => _initialized;
   bool get hasUsedTrial => _snapshot.trialStartedAt != null;
 
@@ -332,10 +359,12 @@ class EntitlementService extends ChangeNotifier {
     return false;
   }
 
-  /// Evalúa si el usuario tiene acceso a [key] según overrides explícitos y su tier vigente.
+  /// Evalúa si el usuario tiene acceso a [key] según overrides explícitos,
+  /// el interruptor de Focus Group y su tier vigente.
   bool hasAccess(FeatureKey key) {
     final override = _snapshot.featureOverrides[key];
     if (override != null) return override;
+    if (_focusGroupAllProAccess) return true;
 
     switch (_snapshot.tier) {
       case UserTier.free:

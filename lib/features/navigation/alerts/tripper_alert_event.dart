@@ -6,6 +6,9 @@ enum TripperAlertType {
   /// Alerta de lluvia fuerte / tormenta en la zona actual.
   severeWeather,
 
+  /// Alerta de accidente, peligro u objeto en la vía (Waze / Google Maps).
+  roadHazard,
+
   /// Mensaje prioritario (WhatsApp / Telegram / SMS, sujeto a cooldown de 2 min).
   priorityMessage;
 
@@ -14,6 +17,7 @@ enum TripperAlertType {
     switch (this) {
       case TripperAlertType.incomingCall:
         return 3;
+      case TripperAlertType.roadHazard:
       case TripperAlertType.severeWeather:
         return 2;
       case TripperAlertType.priorityMessage:
@@ -35,6 +39,11 @@ enum TripperAlertType {
       case 'severeweather':
       case 'weather':
         return TripperAlertType.severeWeather;
+      case 'road_hazard':
+      case 'roadhazard':
+      case 'hazard':
+      case 'accident':
+        return TripperAlertType.roadHazard;
       default:
         return null;
     }

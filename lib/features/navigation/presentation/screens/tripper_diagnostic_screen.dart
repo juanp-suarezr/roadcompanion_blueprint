@@ -29,6 +29,7 @@ import '../../infrastructure/services/tripper_reconnection_coordinator.dart';
 import '../state/gpx_route_tracker.dart';
 import '../widgets/background_tracking_info_dialog.dart';
 import '../widgets/navigation_simulation_panel.dart';
+import '../widgets/tripper_connected_badge.dart';
 import '../widgets/tripper_quick_reconnect_card.dart';
 
 /// Pantalla de laboratorio y diagnóstico experimental para GPS en segundo plano,
@@ -115,7 +116,9 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
     _devices = List.from(widget.bleService.discoveredDevices);
     _gattServices = List.from(widget.bleService.discoveredGattServices);
     _logs = List.from(widget.bleService.diagnosticLogs);
-    _scanError = widget.bleService.lastScanError;
+    _scanError = _connectionState.isReadyForNavigation
+        ? null
+        : widget.bleService.lastScanError;
 
     if (widget.navigationBridge != null) {
       _bridge = widget.navigationBridge!;
@@ -157,7 +160,14 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
     });
 
     _stateSub = widget.bleService.stateStream.listen((state) {
-      if (mounted) setState(() => _connectionState = state);
+      if (mounted) {
+        setState(() {
+          _connectionState = state;
+          if (state.isReadyForNavigation) {
+            _scanError = null;
+          }
+        });
+      }
     });
 
     _errorSub = widget.bleService.scanErrorStream.listen((err) {
@@ -615,6 +625,7 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
   }
 
   bool _hasCode147Error() {
+    if (_connectionState.isReadyForNavigation) return false;
     final detail = widget.bleService.lastErrorDetail ?? '';
     final scanErr = _scanError ?? '';
     final stage = widget.bleService.lastErrorStage ?? '';
@@ -947,7 +958,7 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
                     fontWeight: FontWeight.w600,
                   ),
                 ),
-                if (lastStage != null || lastDetail != null) ...[
+                if (!isReady && (lastStage != null || lastDetail != null)) ...[
                   Divider(color: _c.border, height: 12),
                   Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -1542,6 +1553,11 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
           ],
         ),
         actions: [
+          if (_connectionState.isReadyForNavigation)
+            const Padding(
+              padding: EdgeInsets.only(right: 4),
+              child: Center(child: TripperConnectedBadge()),
+            ),
           IconButton(
             icon: Icon(
               Icons.info_outline_rounded,
@@ -2418,7 +2434,7 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
               onPressed: _copyLogsToClipboard,
             ),
           ],
-          if (_scanError != null) ...[
+          if (!_connectionState.isReadyForNavigation && _scanError != null) ...[
             Container(
               margin: const EdgeInsets.only(bottom: 12),
               padding: const EdgeInsets.all(10),

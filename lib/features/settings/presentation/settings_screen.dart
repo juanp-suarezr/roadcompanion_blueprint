@@ -13,6 +13,7 @@ import '../../../core/services/app_diagnostic_report_service.dart';
 import '../../../core/widgets/estela_logo.dart';
 import '../../../core/widgets/app_build_info_widget.dart';
 import '../../../core/widgets/storm_badge.dart';
+import '../../entitlements/domain/services/entitlement_service.dart';
 import '../../fuel_tracker/domain/services/trip_distance_tracker.dart';
 
 import '../../../features/navigation/domain/services/navigation_source.dart';
@@ -1180,7 +1181,7 @@ class _SettingsScreenState extends State<SettingsScreen>
                         ),
                       ),
                       subtitle: Text(
-                        'Muestra avisos breves de llamadas (111 m), mensajes prioritarios (222 m, máx. cada 2 min) y mal clima (777 m) sin interrumpir giros a menos de 300 m.',
+                        'Avisos breves en Pod: llamadas (111 m), mensajes (222 m), clima (777 m), accidentes/peligros (999 m, sin pisar giros < 150 m) y radares.',
                         style: TextStyle(
                           fontSize: 12.5,
                           color: isDark
@@ -1462,6 +1463,30 @@ class _SettingsScreenState extends State<SettingsScreen>
                         ],
                       ),
                     ),
+                    if (EntitlementService.instance.isFocusGroupProActive) ...[
+                      const SizedBox(height: 6.0),
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.workspace_premium_rounded,
+                            size: 14.0,
+                            color: colors.accent,
+                          ),
+                          const SizedBox(width: 5.0),
+                          Flexible(
+                            child: Text(
+                              'Acceso Pro activo · Beta Focus Group',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                                color: colors.accent,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
                     const SizedBox(height: 14.0),
                     Text(
                       'TU RUMBO. TU HISTORIA.\nDiseñada para acompañarte en cada kilómetro de carretera. Una aplicación sobria, elegante y confiable pensada por y para motociclistas.',

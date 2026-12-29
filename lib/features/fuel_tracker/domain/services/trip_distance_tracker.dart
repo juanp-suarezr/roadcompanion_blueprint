@@ -500,8 +500,8 @@ class TripDistanceTracker extends ChangeNotifier {
   ///
   /// Reutiliza exactamente la misma lógica de filtros anti-ruido, checkpoints y
   /// `foregroundNotificationConfig`. Si ya existe un tramo en curso, lo mantiene sin duplicarlo.
-  Future<bool> startManualTrip() async {
-    if (_isDisposed || !hasTrackingAccess) {
+  Future<bool> startManualTrip({bool allowCockpitFreeQuota = false}) async {
+    if (_isDisposed || (!hasTrackingAccess && !allowCockpitFreeQuota)) {
       return false;
     }
 
@@ -515,7 +515,10 @@ class TripDistanceTracker extends ChangeNotifier {
       return true;
     }
 
-    return _startNewTrip(isManual: true);
+    return _startNewTrip(
+      isManual: true,
+      allowCockpitFreeQuota: allowCockpitFreeQuota,
+    );
   }
 
   /// Finaliza y persiste inmediatamente el tramo activo (manual o automático),
@@ -876,16 +879,22 @@ class TripDistanceTracker extends ChangeNotifier {
     }
   }
 
-  Future<bool> _startNewTrip({bool isManual = false}) async {
-    if (_isDisposed || _startingTrip || _isRecording || !hasTrackingAccess) {
+  Future<bool> _startNewTrip({
+    bool isManual = false,
+    bool allowCockpitFreeQuota = false,
+  }) async {
+    final canTrack = hasTrackingAccess || (isManual && allowCockpitFreeQuota);
+    if (_isDisposed || _startingTrip || _isRecording || !canTrack) {
       return false;
     }
 
     _startingTrip = true;
     try {
       final hasLocation = await _locationProvider.hasLocationAccess();
+      final stillAllowed =
+          hasTrackingAccess || (isManual && allowCockpitFreeQuota);
       if (_isDisposed ||
-          !hasTrackingAccess ||
+          !stillAllowed ||
           (!isManual && !_lastKnownBleReady)) {
         return false;
       }

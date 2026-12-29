@@ -107,11 +107,16 @@ class _EstelaProPaywallScreenState extends State<EstelaProPaywallScreen> {
   Widget build(BuildContext context) {
     final c = context.adaptiveColors;
     final tier = _entitlementService.currentTier;
+    final bool isFocusGroupPro = _entitlementService.isFocusGroupProActive;
     final bool isPro = tier == UserTier.pro || tier == UserTier.plus;
     final bool isTrial =
-        tier == UserTier.trial && _entitlementService.isTrialActive;
+        !isFocusGroupPro &&
+        tier == UserTier.trial &&
+        _entitlementService.isTrialActive;
     final bool canStartTrial =
-        tier == UserTier.free && !_entitlementService.hasUsedTrial;
+        !isFocusGroupPro &&
+        tier == UserTier.free &&
+        !_entitlementService.hasUsedTrial;
     final ProProductDetails? product = _billingController.proProduct;
     final bool isPending = _billingController.isPurchasePending;
     final bool isLoadingProduct = _billingController.isLoadingProduct;
@@ -135,6 +140,7 @@ class _EstelaProPaywallScreenState extends State<EstelaProPaywallScreen> {
             _buildHeroStatusCard(
               tier: tier,
               isPro: isPro,
+              isFocusGroupPro: isFocusGroupPro,
               isTrial: isTrial,
               daysRemaining: _entitlementService.trialDaysRemaining,
               tripsRemaining: _entitlementService.trialTripsRemaining,
@@ -318,6 +324,7 @@ class _EstelaProPaywallScreenState extends State<EstelaProPaywallScreen> {
   Widget _buildHeroStatusCard({
     required UserTier tier,
     required bool isPro,
+    required bool isFocusGroupPro,
     required bool isTrial,
     required int daysRemaining,
     required int tripsRemaining,
@@ -328,7 +335,13 @@ class _EstelaProPaywallScreenState extends State<EstelaProPaywallScreen> {
     final String subtitleText;
     final Color accent;
 
-    if (isPro) {
+    if (isFocusGroupPro) {
+      badgeText = 'ACCESO PRO ACTIVO · BETA FOCUS GROUP';
+      titleText = 'Acceso Pro completo desbloqueado';
+      subtitleText =
+          'Gracias por probar la beta de REstelar. Todas las funciones Pro (Cockpit ilimitado, tramos GPS, analítica y autonomía) están activas para este Focus Group.';
+      accent = c.accent;
+    } else if (isPro) {
       badgeText = 'LICENCIA ACTIVA · ${tier.displayName.toUpperCase()}';
       titleText = 'Ya disfrutas de REstelar Pro';
       subtitleText =
@@ -459,38 +472,38 @@ class _EstelaProPaywallScreenState extends State<EstelaProPaywallScreen> {
         proLabel: 'Incluido',
       ),
       _ComparisonRowData(
+        feature: 'Tanqueadas e historial básico',
+        freeLabel: 'Ilimitado',
+        proLabel: 'Ilimitado',
+      ),
+      _ComparisonRowData(
+        feature: 'Cockpit en vivo (velocímetro / GPS)',
+        freeLabel: '1/día · 15/mes',
+        proLabel: 'Ilimitado',
+      ),
+      _ComparisonRowData(
+        feature: 'Tramos GPS y rutas',
+        freeLabel: '—',
+        proLabel: 'Ilimitados',
+      ),
+      _ComparisonRowData(
+        feature: 'Autonomía estimada y analítica',
+        freeLabel: '—',
+        proLabel: 'Exclusivo Pro',
+      ),
+      _ComparisonRowData(
         feature: 'Reconexión al encender la moto',
         freeLabel: '1 toque',
         proLabel: 'Automática',
       ),
       _ComparisonRowData(
-        feature: 'Filtros inteligentes de notificaciones',
-        freeLabel: '—',
+        feature: 'Alertas en Tripper (llamadas, clima y vía)',
+        freeLabel: 'Incluido',
         proLabel: 'Incluido',
       ),
       _ComparisonRowData(
-        feature: 'Perfiles visuales Día / Noche / Lluvia',
+        feature: 'Recordatorios de mantenimiento y SOAT',
         freeLabel: 'Básico',
-        proLabel: 'Alto contraste',
-      ),
-      _ComparisonRowData(
-        feature: 'Historial ilimitado de tanqueadas',
-        freeLabel: 'Básico',
-        proLabel: 'Ilimitado',
-      ),
-      _ComparisonRowData(
-        feature: 'Captura opcional de km y viajes GPS',
-        freeLabel: '—',
-        proLabel: 'Incluido',
-      ),
-      _ComparisonRowData(
-        feature: 'Analítica y predicción de autonomía',
-        freeLabel: '—',
-        proLabel: 'Incluido',
-      ),
-      _ComparisonRowData(
-        feature: 'Recordatorios múltiples de mantenimiento',
-        freeLabel: '—',
         proLabel: 'Ilimitados',
       ),
       _ComparisonRowData(

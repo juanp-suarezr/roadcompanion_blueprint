@@ -211,8 +211,14 @@ class _HomeTripperQuickReconnectSectionState
 
   @override
   Widget build(BuildContext context) {
+    // Si el Tripper ya está conectado, el indicador sutil superior refleja el estado
+    // y se evita mostrar el banner de "Pantalla externa: No conectada".
+    if (_coordinator.isConnected) {
+      return const SizedBox.shrink();
+    }
+
     final device = _coordinator.primaryDevice;
-    if (device == null || _coordinator.isConnected || !_isBluetoothOn) {
+    if (device == null || !_isBluetoothOn) {
       return widget.fallbackBanner ?? const SizedBox.shrink();
     }
 

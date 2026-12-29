@@ -5,6 +5,7 @@ import '../../../app/theme/app_colors.dart';
 import '../../../core/widgets/app_build_info_widget.dart';
 import '../../../core/widgets/road_header.dart';
 import '../../bridge/presentation/screens/bridge_diagnostic_screen.dart';
+import '../../entitlements/domain/services/cockpit_usage_quota_service.dart';
 import '../../entitlements/presentation/screens/estela_pro_paywall_screen.dart';
 import '../../fuel_tracker/presentation/screens/fuel_tracker_screen.dart';
 import '../../fuel_tracker/presentation/screens/solo_cockpit_screen.dart';
@@ -15,6 +16,7 @@ import '../../navigation/infrastructure/services/flutter_blue_plus_tripper_servi
 import '../../navigation/infrastructure/services/tripper_reconnection_coordinator.dart';
 import '../../navigation/presentation/navigation_screen.dart';
 import '../../navigation/presentation/screens/tripper_diagnostic_screen.dart';
+import '../../navigation/presentation/widgets/tripper_connected_badge.dart';
 import '../../navigation/presentation/widgets/tripper_quick_reconnect_card.dart';
 import '../../places/presentation/screens/places_directory_screen.dart';
 import '../../settings/presentation/motorcycle_screen.dart';
@@ -29,8 +31,13 @@ import 'widgets/ready_to_ride_card.dart';
 /// Pantalla principal de REstelar simplificada y unificada sin tarjetas duplicadas.
 class HomeScreen extends StatelessWidget {
   final TripperReconnectionCoordinator? reconnectionCoordinator;
+  final CockpitUsageQuotaService? cockpitQuotaService;
 
-  const HomeScreen({super.key, this.reconnectionCoordinator});
+  const HomeScreen({
+    super.key,
+    this.reconnectionCoordinator,
+    this.cockpitQuotaService,
+  });
 
   void _navigateTo(BuildContext context, Widget screen) {
     Navigator.of(context).push(MaterialPageRoute(builder: (_) => screen));
@@ -135,9 +142,18 @@ class HomeScreen extends StatelessWidget {
         child: ListView(
           padding: EdgeInsets.zero,
           children: [
-            // 1. Encabezado principal con identidad de marca y engranaje a Ajustes
+            // 1. Encabezado principal con identidad de marca, estado sutil Tripper y Ajustes
             RoadHeader(
               onSettingsTap: () => _navigateTo(context, const SettingsScreen()),
+              statusBadge: TripperConnectedStatusPill(
+                coordinator: reconnectionCoordinator,
+                onTap: () => _navigateTo(
+                  context,
+                  TripperDiagnosticScreen(
+                    bleService: FlutterBluePlusTripperService(),
+                  ),
+                ),
+              ),
             ),
             const SizedBox(height: 6.0),
 
@@ -177,13 +193,31 @@ class HomeScreen extends StatelessWidget {
                   ),
                   const SizedBox(height: 10.0),
                   _buildTwoColumnRow(
-                    HomeGridCard(
-                      icon: Icons.speed_rounded,
-                      title: 'Cockpit',
-                      subtitle: 'Tablero en vivo sin mapa',
-                      badge: const FeatureBadge.pro(),
-                      onTap: () =>
-                          _navigateTo(context, const SoloCockpitScreen()),
+                    ListenableBuilder(
+                      listenable:
+                          cockpitQuotaService ??
+                          CockpitUsageQuotaService.instance,
+                      builder: (context, _) {
+                        final quota =
+                            cockpitQuotaService ??
+                            CockpitUsageQuotaService.instance;
+                        return HomeGridCard(
+                          icon: Icons.speed_rounded,
+                          title: 'Cockpit',
+                          subtitle: 'Tablero en vivo sin mapa',
+                          badge: quota.isUnlimited
+                              ? const FeatureBadge.pro()
+                              : FeatureBadge.freeQuota(
+                                  label: quota.homeBadgeLabel,
+                                ),
+                          onTap: () => _navigateTo(
+                            context,
+                            SoloCockpitScreen(
+                              cockpitQuotaService: cockpitQuotaService,
+                            ),
+                          ),
+                        );
+                      },
                     ),
                     HomeGridCard(
                       icon: Icons.alt_route_rounded,

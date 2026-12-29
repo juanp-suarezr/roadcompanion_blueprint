@@ -239,10 +239,25 @@ void main() {
         expect(find.text('Modo universal'), findsOneWidget);
         expect(find.text('Sin tramo activo'), findsOneWidget);
         expect(find.text('Detenido / Pausa'), findsOneWidget);
-        expect(find.text('Desbloquear tramos · REstelar Pro'), findsOneWidget);
+        // En plan Gratis con cupo 1/día disponible, permite iniciar su sesión gratuita
+        expect(find.text('Iniciar tramo'), findsOneWidget);
+        expect(find.textContaining('Tienes 1 uso gratis hoy'), findsOneWidget);
         expect(find.text('Autonomía · Pro'), findsOneWidget);
-        expect(find.text('Iniciar tramo'), findsNothing);
         expect(fx.locationProvider.streamStartCalls, equals(0));
+
+        // Al iniciar y finalizar la sesión gratis diaria, habilita GPS y luego bloquea hasta mañana
+        await tester.tap(find.text('Iniciar tramo'));
+        await tester.pump(const Duration(milliseconds: 50));
+        await tester.pumpAndSettle();
+        expect(fx.tripTracker.isRecording, isTrue);
+        expect(fx.locationProvider.streamStartCalls, equals(1));
+
+        await tester.tap(find.text('Finalizar tramo'));
+        await tester.pump(const Duration(milliseconds: 50));
+        await tester.pumpAndSettle();
+        expect(fx.tripTracker.isRecording, isFalse);
+        expect(find.text('Pasar a REstelar Pro'), findsOneWidget);
+        expect(find.textContaining('se renueva mañana'), findsOneWidget);
 
         // Odómetro en Cockpit es solo lectura (sin botón Editar) y navega a Motocicleta
         expect(

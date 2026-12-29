@@ -64,7 +64,9 @@ class TripperDisplayArbiter extends ChangeNotifier {
   final TripperStandbyExitCallback? _customStandbyStopper;
   final DateTime Function() _clock;
   final int criticalManeuverThresholdMeters;
+  final int roadHazardCriticalThresholdMeters;
   final Duration messageCooldown;
+  final Duration roadHazardCooldown;
   final Duration pendingAlertTtl;
 
   bool _isEnabled = false;
@@ -85,7 +87,12 @@ class TripperDisplayArbiter extends ChangeNotifier {
 
   // Anti-spam y deduplicación
   DateTime? _lastPriorityMessageShownAt;
+  DateTime? _lastRoadHazardShownAt;
   final Set<String> _shownWeatherZones = <String>{};
+
+  // Indicador temporal de radar superior (byte [7] = 0x3C) sobre navegación activa
+  DateTime? _radarIndicatorExpiresAt;
+  int? _radarIndicatorDistanceMeters;
 
   // Diagnóstico ligero en memoria
   String? _lastDecisionSummary;
@@ -97,7 +104,10 @@ class TripperDisplayArbiter extends ChangeNotifier {
     DateTime Function()? clock,
     this.criticalManeuverThresholdMeters =
         TripperAlertMappings.defaultCriticalManeuverThresholdMeters,
+    this.roadHazardCriticalThresholdMeters =
+        TripperAlertMappings.defaultRoadHazardCriticalThresholdMeters,
     this.messageCooldown = TripperAlertMappings.defaultMessageCooldown,
+    this.roadHazardCooldown = TripperAlertMappings.defaultRoadHazardCooldown,
     this.pendingAlertTtl = TripperAlertMappings.defaultPendingAlertTtl,
   }) : _bleServiceResolver =
            bleService != null
@@ -114,6 +124,59 @@ class TripperDisplayArbiter extends ChangeNotifier {
       _lastNavPacket == null ? null : Uint8List.fromList(_lastNavPacket!);
   int? get lastNavDistanceMeters => _lastNavDistanceMeters;
   String? get lastDecisionSummary => _lastDecisionSummary;
+  bool get isRadarIndicatorActive {
+    final expiresAt = _radarIndicatorExpiresAt;
+    return expiresAt != null && _clock().isBefore(expiresAt);
+  }
+
+  int? get radarIndicatorDistanceMeters =>
+      isRadarIndicatorActive ? _radarIndicatorDistanceMeters : null;
+
+  /// Activa la seta superior de radar (`0x3C` en byte `[7]`) sobre la trama de
+  /// navegación activa sin reemplazar la flecha principal ni su distancia.
+  Future<bool> activateRadarIndicator({
+    int? radarDistanceMeters,
+    Duration duration = const Duration(seconds: 12),
+  }) async {
+    try {
+      if (_isDisposed || !_isEnabled) return false;
+      final ble = _bleServiceResolver();
+      if (!ble.currentState.isReadyForNavigation) return false;
+      if (_lastNavPacket == null) {
+        _lastDecisionSummary =
+            'Radar detectado pero sin navegación activa en caché';
+        return false;
+      }
+
+      _radarIndicatorExpiresAt = _clock().add(duration);
+      _radarIndicatorDistanceMeters = radarDistanceMeters;
+
+      final radarPacket = TripperAlertMappings.withRadarIndicator(
+        _lastNavPacket!,
+        radarDistanceMeters: radarDistanceMeters,
+      );
+      _lastNavPacket = radarPacket;
+
+      if (_activeAlert != null) {
+        _lastDecisionSummary =
+            'Radar (0x3C) aplicado en caché de navegación activa';
+        _safeNotify();
+        return true;
+      }
+
+      final sent = await _sendOverlayPacket(
+        radarPacket,
+        description: 'NAV_WITH_RADAR_INDICATOR (0x3C)',
+      );
+      _lastDecisionSummary = sent
+          ? 'Radar detectado: seta superior 0x3C encendida en navegación activa'
+          : 'No se pudo transmitir indicador de radar (0x3C)';
+      _safeNotify();
+      return sent;
+    } catch (_) {
+      return false;
+    }
+  }
 
   TripperDisplayMode get currentMode {
     if (_activeAlert != null) {
@@ -190,17 +253,19 @@ class TripperDisplayArbiter extends ChangeNotifier {
         return true;
       }
 
-      final isCritical =
-          distance != null && distance < criticalManeuverThresholdMeters;
+      final activeThreshold = _activeAlert?.type == TripperAlertType.roadHazard
+          ? roadHazardCriticalThresholdMeters
+          : criticalManeuverThresholdMeters;
+      final isCritical = distance != null && distance < activeThreshold;
 
-      // PRIORIDAD 1: Maniobra crítica (< 300 m) -> cancela alerta activa y pasa directo
+      // PRIORIDAD 1: Maniobra crítica -> cancela alerta activa y pasa directo
       if (isCritical) {
         if (_activeAlert != null) {
           _cancelAlertTimerOnly();
           final cancelledType = _activeAlert!.type.name;
           _activeAlert = null;
           _lastDecisionSummary =
-              'Prioridad 1: alerta ($cancelledType) interrumpida por maniobra crítica ($distance m < $criticalManeuverThresholdMeters m)';
+              'Prioridad 1: alerta ($cancelledType) interrumpida por maniobra crítica ($distance m < $activeThreshold m)';
           _safeNotify();
         }
         return true;
@@ -242,6 +307,8 @@ class TripperDisplayArbiter extends ChangeNotifier {
       _lastNavDistanceMeters = null;
       _lastNavDescription = null;
       _pendingAlert = null;
+      _radarIndicatorExpiresAt = null;
+      _radarIndicatorDistanceMeters = null;
 
       if (fromDisconnect) {
         _cancelAlertTimerOnly();
@@ -293,6 +360,15 @@ class TripperDisplayArbiter extends ChangeNotifier {
         return false;
       }
 
+      // Regla anti-spam de accidentes/peligros en la vía (cooldown de 3 minutos)
+      if (event.type == TripperAlertType.roadHazard &&
+          _lastRoadHazardShownAt != null &&
+          now.difference(_lastRoadHazardShownAt!) < roadHazardCooldown) {
+        _lastDecisionSummary =
+            'Alerta de accidente/peligro descartada por cooldown (${roadHazardCooldown.inSeconds}s)';
+        return false;
+      }
+
       // Regla de deduplicación de clima: 1 sola vez por zona/evento
       if (event.type == TripperAlertType.severeWeather) {
         final zoneKey = (event.zoneKey?.trim().isNotEmpty ?? false)
@@ -307,18 +383,20 @@ class TripperDisplayArbiter extends ChangeNotifier {
 
       final hasActiveNav = _lastNavPacket != null;
       final navDist = _lastNavDistanceMeters;
+      final effectiveThreshold = event.type == TripperAlertType.roadHazard
+          ? roadHazardCriticalThresholdMeters
+          : criticalManeuverThresholdMeters;
 
-      // PRIORIDAD 1: Maniobra crítica (< 300 m) -> bloquea todas las alertas
-      if (hasActiveNav &&
-          navDist != null &&
-          navDist < criticalManeuverThresholdMeters) {
-        if (event.type != TripperAlertType.priorityMessage) {
+      // PRIORIDAD 1: Maniobra crítica (< 300 m, o < 150 m para accidente/peligro) -> bloquea alerta
+      if (hasActiveNav && navDist != null && navDist < effectiveThreshold) {
+        if (event.type != TripperAlertType.priorityMessage &&
+            event.type != TripperAlertType.roadHazard) {
           _pendingAlert = event;
           _lastDecisionSummary =
               'Prioridad 1: alerta ${event.type.name} retenida brevemente (maniobra crítica a $navDist m)';
         } else {
           _lastDecisionSummary =
-              'Prioridad 1: mensaje descartado por maniobra crítica ($navDist m)';
+              'Prioridad 1: alerta ${event.type.name} omitida por maniobra inminente ($navDist m < $effectiveThreshold m)';
         }
         _safeNotify();
         return false;
@@ -354,6 +432,8 @@ class TripperDisplayArbiter extends ChangeNotifier {
       _activeAlert = event;
       if (event.type == TripperAlertType.priorityMessage) {
         _lastPriorityMessageShownAt = now;
+      } else if (event.type == TripperAlertType.roadHazard) {
+        _lastRoadHazardShownAt = now;
       } else if (event.type == TripperAlertType.severeWeather) {
         final zoneKey = (event.zoneKey?.trim().isNotEmpty ?? false)
             ? event.zoneKey!.trim()
@@ -451,6 +531,9 @@ class TripperDisplayArbiter extends ChangeNotifier {
     _lastNavDistanceMeters = null;
     _lastNavDescription = null;
     _lastPriorityMessageShownAt = null;
+    _lastRoadHazardShownAt = null;
+    _radarIndicatorExpiresAt = null;
+    _radarIndicatorDistanceMeters = null;
     _shownWeatherZones.clear();
     _lastDecisionSummary = null;
     _safeNotify();
