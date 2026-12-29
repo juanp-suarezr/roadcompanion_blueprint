@@ -74,6 +74,8 @@ class FlutterBluePlusTripperService implements TripperBleService {
   String? _lastErrorStage;
   String? _lastErrorDetail;
   int? _lastDisconnectCode;
+  bool _hadConnectedSession = false;
+  bool _hasSentAppTrafficInSession = false;
 
   final List<_QueuedPacket> _packetQueue = [];
   bool _isProcessingQueue = false;
@@ -299,6 +301,7 @@ class FlutterBluePlusTripperService implements TripperBleService {
   void _setState(TripperConnectionState state) {
     _currentState = state;
     if (state.isReadyForNavigation) {
+      _hadConnectedSession = true;
       // Limpia el estado de error visible en UI cuando el enlace ya está activo
       // (el historial completo permanece intacto en _diagnosticLogs).
       _lastErrorStage = null;
@@ -717,6 +720,8 @@ class FlutterBluePlusTripperService implements TripperBleService {
   void _handleDeviceDisconnection({
     required bool wasLocal,
     DisconnectReason? reason,
+    int? overrideCode,
+    String? overrideDescription,
     String? contextPhase,
     bool hadActiveNavigation = false,
   }) {
@@ -734,9 +739,18 @@ class FlutterBluePlusTripperService implements TripperBleService {
         ? now.difference(_lastKeepAliveSentTime!).inMilliseconds
         : -1;
 
+    final effectiveCode = reason?.code ?? overrideCode;
+    final effectiveDesc = reason?.description ?? overrideDescription;
+
     _disconnectCount++;
-    if (reason?.code != null) {
-      _lastDisconnectCode = reason!.code;
+    if (effectiveCode != null) {
+      _lastDisconnectCode = effectiveCode;
+    }
+    if (effectiveCode == 8) {
+      _hadConnectedSession = true;
+    }
+    if (wasLocal) {
+      _hadConnectedSession = false;
     }
     _probeRetentionTimer?.cancel();
     _probeRetentionTimer = null;
@@ -758,8 +772,8 @@ class FlutterBluePlusTripperService implements TripperBleService {
     _currentConnectionPhase = 'desconectado';
     _setState(TripperConnectionState.disconnected);
 
-    final reasonStr = reason != null
-        ? ' [Código nativo: ${reason.code} - ${reason.description}]'
+    final reasonStr = effectiveCode != null
+        ? ' [Código nativo: $effectiveCode - ${effectiveDesc ?? "desconocido"}]'
         : '';
 
     if (wasLocal) {
@@ -791,7 +805,7 @@ class FlutterBluePlusTripperService implements TripperBleService {
         'Última trama enviada: ${_lastPacketSentHex ?? "ninguna"}',
       );
 
-      if (reason?.code == 19) {
+      if (effectiveCode == 19) {
         final elapsedActive = _connectedSince != null
             ? now.difference(_connectedSince!).inMilliseconds
             : -1;
@@ -801,10 +815,17 @@ class FlutterBluePlusTripperService implements TripperBleService {
           'Fase en que ocurrió: "${contextPhase ?? _currentState.name}" | '
           'Tiempo de conexión activa retenida: ${elapsedActive >= 0 ? "${elapsedActive}ms" : "N/A"}.',
         );
-        _log(
-          '-> Hecho comprobado: La desconexión ocurrió antes de emitir tramas de aplicación (handshake/navegación). '
-          'El socket no cayó por pérdida de señal RF (RSSI registrado previamente: favorable) ni por timeout local de Android.',
-        );
+        if (!_hasSentAppTrafficInSession) {
+          _log(
+            '-> Hecho comprobado: La desconexión ocurrió antes de emitir tramas de aplicación (handshake/navegación). '
+            'El socket no cayó por pérdida de señal RF (RSSI registrado previamente: favorable) ni por timeout local de Android.',
+          );
+        } else {
+          _log(
+            '-> Hecho comprobado: La desconexión ocurrió después de haber emitido tramas de aplicación (CMD_SET_TIME, alertas o PING_FW; '
+            'último TX hace ${msSinceLastTx >= 0 ? "${msSinceLastTx}ms" : "N/A"}, último keepalive hace ${msSinceLastKeepAlive >= 0 ? "${msSinceLastKeepAlive}ms" : "N/A"}).',
+          );
+        }
         _log(
           '-> Hipótesis técnica: El firmware del Tripper Pod cerró la sesión por decisión interna (posible requisito de vinculación OS / bonding previo en el Bluetooth del teléfono, o expiración de temporizador de enlace en frío sin tráfico).',
         );
@@ -826,6 +847,7 @@ class FlutterBluePlusTripperService implements TripperBleService {
     _isConnecting = true;
     _isCancelRequested = false;
     _lastDisconnectCode = null;
+    _hasSentAppTrafficInSession = false;
     if (retryAttempt == 0) {
       _lastErrorStage = null;
       _lastErrorDetail = null;
@@ -1569,9 +1591,15 @@ class FlutterBluePlusTripperService implements TripperBleService {
         _log(
           'HECHO OBSERVADO: El temporizador de conexión de Android expiró sin capturar paquetes publicitarios conectables del periférico objetivo.',
         );
-        _log(
-          'HECHO OBSERVADO: Nivel RSSI registrado: ${device.rssi} dBm (atenuación severa frente a -37 dBm de pruebas en proximidad directa).',
-        );
+        if (device.rssi == 0) {
+          _log(
+            'HECHO OBSERVADO: Sin lectura RSSI (reconexión directa por MAC, dispositivo posiblemente apagado o fuera de rango).',
+          );
+        } else {
+          _log(
+            'HECHO OBSERVADO: Nivel RSSI registrado: ${device.rssi} dBm (atenuación severa frente a -37 dBm de pruebas en proximidad directa).',
+          );
+        }
         _log(
           'HIPÓTESIS 1 (Atenuación RF o distancia física): A -85 dBm la relación señal/ruido se degrada drásticamente, incrementando la pérdida de paquetes (PER) cerca del umbral de sensibilidad (-90 dBm).',
         );
@@ -1603,8 +1631,23 @@ class FlutterBluePlusTripperService implements TripperBleService {
       _gattSessionEpoch++;
       _isNativeWriteInFlight = false;
       _isGattBusyOrCompromised = false;
-      _currentConnectionPhase = 'error';
-      _setState(TripperConnectionState.error);
+
+      // Si venimos de una sesión previamente conectada (ej. apagado de moto / código 8)
+      // y el reintento culmina en timeout 147, degradar a estado neutro disconnected
+      // sin dejar un banner de error rojo pegado en la UI.
+      if (isTimeout147 && _hadConnectedSession) {
+        _lastErrorStage = null;
+        _lastErrorDetail = null;
+        _lastScanError = null;
+        _currentConnectionPhase = 'fuera_de_alcance';
+        _log(
+          '[BLE-STATE] Moto apagada o Tripper fuera de alcance tras timeout 147 posterior a sesión activa -> pasando a estado neutro disconnected.',
+        );
+        _setState(TripperConnectionState.disconnected);
+      } else {
+        _currentConnectionPhase = 'error';
+        _setState(TripperConnectionState.error);
+      }
       _log('=============================================');
       _isConnecting = false;
       return false;
@@ -1701,6 +1744,10 @@ class FlutterBluePlusTripperService implements TripperBleService {
     String? correlationId,
     String? testTxId,
   }) {
+    // Registrar si en la sesión ya se emitió tráfico de aplicación distinto al handshake inicial (0x21)
+    if (bytes.isNotEmpty && bytes[0] != 0x21) {
+      _hasSentAppTrafficInSession = true;
+    }
     // Si entra una instrucción de navegación o refresco, purgar de la cola refrescos o paquetes
     // obsoletos pendientes para evitar retraso acumulativo y contrapresión.
     final isNavOrRefresh =
@@ -2704,6 +2751,32 @@ class FlutterBluePlusTripperService implements TripperBleService {
   @visibleForTesting
   void simulateAuthenticatedForTesting() {
     _setState(TripperConnectionState.authenticated);
+  }
+
+  @visibleForTesting
+  void simulateDisconnectionWithReasonForTesting({
+    int? code,
+    String description = 'test',
+    bool hadAppTraffic = false,
+    bool wasLocal = false,
+  }) {
+    _hasSentAppTrafficInSession = hadAppTraffic;
+    _handleDeviceDisconnection(
+      wasLocal: wasLocal,
+      overrideCode: code,
+      overrideDescription: description,
+      contextPhase: 'conectado',
+      hadActiveNavigation: false,
+    );
+  }
+
+  @visibleForTesting
+  void resetDisconnectSessionFlagsForTesting() {
+    _hadConnectedSession = false;
+    _hasSentAppTrafficInSession = false;
+    _lastErrorStage = null;
+    _lastErrorDetail = null;
+    _lastScanError = null;
   }
 }
 

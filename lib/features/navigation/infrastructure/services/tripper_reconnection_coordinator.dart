@@ -253,7 +253,7 @@ class TripperReconnectionCoordinator extends ChangeNotifier {
         _lastReconnectMessage = _bleService.lastErrorDetail;
       } else {
         _lastReconnectMessage =
-            'No se pudo conectar a ${device.displayName}. Verifica que la moto esté encendida y cerca.';
+            'Tripper apagado o fuera de alcance. Verifica que la moto esté encendida y cerca.';
       }
       return ok;
     } catch (_) {
@@ -407,7 +407,7 @@ class TripperReconnectionCoordinator extends ChangeNotifier {
       _isAutoReconnecting = false;
       _autoReconnectTimer = null;
       _lastReconnectMessage =
-          'No se encontró tu Tripper tras ${_backoffDelays.length} intentos. Reconecta manualmente cuando la moto esté encendida.';
+          'Tripper apagado o fuera de alcance tras ${_backoffDelays.length} intentos. Reconecta cuando la moto esté encendida.';
       _safeNotifyListeners();
       return;
     }
@@ -497,7 +497,7 @@ class TripperReconnectionCoordinator extends ChangeNotifier {
       _isAutoReconnecting = false;
       _autoReconnectExhausted = true;
       _lastReconnectMessage =
-          'Tripper fuera de alcance tras ${_backoffDelays.length} intentos. Usa "Reconectar a mi Tripper" cuando la moto esté encendida.';
+          'Tripper apagado o fuera de alcance tras ${_backoffDelays.length} intentos. Usa "Reconectar a mi Tripper" cuando la moto esté encendida.';
       _safeNotifyListeners();
     }
   }

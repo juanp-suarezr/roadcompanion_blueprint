@@ -1014,7 +1014,7 @@ class _MotorcycleScreenState extends State<MotorcycleScreen> {
             style: TextStyle(color: _c.textPrimary),
             decoration: _inputDecoration(
               'Apodo / Nombre de la moto',
-              hint: 'Ej. StormBlue',
+              hint: 'Ej. Mi moto',
             ),
           ),
           const SizedBox(height: 10),

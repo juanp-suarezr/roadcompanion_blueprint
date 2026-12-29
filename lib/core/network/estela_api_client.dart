@@ -663,6 +663,7 @@ class EstelaApiClient {
   final bool _ownsClient;
   final String baseUrl;
   final Duration timeout;
+  final Duration syncPushTimeout;
 
   String? _lastErrorDetail;
   int? _lastHttpStatusCode;
@@ -674,9 +675,15 @@ class EstelaApiClient {
     http.Client? httpClient,
     String? baseUrl,
     this.timeout = ApiConfig.defaultTimeout,
+    Duration? syncPushTimeout,
   }) : _httpClient = httpClient ?? http.Client(),
        _ownsClient = httpClient == null,
-       baseUrl = (baseUrl ?? ApiConfig.baseUrl).trim();
+       baseUrl = (baseUrl ?? ApiConfig.baseUrl).trim(),
+       syncPushTimeout =
+           syncPushTimeout ??
+           (timeout == ApiConfig.defaultTimeout
+               ? ApiConfig.syncPushTimeout
+               : timeout);
 
   String get hostDisplayName => ApiConfig.hostFromUrl(baseUrl);
 
@@ -810,6 +817,7 @@ class EstelaApiClient {
       '/api/sync/push',
       payload,
       bearerToken: bearerToken,
+      requestTimeout: syncPushTimeout,
     );
     if (json == null) return null;
     try {
@@ -1006,6 +1014,7 @@ class EstelaApiClient {
     String path,
     Map<String, dynamic> body, {
     String? bearerToken,
+    Duration? requestTimeout,
   }) async {
     final endpoint = 'POST $path';
     _lastEndpoint = endpoint;
@@ -1020,7 +1029,7 @@ class EstelaApiClient {
             ),
             body: jsonEncode(body),
           )
-          .timeout(timeout);
+          .timeout(requestTimeout ?? timeout);
       return _decodeSuccessBody(response, endpoint: endpoint);
     } catch (e) {
       _recordError('$endpoint -> ${e.runtimeType}: ${_compactSnippet(e.toString())}');

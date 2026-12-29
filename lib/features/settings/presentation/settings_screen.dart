@@ -881,7 +881,7 @@ class _SettingsScreenState extends State<SettingsScreen>
                       controller: _customNameController,
                       decoration: const InputDecoration(
                         labelText: 'Nombre / Apodo de la moto',
-                        hintText: 'Ej. StormBlue',
+                        hintText: 'Ej. Mi moto',
                         prefixIcon: Icon(Icons.badge_outlined),
                       ),
                     ),

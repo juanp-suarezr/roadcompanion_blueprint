@@ -91,7 +91,7 @@ class AppSettingsService {
   }
 
   /// Carga el nombre personalizado de la motocicleta (claves legadas).
-  String loadMotorcycleCustomName({String fallback = 'StormBlue'}) {
+  String loadMotorcycleCustomName({String fallback = 'Mi moto'}) {
     return _prefs?.getString(_keyMotorcycleCustomName) ?? fallback;
   }
 

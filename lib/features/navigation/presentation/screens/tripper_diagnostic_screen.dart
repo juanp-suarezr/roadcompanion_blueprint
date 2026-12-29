@@ -163,7 +163,8 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
       if (mounted) {
         setState(() {
           _connectionState = state;
-          if (state.isReadyForNavigation) {
+          if (state.isReadyForNavigation ||
+              state == TripperConnectionState.disconnected) {
             _scanError = null;
           }
         });
@@ -625,7 +626,10 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
   }
 
   bool _hasCode147Error() {
-    if (_connectionState.isReadyForNavigation) return false;
+    if (_connectionState.isReadyForNavigation ||
+        _connectionState == TripperConnectionState.disconnected) {
+      return false;
+    }
     final detail = widget.bleService.lastErrorDetail ?? '';
     final scanErr = _scanError ?? '';
     final stage = widget.bleService.lastErrorStage ?? '';
@@ -633,9 +637,11 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
         detail.contains('GATT_CONNECTION_TIMEOUT') ||
         scanErr.contains('147') ||
         stage.contains('147') ||
-        _logs.any(
-          (l) => l.contains('147') || l.contains('GATT_CONNECTION_TIMEOUT'),
-        );
+        (_connectionState == TripperConnectionState.error &&
+            _logs.any(
+              (l) =>
+                  l.contains('147') || l.contains('GATT_CONNECTION_TIMEOUT'),
+            ));
   }
 
   Future<void> _showPinDialog() async {

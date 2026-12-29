@@ -29,6 +29,10 @@ class ApiConfig {
 
   static const Duration defaultTimeout = Duration(seconds: 9);
 
+  /// Timeout ampliado para subida de lotes de sincronización (`POST /api/sync/push`)
+  /// en zonas de carretera con señal móvil intermitente.
+  static const Duration syncPushTimeout = Duration(seconds: 18);
+
   /// Nombre de host legible para etiquetas de estado (ej. `restelar.glbmultienvios.com`).
   static String get displayHost => hostFromUrl(baseUrl);
 
