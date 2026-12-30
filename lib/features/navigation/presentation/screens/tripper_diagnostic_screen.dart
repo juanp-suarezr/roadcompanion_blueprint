@@ -10,6 +10,9 @@ import 'package:permission_handler/permission_handler.dart';
 import '../../../../app/state/app_settings_state.dart';
 import '../../../../app/theme/app_colors.dart';
 import '../../../../app/theme/app_adaptive_colors.dart';
+import '../../../../core/network/auth_service.dart';
+import '../../../../core/services/app_diagnostic_report_service.dart';
+import '../../../../core/services/persistent_diagnostic_log_store.dart';
 import '../../../bridge/infrastructure/services/bridge_native_channel.dart';
 import '../../../fuel_tracker/domain/services/trip_distance_tracker.dart';
 import '../../domain/entities/tripper_connection_state.dart';
@@ -27,6 +30,7 @@ import '../../infrastructure/services/flutter_blue_plus_tripper_service.dart';
 import '../../infrastructure/services/navigation_instruction_bridge.dart';
 import '../../infrastructure/services/tripper_reconnection_coordinator.dart';
 import '../state/gpx_route_tracker.dart';
+import '../widgets/admin_tripper_signage_test_panel.dart';
 import '../widgets/background_tracking_info_dialog.dart';
 import '../widgets/navigation_simulation_panel.dart';
 import '../widgets/tripper_connected_badge.dart';
@@ -42,6 +46,7 @@ class TripperDiagnosticScreen extends StatefulWidget {
   final NavigationSimulatorService? simulatorService;
   final PairedDeviceRepository? pairedDeviceRepository;
   final TripperReconnectionCoordinator? reconnectionCoordinator;
+  final AuthService? authService;
   final bool autoCheckHardware;
   final bool? developerModeOverride;
 
@@ -54,6 +59,7 @@ class TripperDiagnosticScreen extends StatefulWidget {
     this.simulatorService,
     this.pairedDeviceRepository,
     this.reconnectionCoordinator,
+    this.authService,
     this.autoCheckHardware = true,
     this.developerModeOverride,
   });
@@ -96,6 +102,7 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
   // Coordinador de dispositivos emparejados y reconexión rápida
   late final TripperReconnectionCoordinator _reconnectionCoordinator;
   bool _ownsReconnectionCoordinator = false;
+  late final AuthService _authService;
 
   // Estado de voz
   bool _isTestingVoice = false;
@@ -154,6 +161,9 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
     }
     _reconnectionCoordinator.addListener(_onReconnectionCoordinatorChanged);
     unawaited(_reconnectionCoordinator.initialize());
+
+    _authService = widget.authService ?? AuthService.instance;
+    _authService.addListener(_onAuthChanged);
 
     _bridgeSub = _bridge.events.listen((_) {
       if (mounted) setState(() {});
@@ -220,6 +230,10 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
     if (mounted) setState(() {});
   }
 
+  void _onAuthChanged() {
+    if (mounted) setState(() {});
+  }
+
   Future<void> _refreshBluetoothAvailabilityOnly() async {
     try {
       final btAvail = await widget.bleService.isBluetoothAvailable().timeout(
@@ -267,6 +281,7 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
       _simulator.dispose();
     }
     _reconnectionCoordinator.removeListener(_onReconnectionCoordinatorChanged);
+    _authService.removeListener(_onAuthChanged);
     if (_ownsReconnectionCoordinator) {
       _reconnectionCoordinator.dispose();
     }
@@ -557,6 +572,16 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
         ..writeln(navLogs);
     }
 
+    if (navLogs.isEmpty || _logs.length <= 2) {
+      final persistedSection = await PersistentDiagnosticLogStore.instance
+          .formatPersistedSection(now: now);
+      if (persistedSection.isNotEmpty) {
+        buffer
+          ..writeln('')
+          ..writeln(persistedSection);
+      }
+    }
+
     final reportText = buffer.toString();
     try {
       await Clipboard.setData(ClipboardData(text: reportText));
@@ -593,6 +618,23 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
         ),
         backgroundColor: AppColors.surfaceAccent,
         duration: const Duration(seconds: 4),
+      ),
+    );
+  }
+
+  Future<void> _clearAllDiagnosticLogs() async {
+    await AppDiagnosticReportService.clearAllDiagnosticHistory(
+      bleService: widget.bleService,
+    );
+    if (!mounted) return;
+    setState(() {
+      _logs = List.from(widget.bleService.diagnosticLogs);
+    });
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Logs de diagnóstico borrados (memoria y disco).'),
+        backgroundColor: AppColors.surfaceAccent,
+        duration: Duration(seconds: 2),
       ),
     );
   }
@@ -1529,6 +1571,12 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
     final isDevMode =
         widget.developerModeOverride ??
         (settings?.developerModeEnabled ?? (settings == null));
+    final String? currentUserEmail = _authService.isSignedIn
+        ? _authService.session?.email
+        : null;
+    final bool isAdminTester =
+        currentUserEmail?.trim().toLowerCase() ==
+        AdminTripperSignageTestPanel.allowedAdminEmail;
 
     return Scaffold(
       backgroundColor: _c.pageBg,
@@ -1604,6 +1652,13 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
             _buildBleSection(isDevMode: isDevMode),
             const SizedBox(height: 14),
             _buildDiagnosticReportExportCard(),
+            if (isAdminTester) ...[
+              const SizedBox(height: 14),
+              AdminTripperSignageTestPanel(
+                currentUserEmail: currentUserEmail,
+                bleService: widget.bleService,
+              ),
+            ],
             if (isDevMode) ...[
               const SizedBox(height: 14),
               _buildManualTestingSection(),
@@ -1691,6 +1746,28 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
                 style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold),
               ),
               onPressed: _exportDiagnosticReport,
+            ),
+          ),
+          const SizedBox(height: 6),
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton.icon(
+              key: const Key('clear_diagnostic_logs_button'),
+              style: TextButton.styleFrom(
+                foregroundColor: _c.textSecondary,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 6,
+                ),
+                minimumSize: const Size(0, 32),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+              icon: const Icon(Icons.delete_sweep_outlined, size: 16),
+              label: const Text(
+                'Limpiar logs',
+                style: TextStyle(fontSize: 12),
+              ),
+              onPressed: _clearAllDiagnosticLogs,
             ),
           ),
         ],
@@ -3465,7 +3542,7 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
                     fontSize: 11,
                   ),
                 ),
-                onPressed: () => widget.bleService.clearDiagnosticLogs(),
+                onPressed: _clearAllDiagnosticLogs,
               ),
             ],
           ),

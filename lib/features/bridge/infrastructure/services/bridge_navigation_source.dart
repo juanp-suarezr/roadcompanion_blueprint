@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/foundation.dart';
+import '../../../../core/services/persistent_diagnostic_log_store.dart';
 import '../../../../domain/entities/maneuver_type.dart';
 import '../../../navigation/domain/services/auto_navigation_source_arbiter.dart';
 import '../../../navigation/domain/services/navigation_diagnostic_logger.dart';
@@ -37,6 +38,10 @@ class BridgeNavigationSource {
       StreamController<BridgeNavigationInstruction>.broadcast();
   final StreamController<BridgeNotificationEvent> _rawEventsController =
       StreamController<BridgeNotificationEvent>.broadcast();
+  final StreamController<BridgeSourceType> _sessionDetectedController =
+      StreamController<BridgeSourceType>.broadcast();
+  final StreamController<void> _sessionResetController =
+      StreamController<void>.broadcast();
 
   BridgeNotificationEvent? _lastRawEvent;
   BridgeNavigationInstruction? _lastInstruction;
@@ -44,6 +49,8 @@ class BridgeNavigationSource {
   BridgeSourceType? _allowedSource;
   bool _externalEnabled;
   bool _hasNoRecentUpdates = false;
+  bool _sessionHandshakeEmitted = false;
+  bool _realManeuverSeenInSession = false;
 
   BridgeNavigationSource({
     BridgeNativeChannel? nativeChannel,
@@ -77,6 +84,17 @@ class BridgeNavigationSource {
   /// Flujo continuo de instrucciones parseadas y normalizadas.
   Stream<BridgeNavigationInstruction> get instructions =>
       _instructionController.stream;
+
+  /// Emite una sola vez por sesión de navegación cuando Maps o Waze se detectan
+  /// activos antes de recibir el primer giro real (para disparar handshake visual).
+  Stream<BridgeSourceType> get navigationSessionDetected =>
+      _sessionDetectedController.stream;
+
+  /// Emite cuando la sesión externa se detiene o se elimina (`isRemoved=true`).
+  Stream<void> get navigationSessionReset => _sessionResetController.stream;
+
+  /// Indica si ya se emitió la detección de sesión activa para la ruta vigente.
+  bool get hasEmittedSessionDetection => _sessionHandshakeEmitted;
 
   /// Última instrucción procesada y retenida en memoria.
   BridgeNavigationInstruction? get lastInstruction => _lastInstruction;
@@ -155,6 +173,11 @@ class BridgeNavigationSource {
   void clearActiveInstruction() {
     _stalenessTimer?.cancel();
     _hasNoRecentUpdates = false;
+    _sessionHandshakeEmitted = false;
+    _realManeuverSeenInSession = false;
+    if (!_sessionResetController.isClosed) {
+      _sessionResetController.add(null);
+    }
     _lastInstruction = null;
     _lastEventTimestamp = null;
     _arbiter.reset();
@@ -186,6 +209,8 @@ class BridgeNavigationSource {
   void stop() {
     _stalenessTimer?.cancel();
     _hasNoRecentUpdates = false;
+    _sessionHandshakeEmitted = false;
+    _realManeuverSeenInSession = false;
     _subscription?.cancel();
     _subscription = null;
   }
@@ -194,6 +219,8 @@ class BridgeNavigationSource {
     stop();
     _instructionController.close();
     _rawEventsController.close();
+    _sessionDetectedController.close();
+    _sessionResetController.close();
   }
 
   /// Procesa un evento directamente (útil para pruebas deterministas y canal nativo).
@@ -312,8 +339,19 @@ class BridgeNavigationSource {
           isRemoved: true,
         );
         if (arbiterResult.shouldStopBleNavigation) {
+          PersistentDiagnosticLogStore.instance.recordBridgeEvent(
+            packageName: srcLabel,
+            title: event.title,
+            text: event.text,
+            status: 'ignored',
+            tripperDisposition: 'removed',
+            detail: arbiterResult.reason,
+            timestamp: event.timestamp,
+          );
           _stalenessTimer?.cancel();
           _hasNoRecentUpdates = false;
+          _sessionHandshakeEmitted = false;
+          _realManeuverSeenInSession = false;
           final stale = arbiterResult.instruction ??
               _lastInstruction?.asStale(
                 discardReason: arbiterResult.reason,
@@ -322,6 +360,13 @@ class BridgeNavigationSource {
           _lastEventTimestamp = event.timestamp;
           if (!_instructionController.isClosed && stale != null) {
             _instructionController.add(stale);
+          }
+        } else if (_sessionHandshakeEmitted && !_realManeuverSeenInSession) {
+          // Si solo se había enviado handshake (sin giro real) y se cerró la notificación,
+          // resetear la bandera para la próxima sesión de navegación.
+          _sessionHandshakeEmitted = false;
+          if (!_sessionResetController.isClosed) {
+            _sessionResetController.add(null);
           }
         }
         return;
@@ -346,6 +391,11 @@ class BridgeNavigationSource {
 
       _stalenessTimer?.cancel();
       _hasNoRecentUpdates = false;
+      _sessionHandshakeEmitted = false;
+      _realManeuverSeenInSession = false;
+      if (!_sessionResetController.isClosed) {
+        _sessionResetController.add(null);
+      }
       if (_lastInstruction == null) {
         NavigationDiagnosticLogger.logCorrelatedEvent(
           step: CorrelatedBridgeTraceStep.instructionRejected,
@@ -417,40 +467,55 @@ class BridgeNavigationSource {
       );
     }
 
-    // 4. Parsear usando el perfil específico de Waze o Google Maps
+    // 4. Enriquecer textos desde bigText / titleBig / tickerText cuando title/text
+    // solo traigan el nombre genérico de la app (ej. Waze: title="Waze" | text="Waze")
+    final effectiveTexts = _extractEffectiveFields(event);
+
+    // Parsear usando el perfil específico de Waze o Google Maps
     final instruction = switch (event.source) {
       BridgeSourceType.waze => _parser.parseWaze(
-        rawTitle: event.title,
-        rawText: event.text,
-        rawSubText: event.subText,
+        rawTitle: effectiveTexts.title,
+        rawText: effectiveTexts.text,
+        rawSubText: effectiveTexts.subText,
         receivedAt: event.timestamp,
         availableExtras: event.availableExtras,
-        remoteViewsTexts: event.remoteViewsTexts,
+        remoteViewsTexts: effectiveTexts.extraTexts,
         notificationKey: event.notificationKey,
         notificationCategory: event.notificationCategory,
       ),
       BridgeSourceType.googleMaps => _parser.parseGoogleMaps(
-        rawTitle: event.title,
-        rawText: event.text,
-        rawSubText: event.subText,
+        rawTitle: effectiveTexts.title,
+        rawText: effectiveTexts.text,
+        rawSubText: effectiveTexts.subText,
         receivedAt: event.timestamp,
         availableExtras: event.availableExtras,
-        remoteViewsTexts: event.remoteViewsTexts,
+        remoteViewsTexts: effectiveTexts.extraTexts,
         notificationKey: event.notificationKey,
         notificationCategory: event.notificationCategory,
       ),
       _ => _parser.parse(
-        rawTitle: event.title,
-        rawText: event.text,
-        rawSubText: event.subText,
+        rawTitle: effectiveTexts.title,
+        rawText: effectiveTexts.text,
+        rawSubText: effectiveTexts.subText,
         source: event.source,
         receivedAt: event.timestamp,
         availableExtras: event.availableExtras,
-        remoteViewsTexts: event.remoteViewsTexts,
+        remoteViewsTexts: effectiveTexts.extraTexts,
         notificationKey: event.notificationKey,
         notificationCategory: event.notificationCategory,
       ),
     };
+
+    if (instruction.isCompatibleWithTripper) {
+      _realManeuverSeenInSession = true;
+    } else if (!_realManeuverSeenInSession &&
+        !_sessionHandshakeEmitted &&
+        _shouldEmitSessionHandshake(event, instruction)) {
+      _sessionHandshakeEmitted = true;
+      if (!_sessionDetectedController.isClosed) {
+        _sessionDetectedController.add(event.source);
+      }
+    }
 
     NavigationDiagnosticLogger.logCorrelatedEvent(
       step: CorrelatedBridgeTraceStep.externalInstructionParsed,
@@ -487,6 +552,17 @@ class BridgeNavigationSource {
       }
 
       if (arbiterResult.shouldTransmitToBle) {
+        final acceptedInst = arbiterResult.instruction!;
+        PersistentDiagnosticLogStore.instance.recordBridgeEvent(
+          packageName: srcLabel,
+          title: effectiveTexts.title ?? event.title,
+          text: effectiveTexts.text ?? event.text,
+          status: 'parsed',
+          tripperDisposition: 'sent',
+          detail:
+              '${acceptedInst.maneuverType.name} ${acceptedInst.distanceMeters ?? 0}m',
+          timestamp: event.timestamp,
+        );
         NavigationDiagnosticLogger.logCorrelatedEvent(
           step: CorrelatedBridgeTraceStep.sourceArbiterSelected,
           eventId: eventId,
@@ -523,14 +599,34 @@ class BridgeNavigationSource {
         return;
       }
 
-      // Descarte por árbitro AUTO
+      // Descarte por árbitro AUTO (incluir extras no vacías para diagnóstico rápido)
+      PersistentDiagnosticLogStore.instance.recordBridgeEvent(
+        packageName: srcLabel,
+        title: effectiveTexts.title ?? event.title,
+        text: effectiveTexts.text ?? event.text,
+        status: instruction.status == BridgeInstructionStatus.unrecognized
+            ? 'unrecognized'
+            : 'ignored',
+        tripperDisposition: 'rejected',
+        availableExtras: event.availableExtras,
+        detail: arbiterResult.reason,
+        timestamp: event.timestamp,
+      );
       NavigationDiagnosticLogger.logCorrelatedEvent(
         step: CorrelatedBridgeTraceStep.navPacketRejected,
         eventId: eventId,
         source: srcLabel,
-        availableContent: 'raw="${instruction.rawText}"',
+        availableContent:
+            'raw="${instruction.rawText}", extras=${event.availableExtras}',
         result: 'arbiter_action_${arbiterResult.action.name}',
         rejectionReason: arbiterResult.reason,
+        timestamp: event.timestamp,
+      );
+      NavigationDiagnosticLogger.logPipeline(
+        stage: DiagnosticPipelineStage.l2ParsedEvent,
+        source: instruction.source.displayName,
+        summary:
+            'DESCARTADO [AUTO_SIN_MANIOBRA]: extras=${event.availableExtras} | raw="${instruction.rawText}" | status=${instruction.status.name} | razón=${arbiterResult.reason}',
         timestamp: event.timestamp,
       );
 
@@ -544,6 +640,16 @@ class BridgeNavigationSource {
         _lastInstruction != null &&
         _lastInstruction!.isCompatibleWithTripper &&
         !_lastInstruction!.isStale) {
+      PersistentDiagnosticLogStore.instance.recordBridgeEvent(
+        packageName: srcLabel,
+        title: effectiveTexts.title ?? event.title,
+        text: effectiveTexts.text ?? event.text,
+        status: 'ignored',
+        tripperDisposition: 'rejected',
+        availableExtras: event.availableExtras,
+        detail: 'banner_preserves_active_maneuver',
+        timestamp: instruction.receivedAt,
+      );
       NavigationDiagnosticLogger.logCorrelatedEvent(
         step: CorrelatedBridgeTraceStep.instructionRejected,
         eventId: eventId,
@@ -565,6 +671,16 @@ class BridgeNavigationSource {
     }
 
     if (instruction.isCompatibleWithTripper) {
+      PersistentDiagnosticLogStore.instance.recordBridgeEvent(
+        packageName: srcLabel,
+        title: effectiveTexts.title ?? event.title,
+        text: effectiveTexts.text ?? event.text,
+        status: 'parsed',
+        tripperDisposition: 'sent',
+        detail:
+            '${instruction.maneuverType.name} ${instruction.distanceMeters ?? 0}m',
+        timestamp: instruction.receivedAt,
+      );
       NavigationDiagnosticLogger.logCorrelatedEvent(
         step: CorrelatedBridgeTraceStep.sourceArbiterSelected,
         eventId: eventId,
@@ -583,11 +699,24 @@ class BridgeNavigationSource {
         timestamp: instruction.receivedAt,
       );
     } else {
+      PersistentDiagnosticLogStore.instance.recordBridgeEvent(
+        packageName: srcLabel,
+        title: effectiveTexts.title ?? event.title,
+        text: effectiveTexts.text ?? event.text,
+        status: instruction.status == BridgeInstructionStatus.unrecognized
+            ? 'unrecognized'
+            : 'ignored',
+        tripperDisposition: 'rejected',
+        availableExtras: event.availableExtras,
+        detail: instruction.discardReason ?? 'sin_maniobra_valida',
+        timestamp: instruction.receivedAt,
+      );
       NavigationDiagnosticLogger.logCorrelatedEvent(
         step: CorrelatedBridgeTraceStep.navPacketRejected,
         eventId: eventId,
         source: srcLabel,
-        availableContent: 'raw="${instruction.rawText}"',
+        availableContent:
+            'raw="${instruction.rawText}", extras=${event.availableExtras}',
         result: instruction.status.name,
         rejectionReason:
             instruction.discardReason ?? 'Sin maniobra giro a giro válida',
@@ -597,7 +726,8 @@ class BridgeNavigationSource {
         step: CorrelatedBridgeTraceStep.instructionRejected,
         eventId: eventId,
         source: srcLabel,
-        availableContent: 'raw="${instruction.rawText}"',
+        availableContent:
+            'raw="${instruction.rawText}", extras=${event.availableExtras}',
         result: instruction.status.name,
         rejectionReason:
             instruction.discardReason ?? 'Sin maniobra giro a giro válida',
@@ -622,10 +752,10 @@ class BridgeNavigationSource {
       stage: DiagnosticPipelineStage.l2ParsedEvent,
       source: instruction.source.displayName,
       summary: instruction.isAppRunningNotification
-          ? 'CLASIFICADO [APP_ACTIVA_SIN_MANIOBRA]: "${instruction.rawText}"'
+          ? 'CLASIFICADO [APP_ACTIVA_SIN_MANIOBRA]: "${instruction.rawText}" | extras=${event.availableExtras}'
           : (instruction.isCompatibleWithTripper
                 ? 'CLASIFICADO [MANIOBRA_VALIDA]: maneuver=${instruction.maneuverType.name} | dist=${instruction.distanceMeters}m | via="${instruction.destinationStreet ?? ""}"'
-                : 'DESCARTADO [SIN_MANIOBRA_VALIDA]: status=${instruction.status.name} | razón=${instruction.discardReason ?? "incompleta"} | raw="${instruction.rawText}"'),
+                : 'DESCARTADO [SIN_MANIOBRA_VALIDA]: extras=${event.availableExtras} | raw="${instruction.rawText}" | status=${instruction.status.name} | razón=${instruction.discardReason ?? "incompleta"}'),
       timestamp: instruction.receivedAt,
     );
 
@@ -662,5 +792,120 @@ class BridgeNavigationSource {
         );
       }
     });
+  }
+
+  static bool _isAppNameOnly(String? value) {
+    if (value == null) return false;
+    final clean = value.trim().toLowerCase();
+    return clean == 'waze' ||
+        clean == 'google maps' ||
+        clean == 'maps' ||
+        clean == 'com.waze' ||
+        clean == 'com.google.android.apps.maps';
+  }
+
+  /// Determina si la notificación sin maniobra todavía representa una sesión
+  /// activa de navegación (Google Maps o Waze) apta para el handshake visual `0x45`,
+  /// excluyendo banners pasivos de segundo plano («En ejecución. Toca para abrir.»).
+  bool _shouldEmitSessionHandshake(
+    BridgeNotificationEvent event,
+    BridgeNavigationInstruction instruction,
+  ) {
+    if (event.source != BridgeSourceType.googleMaps &&
+        event.source != BridgeSourceType.waze) {
+      return false;
+    }
+    if (event.isEmptyText) return false;
+    if (event.notificationCategory?.toLowerCase() == 'navigation') {
+      return true;
+    }
+    if (instruction.isAppRunningNotification) {
+      final lower = instruction.rawText.toLowerCase();
+      final isPassiveBackgroundBanner =
+          lower.contains('en ejecución') ||
+          lower.contains('en ejecucion') ||
+          lower.contains('toca para abrir') ||
+          lower.contains('toque para abrir') ||
+          lower.contains('tap to open') ||
+          lower.contains('touch to open') ||
+          lower.contains('running.') ||
+          lower.contains('running in background') ||
+          lower.contains('volver a waze') ||
+          lower.contains('return to waze');
+      if (isPassiveBackgroundBanner) {
+        return false;
+      }
+      // Si es una notificación ongoing en primer plano (ej. Waze activo sin giro aún), sí emitir handshake.
+      return event.isOngoing;
+    }
+    return true;
+  }
+
+  /// Combina los campos alternativos (`bigText`, `titleBig`, `tickerText`, `remoteViewsTexts`)
+  /// cuando `title`/`text` solo contienen el nombre de la app (caso frecuente en Waze).
+  ({
+    String? title,
+    String? text,
+    String? subText,
+    List<String> extraTexts,
+  })
+  _extractEffectiveFields(BridgeNotificationEvent event) {
+    String? title = event.title;
+    String? text = event.text;
+    final String? subText = event.subText;
+
+    final extrasList = <String>[...event.remoteViewsTexts];
+
+    void addIfUseful(String? candidate) {
+      final clean = candidate?.trim();
+      if (clean == null || clean.isEmpty || _isAppNameOnly(clean)) return;
+      if (!extrasList.contains(clean)) {
+        extrasList.add(clean);
+      }
+    }
+
+    addIfUseful(event.titleBig);
+    addIfUseful(event.bigText);
+    addIfUseful(event.tickerText);
+
+    if (title == null || title.trim().isEmpty || _isAppNameOnly(title)) {
+      if (event.titleBig != null &&
+          event.titleBig!.trim().isNotEmpty &&
+          !_isAppNameOnly(event.titleBig)) {
+        title = event.titleBig!.trim();
+      } else if (extrasList.isNotEmpty) {
+        title = extrasList.first;
+      }
+    }
+
+    if (text == null || text.trim().isEmpty || _isAppNameOnly(text)) {
+      if (event.bigText != null &&
+          event.bigText!.trim().isNotEmpty &&
+          !_isAppNameOnly(event.bigText)) {
+        text = event.bigText!.trim();
+      } else if (event.tickerText != null &&
+          event.tickerText!.trim().isNotEmpty &&
+          !_isAppNameOnly(event.tickerText)) {
+        text = event.tickerText!.trim();
+      } else if (event.titleBig != null &&
+          event.titleBig!.trim().isNotEmpty &&
+          !_isAppNameOnly(event.titleBig) &&
+          event.titleBig!.trim() != title?.trim()) {
+        text = event.titleBig!.trim();
+      } else if (extrasList.isNotEmpty) {
+        final fallback = extrasList.firstWhere(
+          (t) => t != title?.trim(),
+          orElse: () => extrasList.first,
+        );
+        text = fallback;
+      }
+    }
+
+    return (
+      title: title,
+      text: text,
+      subText: subText,
+      extraTexts: List<String>.unmodifiable(extrasList),
+    );
   }
 }

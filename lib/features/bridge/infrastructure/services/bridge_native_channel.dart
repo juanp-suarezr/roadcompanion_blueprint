@@ -10,9 +10,11 @@ enum BridgePermissionStatus { unknown, granted, denied }
 class BridgeNotificationEvent {
   final BridgeSourceType source;
   final String? title;
+  final String? titleBig;
   final String? text;
   final String? subText;
   final String? bigText;
+  final String? tickerText;
   final int? notificationId;
   final String? notificationKey;
   final String? notificationCategory;
@@ -27,9 +29,11 @@ class BridgeNotificationEvent {
     required this.source,
     required this.timestamp,
     this.title,
+    this.titleBig,
     this.text,
     this.subText,
     this.bigText,
+    this.tickerText,
     this.notificationId,
     this.notificationKey,
     this.notificationCategory,
@@ -73,23 +77,30 @@ class BridgeNotificationEvent {
     final notificationId = rawNotifId is num ? rawNotifId.toInt() : null;
 
     final title = map['title'] as String?;
+    final titleBig = map['titleBig'] as String?;
     final text = map['text'] as String?;
     final subText = map['subText'] as String?;
     final bigText = map['bigText'] as String?;
+    final tickerText = map['tickerText'] as String?;
     final explicitEmpty = map['isEmptyText'] as bool?;
     final isEmptyText =
         explicitEmpty ??
         ((title == null || title.trim().isEmpty) &&
+            (titleBig == null || titleBig.trim().isEmpty) &&
             (text == null || text.trim().isEmpty) &&
             (subText == null || subText.trim().isEmpty) &&
+            (bigText == null || bigText.trim().isEmpty) &&
+            (tickerText == null || tickerText.trim().isEmpty) &&
             remoteViewsTexts.isEmpty);
 
     return BridgeNotificationEvent(
       source: source,
       title: title,
+      titleBig: titleBig,
       text: text,
       subText: subText,
       bigText: bigText,
+      tickerText: tickerText,
       notificationId: notificationId,
       notificationKey: map['notificationKey'] as String?,
       notificationCategory: map['notificationCategory'] as String?,

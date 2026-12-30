@@ -160,6 +160,15 @@ class NavigationNotificationListenerService : NotificationListenerService() {
             "mute"
         )
 
+        private fun isAppNameOnly(text: String?): Boolean {
+            if (text.isNullOrBlank()) return false
+            val normalized = text.trim().lowercase()
+            return normalized == "waze" ||
+                normalized == "google maps" ||
+                normalized == "maps" ||
+                ALLOWED_PACKAGES.contains(normalized)
+        }
+
         private fun isIrrelevantRemoteViewLabel(text: String?): Boolean {
             if (text.isNullOrBlank()) return true
             val normalized = text.trim().lowercase()
@@ -242,9 +251,15 @@ class NavigationNotificationListenerService : NotificationListenerService() {
             return
         }
 
-        // 3. Extracción exhaustiva de campos de texto (extras estándar, textLines, ticker, custom extras y RemoteViews)
-        val rawTitleOrig = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()
-            ?: extras.getCharSequence(Notification.EXTRA_TITLE_BIG)?.toString()
+        // 3. Extracción exhaustiva de campos de texto (extras estándar, titleBig, textLines, ticker, custom extras y RemoteViews)
+        val rawTitleExtra = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()
+        val titleBig = extras.getCharSequence(Notification.EXTRA_TITLE_BIG)?.toString()
+        val rawTitleOrig = when {
+            !rawTitleExtra.isNullOrBlank() && !isAppNameOnly(rawTitleExtra) -> rawTitleExtra
+            !titleBig.isNullOrBlank() && !isAppNameOnly(titleBig) -> titleBig
+            !rawTitleExtra.isNullOrBlank() -> rawTitleExtra
+            else -> titleBig
+        }
         var title = rawTitleOrig
         val rawText = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()
         val bigText = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()
@@ -260,9 +275,10 @@ class NavigationNotificationListenerService : NotificationListenerService() {
             ?.filter { it.isNotEmpty() }
             ?.joinToString(" — ")
 
-        // Inventario seguro de claves presentes en Notification.extras (sin datos personales)
+        // Inventario seguro de claves no vacías presentes en Notification.extras (sin datos personales)
         val presentExtras = mutableListOf<String>()
-        if (!rawTitleOrig.isNullOrBlank()) presentExtras.add(Notification.EXTRA_TITLE)
+        if (!rawTitleExtra.isNullOrBlank()) presentExtras.add(Notification.EXTRA_TITLE)
+        if (!titleBig.isNullOrBlank()) presentExtras.add(Notification.EXTRA_TITLE_BIG)
         if (!rawText.isNullOrBlank()) presentExtras.add(Notification.EXTRA_TEXT)
         if (!bigText.isNullOrBlank()) presentExtras.add(Notification.EXTRA_BIG_TEXT)
         if (!subText.isNullOrBlank()) presentExtras.add(Notification.EXTRA_SUB_TEXT)
@@ -272,7 +288,7 @@ class NavigationNotificationListenerService : NotificationListenerService() {
         if (!joinedLines.isNullOrBlank()) presentExtras.add(Notification.EXTRA_TEXT_LINES)
         if (!tickerText.isNullOrBlank()) presentExtras.add("tickerText")
 
-        // Inspeccionar cualquier otra clave CharSequence/String presente en Notification.extras
+        // Inspeccionar cualquier otra clave no vacía presente en Notification.extras
         val customExtraTexts = mutableListOf<String>()
         val standardKeys = setOf(
             Notification.EXTRA_TITLE,
@@ -301,6 +317,8 @@ class NavigationNotificationListenerService : NotificationListenerService() {
                             customExtraTexts.add(str)
                         }
                     }
+                } else {
+                    presentExtras.add("extra:$key(${rawVal.javaClass.simpleName})")
                 }
             }
         } catch (_: Throwable) {}
@@ -323,18 +341,27 @@ class NavigationNotificationListenerService : NotificationListenerService() {
             presentExtras.add("remoteViewsError:$err")
         }
 
+        fun isUsefulText(candidate: String?): Boolean =
+            !candidate.isNullOrBlank() &&
+                !isGenericRunningBanner(candidate) &&
+                !isAppNameOnly(candidate)
+
         var text = when {
-            !bigText.isNullOrBlank() && !isGenericRunningBanner(bigText) && bigText != rawTitleOrig -> bigText
-            !rawText.isNullOrBlank() && !isGenericRunningBanner(rawText) && rawText != rawTitleOrig -> rawText
-            !shortCriticalText.isNullOrBlank() && !isGenericRunningBanner(shortCriticalText) && shortCriticalText != rawTitleOrig -> shortCriticalText
-            !joinedLines.isNullOrBlank() -> joinedLines
+            isUsefulText(bigText) && bigText != rawTitleOrig -> bigText
+            isUsefulText(rawText) && rawText != rawTitleOrig -> rawText
+            isUsefulText(titleBig) && titleBig != rawTitleOrig -> titleBig
+            isUsefulText(shortCriticalText) && shortCriticalText != rawTitleOrig -> shortCriticalText
+            isUsefulText(joinedLines) -> joinedLines
             remoteViewTexts.isNotEmpty() -> remoteViewTexts.joinToString(" — ")
             customExtraTexts.isNotEmpty() -> customExtraTexts.joinToString(" — ")
+            isUsefulText(tickerText) -> tickerText
+            isUsefulText(subText) -> subText
+            isUsefulText(infoText) -> infoText
             !rawText.isNullOrBlank() -> rawText
             else -> bigText
         }
 
-        // Si el título es solo el nombre de la app ("Waze" / "Google Maps") y RemoteViews o customExtras
+        // Si el título o texto es solo el nombre de la app ("Waze" / "Google Maps") y RemoteViews
         // contiene fragmentos adicionales (ej. distancia en primer TextView y giro en el segundo), enriquecer:
         if (remoteViewTexts.isNotEmpty()) {
             val nonTrivialRemote = remoteViewTexts.filter { !isIrrelevantRemoteViewLabel(it) }
@@ -342,7 +369,7 @@ class NavigationNotificationListenerService : NotificationListenerService() {
                 if (title.isNullOrBlank() || isIrrelevantRemoteViewLabel(title)) {
                     title = nonTrivialRemote.first()
                 }
-                if (text.isNullOrBlank() || isGenericRunningBanner(text)) {
+                if (text.isNullOrBlank() || isGenericRunningBanner(text) || isAppNameOnly(text)) {
                     text = if (nonTrivialRemote.size > 1) {
                         nonTrivialRemote.drop(1).joinToString(" — ")
                     } else {
@@ -352,9 +379,8 @@ class NavigationNotificationListenerService : NotificationListenerService() {
             }
         }
 
-        if ((text.isNullOrBlank() || isGenericRunningBanner(text)) &&
-            !tickerText.isNullOrBlank() &&
-            !isGenericRunningBanner(tickerText)
+        if ((text.isNullOrBlank() || isGenericRunningBanner(text) || isAppNameOnly(text)) &&
+            isUsefulText(tickerText)
         ) {
             text = tickerText
         }
@@ -402,9 +428,11 @@ class NavigationNotificationListenerService : NotificationListenerService() {
         payload["isOngoing"] = sbn.isOngoing
         payload["isEmptyText"] = isEmptyText
         payload["title"] = title
+        payload["titleBig"] = titleBig
         payload["text"] = text
         payload["subText"] = effectiveSubText
         payload["bigText"] = bigText ?: joinedLines
+        payload["tickerText"] = tickerText
         payload["availableExtras"] = presentExtras
         payload["remoteViewsTexts"] = remoteViewTexts
         payload["timestamp"] = postTime
@@ -492,19 +520,34 @@ class NavigationNotificationListenerService : NotificationListenerService() {
         errorsOut: MutableList<String>
     ): List<String> {
         val result = mutableListOf<String>()
-        @Suppress("DEPRECATION")
-        val candidates = listOfNotNull(
-            notification.bigContentView,
-            notification.contentView,
-            notification.headsUpContentView
-        )
-        if (candidates.isEmpty()) return emptyList()
-
         val pkgContext: Context = try {
             createPackageContext(packageName, Context.CONTEXT_IGNORE_SECURITY)
         } catch (_: Throwable) {
             applicationContext
         }
+
+        @Suppress("DEPRECATION")
+        val candidates = mutableListOf<android.widget.RemoteViews>()
+        @Suppress("DEPRECATION")
+        notification.bigContentView?.let { candidates.add(it) }
+        @Suppress("DEPRECATION")
+        notification.contentView?.let { candidates.add(it) }
+        @Suppress("DEPRECATION")
+        notification.headsUpContentView?.let { candidates.add(it) }
+
+        // En Android 12+ / NotificationCompat, contentView/bigContentView suelen ser null;
+        // recoverBuilder permite inspeccionar la vista real renderizada cuando no hay RemoteViews directos.
+        if (candidates.isEmpty() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            try {
+                val builder = Notification.Builder.recoverBuilder(pkgContext, notification)
+                builder.createBigContentView()?.let { candidates.add(it) }
+                builder.createContentView()?.let { candidates.add(it) }
+                builder.createHeadsUpContentView()?.let { candidates.add(it) }
+            } catch (e: Throwable) {
+                errorsOut.add("recover:${e.javaClass.simpleName}")
+            }
+        }
+        if (candidates.isEmpty()) return emptyList()
 
         for (rv in candidates) {
             try {

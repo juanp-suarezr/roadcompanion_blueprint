@@ -580,7 +580,7 @@ void main() {
 
           final t0 = DateTime(2026, 10, 29, 16, 30, 0);
 
-          // 1. Starting navigation -> no envía paquete BLE
+          // 1. Starting navigation -> emite una única trama breve de handshake visual (0x45, 0 m, sin destello)
           bridgeSource.processNotificationEvent(
             BridgeNotificationEvent(
               source: BridgeSourceType.googleMaps,
@@ -588,7 +588,7 @@ void main() {
               timestamp: t0,
             ),
           );
-          // 2. Head north -> orientación cardinal, NO debe enviar paquete recto ni depart
+          // 2. Head north -> orientación cardinal, NO debe enviar paquete recto ni repetir handshake
           bridgeSource.processNotificationEvent(
             BridgeNotificationEvent(
               source: BridgeSourceType.googleMaps,
@@ -598,7 +598,9 @@ void main() {
             ),
           );
           await Future<void>.delayed(const Duration(milliseconds: 20));
-          expect(mockBle.sentRawPackets, isEmpty);
+          expect(mockBle.sentRawPackets.length, equals(1));
+          expect(mockBle.sentRawPackets.first[2], equals(0x45));
+          expect(mockBle.sentRawPackets.first[6], equals(0x10));
 
           // 3. Turn right — 600 m -> única maniobra giro a giro auténtica -> envía trama 0x10 0x11 con opcode 0x15
           bridgeSource.processNotificationEvent(
@@ -610,10 +612,10 @@ void main() {
             ),
           );
           await Future<void>.delayed(const Duration(milliseconds: 20));
-          expect(mockBle.sentRawPackets.length, equals(1));
-          expect(mockBle.sentRawPackets.first[2], equals(0x15));
-          expect(mockBle.sentRawPackets.first[3], equals(0x02));
-          expect(mockBle.sentRawPackets.first[4], equals(0x58));
+          expect(mockBle.sentRawPackets.length, equals(2));
+          expect(mockBle.sentRawPackets.last[2], equals(0x15));
+          expect(mockBle.sentRawPackets.last[3], equals(0x02));
+          expect(mockBle.sentRawPackets.last[4], equals(0x58));
 
           // 4. Rerouting y avisos de tráfico -> no envían paquetes BLE adicionales
           bridgeSource.processNotificationEvent(
@@ -632,7 +634,7 @@ void main() {
             ),
           );
           await Future<void>.delayed(const Duration(milliseconds: 20));
-          expect(mockBle.sentRawPackets.length, equals(1));
+          expect(mockBle.sentRawPackets.length, equals(2));
 
           bridge.dispose();
           bridgeSource.dispose();

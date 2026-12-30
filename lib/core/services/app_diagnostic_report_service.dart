@@ -8,6 +8,7 @@ import '../network/auth_service.dart';
 import '../network/device_identity_service.dart';
 import '../network/sync_service.dart';
 import 'app_build_info_service.dart';
+import 'persistent_diagnostic_log_store.dart';
 import '../../features/entitlements/domain/services/entitlement_service.dart';
 import '../../features/fuel_tracker/domain/services/trip_distance_tracker.dart';
 import '../../features/navigation/domain/services/navigation_diagnostic_logger.dart';
@@ -43,6 +44,8 @@ class AppDiagnosticReportService {
     AuthService? authService,
     SyncService? syncService,
     bool clearNavigationLogs = true,
+    bool clearPersistedLogs = true,
+    PersistentDiagnosticLogStore? persistedLogStore,
   }) {
     final sync = syncService ?? SyncService.instance;
     final auth = authService ?? AuthService.instance;
@@ -51,6 +54,30 @@ class AppDiagnosticReportService {
     if (clearNavigationLogs) {
       NavigationDiagnosticLogger.clearPipelineEntries();
     }
+    if (clearPersistedLogs) {
+      unawaited(
+        (persistedLogStore ?? PersistentDiagnosticLogStore.instance).clearAll(),
+      );
+    }
+  }
+
+  /// Versión asíncrona que garantiza también el borrado en disco de los logs persistidos.
+  static Future<void> clearAllDiagnosticHistory({
+    AuthService? authService,
+    SyncService? syncService,
+    TripperBleService? bleService,
+    bool clearNavigationLogs = true,
+    PersistentDiagnosticLogStore? persistedLogStore,
+  }) async {
+    clearDiagnosticHistory(
+      authService: authService,
+      syncService: syncService,
+      clearNavigationLogs: clearNavigationLogs,
+      clearPersistedLogs: false,
+    );
+    bleService?.clearDiagnosticLogs();
+    await (persistedLogStore ?? PersistentDiagnosticLogStore.instance)
+        .clearAll();
   }
 
   static Future<String> buildFullReport({
@@ -60,6 +87,7 @@ class AppDiagnosticReportService {
     EntitlementService? entitlementService,
     TripDistanceTracker? tripTracker,
     TripperBleService? bleService,
+    PersistentDiagnosticLogStore? persistedLogStore,
     AppBuildInfo? buildInfoOverride,
     DateTime? now,
   }) async {
@@ -226,6 +254,22 @@ class AppDiagnosticReportService {
                   ? bleLogs.join('\n')
                   : 'Sin eventos BLE registrados en esta sesión.'),
       );
+
+    // Si algún búfer en memoria está vacío o recién reiniciado (<= 2 líneas de arranque),
+    // anexar los logs persistidos en disco de la última sesión (máx. 24h).
+    final bool isMemoryBufferEmptyOrFresh =
+        pipelineEntries.isEmpty || bleLogs.length <= 2;
+    if (isMemoryBufferEmptyOrFresh) {
+      final store = persistedLogStore ?? PersistentDiagnosticLogStore.instance;
+      final persistedSection = await store.formatPersistedSection(
+        now: timestamp,
+      );
+      if (persistedSection.isNotEmpty) {
+        buffer
+          ..writeln('')
+          ..writeln(persistedSection);
+      }
+    }
 
     return buffer.toString();
   }

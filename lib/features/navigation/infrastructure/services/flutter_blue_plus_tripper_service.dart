@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 import 'package:permission_handler/permission_handler.dart';
 
+import '../../../../core/services/persistent_diagnostic_log_store.dart';
 import '../../alerts/tripper_display_arbiter.dart';
 import '../../domain/entities/tripper_connection_state.dart';
 import '../../domain/entities/tripper_device.dart';
@@ -312,6 +313,24 @@ class FlutterBluePlusTripperService implements TripperBleService {
       _stateController.add(state);
     }
     _log('Estado conexión BLE: ${state.displayName} (${state.name})');
+    if (state == TripperConnectionState.connected ||
+        state == TripperConnectionState.bidirectionalVerified ||
+        state == TripperConnectionState.testMessageSent ||
+        state == TripperConnectionState.disconnected ||
+        state == TripperConnectionState.error) {
+      final extra = state == TripperConnectionState.disconnected
+          ? (_lastDisconnectCode != null
+                ? ' | code=$_lastDisconnectCode | phase=${_currentConnectionPhase ?? "n/a"}'
+                : ' | phase=${_currentConnectionPhase ?? "n/a"}')
+          : (state == TripperConnectionState.error
+                ? ' | stage=${_lastErrorStage ?? "n/a"} | detail=${_lastErrorDetail ?? "n/a"}'
+                : (_connectedDevice != null
+                      ? ' | dev=${_connectedDevice!.name} (${_connectedDevice!.id})'
+                      : ''));
+      PersistentDiagnosticLogStore.instance.recordBleEvent(
+        'STATE=${state.name}$extra',
+      );
+    }
     _syncForegroundServiceForState(state);
     if (state == TripperConnectionState.disconnected ||
         state == TripperConnectionState.idle) {
@@ -775,6 +794,11 @@ class FlutterBluePlusTripperService implements TripperBleService {
     final reasonStr = effectiveCode != null
         ? ' [Código nativo: $effectiveCode - ${effectiveDesc ?? "desconocido"}]'
         : '';
+
+    PersistentDiagnosticLogStore.instance.recordBleEvent(
+      'DISCONNECT code=${effectiveCode ?? "N/A"} (${effectiveDesc ?? "N/A"}) | '
+      'local=$wasLocal | navActive=$hadActiveNavigation | phase=${contextPhase ?? "n/a"}',
+    );
 
     if (wasLocal) {
       _log(
@@ -1974,6 +1998,9 @@ class FlutterBluePlusTripperService implements TripperBleService {
               availableContent: hex,
               result: 'write_success',
             );
+            PersistentDiagnosticLogStore.instance.recordBleEvent(
+              'NAV_WRITE_SUCCESS | ${item.description} | hex=$hex | ${sw.elapsedMilliseconds}ms',
+            );
             _log(
               '[REstelar:BLE] [NAV_PACKET_TX_COMPLETE] ${item.description} | Resultado: OK | Duración: ${sw.elapsedMilliseconds} ms | Trama: $hex',
             );
@@ -2008,6 +2035,9 @@ class FlutterBluePlusTripperService implements TripperBleService {
               availableContent: hex,
               result: 'write_timeout',
               rejectionReason: errMsg,
+            );
+            PersistentDiagnosticLogStore.instance.recordBleEvent(
+              'NAV_WRITE_TIMEOUT | ${item.description} | hex=$hex | $errMsg',
             );
           }
           item.completer.complete(false);
@@ -2048,6 +2078,9 @@ class FlutterBluePlusTripperService implements TripperBleService {
               availableContent: hex,
               result: 'write_exception',
               rejectionReason: e.toString(),
+            );
+            PersistentDiagnosticLogStore.instance.recordBleEvent(
+              'NAV_WRITE_ERROR | ${item.description} | hex=$hex | $e',
             );
           }
           item.completer.complete(false);

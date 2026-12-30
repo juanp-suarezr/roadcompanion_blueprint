@@ -183,6 +183,25 @@ class TripperAlertMappings {
     );
   }
 
+  /// Construye una trama de prueba de 20 bytes con el indicador superior de
+  /// Policía / Radar Waze (`Byte [7] = 0x3C`) y distancia clara para validación
+  /// física en el Tripper Pod.
+  static Uint8List buildRadarTestPacket({
+    int distanceMeters = 555,
+    int radarDistanceMeters = 333,
+    bool nightMode = false,
+  }) {
+    final effectiveByte6 = (0x40 + (nightMode ? 1 : 0)) & 0xFF;
+    return TripperProtocol.buildNavPacket(
+      maneuver: TripperProtocol.maneuverStraight, // 0x09
+      distanceMeters: distanceMeters,
+      nextManeuver: TripperProtocol.nextManeuverRadar, // 0x3C
+      nextDistanceMeters: radarDistanceMeters,
+      byte6: effectiveByte6,
+      nightMode: nightMode,
+    );
+  }
+
   /// Decodifica la distancia en metros de una trama estándar de navegación `0x10 0x11` (20 bytes).
   ///
   /// Retorna `null` si el paquete no corresponde a una trama `0x10 0x11` estándar

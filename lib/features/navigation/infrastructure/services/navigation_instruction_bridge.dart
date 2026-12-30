@@ -1,8 +1,10 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import '../../../../domain/entities/maneuver_type.dart';
 import '../../../bridge/domain/entities/bridge_instruction_status.dart';
 import '../../../bridge/domain/entities/bridge_navigation_instruction.dart';
+import '../../../bridge/domain/entities/bridge_source_type.dart';
 import '../../../bridge/infrastructure/services/bridge_navigation_source.dart';
 import '../../alerts/tripper_alert_event.dart';
 import '../../alerts/tripper_display_arbiter.dart';
@@ -63,24 +65,45 @@ class NavigationInstructionBridge {
   /// Indica sin instanciar perezosamente si [bridge] corresponde al singleton global.
   static bool isGlobalInstance(NavigationInstructionBridge bridge) =>
       identical(_instance, bridge);
+  /// Construye la trama breve de handshake visual (0x45 `maneuverRouteStarted`,
+  /// distancia `0 m`, 1 barra baja sólida `0x10` sin destello, sin códigos de alerta).
+  static Uint8List buildSessionHandshakePacket({bool nightMode = false}) {
+    return TripperProtocol.buildNavPacket(
+      maneuver: TripperProtocol.maneuverRouteStarted, // 0x45
+      distanceMeters: 0, // Evita códigos de alertas (111, 222, 777, 999)
+      nextManeuver: TripperProtocol.nextManeuverNone, // 0xFF
+      byte6: (0x10 + (nightMode ? 1 : 0)) & 0xFF, // 1 barra baja sólida, sin destello
+      nightMode: nightMode,
+    );
+  }
+
   final BridgeNavigationSource _navigationSource;
   final TripperNavigationAdapter _adapter;
   final TripperBleService _bleService;
   final TripperDisplayArbiter? _alertArbiter;
+  final Duration sessionHandshakeDuration;
+  final bool enableSessionStartHandshake;
 
   StreamSubscription<BridgeNavigationInstruction>? _sourceSubscription;
+  StreamSubscription<BridgeSourceType>? _sessionDetectedSubscription;
+  StreamSubscription<void>? _sessionResetSubscription;
   StreamSubscription? _bleStateSubscription;
+  Timer? _handshakeClearTimer;
   final StreamController<NavigationBridgeEvent> _eventsController =
       StreamController<NavigationBridgeEvent>.broadcast();
 
   NavigationBridgeEvent? _lastEvent;
   bool _isActive = false;
+  bool _handshakeSentForSession = false;
+  bool _realManeuverSentInSession = false;
 
   NavigationInstructionBridge({
     required BridgeNavigationSource navigationSource,
     required TripperBleService bleService,
     TripperNavigationAdapter? adapter,
     TripperDisplayArbiter? alertArbiter,
+    this.sessionHandshakeDuration = const Duration(milliseconds: 3500),
+    this.enableSessionStartHandshake = true,
   }) : _navigationSource = navigationSource,
        _bleService = bleService,
        _adapter = adapter ?? const TripperNavigationAdapter(),
@@ -88,6 +111,8 @@ class NavigationInstructionBridge {
 
   TripperDisplayArbiter get _effectiveAlertArbiter =>
       _alertArbiter ?? TripperDisplayArbiter.instance;
+
+  bool get handshakeSentForCurrentSession => _handshakeSentForSession;
 
   /// Fuente de navegación externa asociada al puente.
   BridgeNavigationSource get navigationSource => _navigationSource;
@@ -122,6 +147,24 @@ class NavigationInstructionBridge {
         // Fallos del canal no bloquean el puente
       },
     );
+    _sessionDetectedSubscription?.cancel();
+    _sessionDetectedSubscription = _navigationSource.navigationSessionDetected
+        .listen(
+          (source) {
+            unawaited(_handleNavigationSessionDetected(source));
+          },
+          onError: (_) {},
+        );
+    _sessionResetSubscription?.cancel();
+    _sessionResetSubscription = _navigationSource.navigationSessionReset.listen(
+      (_) {
+        _handshakeClearTimer?.cancel();
+        _handshakeClearTimer = null;
+        _handshakeSentForSession = false;
+        _realManeuverSentInSession = false;
+      },
+      onError: (_) {},
+    );
 
     // Reactividad ante conexión BLE: si se recibe una maniobra antes de completar
     // el handshake, retransmitir en cuanto BLE alcance estado listo.
@@ -151,11 +194,73 @@ class NavigationInstructionBridge {
   /// Detiene la escucha y libera suscripciones activas.
   void stop() {
     _isActive = false;
+    _handshakeClearTimer?.cancel();
+    _handshakeClearTimer = null;
+    _handshakeSentForSession = false;
+    _realManeuverSentInSession = false;
     _sourceSubscription?.cancel();
     _sourceSubscription = null;
+    _sessionDetectedSubscription?.cancel();
+    _sessionDetectedSubscription = null;
+    _sessionResetSubscription?.cancel();
+    _sessionResetSubscription = null;
     _bleStateSubscription?.cancel();
     _bleStateSubscription = null;
     _navigationSource.stop();
+  }
+
+  /// Envía una única trama visual breve (`0x45`, 3–4 s) al detectar que Google Maps
+  /// o Waze inició sesión con el Tripper Pod conectado, antes del primer giro real.
+  Future<bool> _handleNavigationSessionDetected(BridgeSourceType source) async {
+    if (!_isActive ||
+        !enableSessionStartHandshake ||
+        _handshakeSentForSession ||
+        _realManeuverSentInSession) {
+      return false;
+    }
+    if (!_bleService.currentState.isReadyForNavigation ||
+        _bleService.isNavScreenActive) {
+      return false;
+    }
+
+    _handshakeSentForSession = true;
+    final packet = buildSessionHandshakePacket();
+    final hex = TripperProtocol.toHexString(packet);
+
+    NavigationDiagnosticLogger.logPipeline(
+      stage: DiagnosticPipelineStage.l4BleTx,
+      source: source.displayName,
+      summary:
+          '[SESSION-HANDSHAKE] Enviando confirmación visual única (0x45, 0 m, 1 barra sólida) | hex=$hex',
+    );
+
+    bool sent = false;
+    try {
+      if (_bleService is FlutterBluePlusTripperService) {
+        sent = await _bleService.sendOverlayPacketDirect(
+          packet,
+          description: 'SESSION_HANDSHAKE_0x45 (${source.displayName})',
+        );
+      } else {
+        sent = await _bleService.sendRawPacket(packet);
+      }
+    } catch (_) {
+      sent = false;
+    }
+
+    if (!sent) {
+      return false;
+    }
+
+    _handshakeClearTimer?.cancel();
+    _handshakeClearTimer = Timer(sessionHandshakeDuration, () {
+      _handshakeClearTimer = null;
+      if (!_isActive || _realManeuverSentInSession) return;
+      if (_bleService.currentState.isReadyForNavigation) {
+        unawaited(_bleService.stopNavigation());
+      }
+    });
+    return true;
   }
 
   void dispose() {
@@ -185,6 +290,10 @@ class NavigationInstructionBridge {
     // Regla 3 de la máquina de estados: si la notificación se elimina o caduca,
     // cancelar la instrucción activa en el servicio BLE para no repetir maniobras obsoletas.
     if (instruction.status == BridgeInstructionStatus.stale) {
+      _handshakeClearTimer?.cancel();
+      _handshakeClearTimer = null;
+      _handshakeSentForSession = false;
+      _realManeuverSentInSession = false;
       _bleService.clearActiveNavPacket(
         reason:
             'Notificación externa eliminada o expirada (${instruction.source.displayName})',
@@ -261,6 +370,12 @@ class NavigationInstructionBridge {
       }
       return;
     }
+
+    // Ya llegó una maniobra real con giro y distancia: cancelar cualquier timer
+    // de handshake visual y evitar que vuelva a dispararse en esta sesión.
+    _handshakeClearTimer?.cancel();
+    _handshakeClearTimer = null;
+    _realManeuverSentInSession = true;
 
     NavigationDiagnosticLogger.logCorrelatedEvent(
       step: CorrelatedBridgeTraceStep.tripperPacketBuilt,
