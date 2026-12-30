@@ -593,6 +593,10 @@ class NavigationInstructionParser {
     return lower.contains('cambio de sentido') ||
         lower.contains('vuelta en u') ||
         lower.contains('giro en u') ||
+        lower.contains('gira en u') ||
+        lower.contains('gire en u') ||
+        lower.contains('dobla en u') ||
+        lower.contains('doble en u') ||
         lower.contains('retorno') ||
         lower.contains('u-turn') ||
         lower.contains('uturn') ||
@@ -645,6 +649,11 @@ class NavigationInstructionParser {
         lower.contains('manten a la izquierda') ||
         lower.contains('manténgase a la izquierda') ||
         lower.contains('mantengase a la izquierda') ||
+        lower.contains('mantén la izquierda') ||
+        lower.contains('manten la izquierda') ||
+        lower.contains('mantenga la izquierda') ||
+        lower.contains('sigue por la izquierda') ||
+        lower.contains('siga por la izquierda') ||
         lower.contains('mantente a la izq') ||
         lower.contains('usa el carril izquierdo') ||
         lower.contains('use el carril izquierdo') ||
@@ -694,6 +703,11 @@ class NavigationInstructionParser {
         lower.contains('manten a la derecha') ||
         lower.contains('manténgase a la derecha') ||
         lower.contains('mantengase a la derecha') ||
+        lower.contains('mantén la derecha') ||
+        lower.contains('manten la derecha') ||
+        lower.contains('mantenga la derecha') ||
+        lower.contains('sigue por la derecha') ||
+        lower.contains('siga por la derecha') ||
         lower.contains('mantente a la der') ||
         lower.contains('usa el carril derecho') ||
         lower.contains('use el carril derecho') ||
@@ -876,6 +890,10 @@ class NavigationInstructionParser {
         lower.contains('keep right') ||
         lower.contains('mantente') ||
         lower.contains('manténgase') ||
+        lower.contains('mantén la') ||
+        lower.contains('manten la') ||
+        lower.contains('sigue por la derecha') ||
+        lower.contains('sigue por la izquierda') ||
         lower.contains('merge') ||
         lower.contains('incorpórate') ||
         lower.contains('continue straight') ||

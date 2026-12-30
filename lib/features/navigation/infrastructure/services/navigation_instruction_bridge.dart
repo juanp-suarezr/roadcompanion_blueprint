@@ -8,6 +8,7 @@ import '../../../bridge/domain/entities/bridge_source_type.dart';
 import '../../../bridge/infrastructure/services/bridge_navigation_source.dart';
 import '../../alerts/tripper_alert_event.dart';
 import '../../alerts/tripper_display_arbiter.dart';
+import '../../domain/entities/tripper_connection_state.dart';
 import '../../domain/services/navigation_diagnostic_logger.dart';
 import '../../domain/services/tripper_ble_service.dart';
 import '../../domain/services/tripper_navigation_adapter.dart';
@@ -167,11 +168,17 @@ class NavigationInstructionBridge {
     );
 
     // Reactividad ante conexión BLE: si se recibe una maniobra antes de completar
-    // el handshake, retransmitir en cuanto BLE alcance estado listo.
+    // el handshake, retransmitir en cuanto BLE alcance estado listo; si se desconecta,
+    // cancelar de inmediato cualquier timer pendiente del handshake visual 0x45.
     _bleStateSubscription?.cancel();
     _bleStateSubscription = _bleService.stateStream.listen((state) {
       if (state.isReadyForNavigation) {
         _checkAndRetransmitPending();
+      } else if (state == TripperConnectionState.disconnected ||
+          state == TripperConnectionState.error ||
+          state == TripperConnectionState.idle) {
+        _handshakeClearTimer?.cancel();
+        _handshakeClearTimer = null;
       }
     });
 

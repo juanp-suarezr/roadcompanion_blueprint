@@ -19,9 +19,15 @@ class _FakeHandshakeBle implements TripperBleService {
   final _stateCtrl = StreamController<TripperConnectionState>.broadcast();
   final List<Uint8List> sentRawPackets = [];
   int stopNavigationCalls = 0;
+  TripperConnectionState _state = TripperConnectionState.connected;
+
+  void setState(TripperConnectionState next) {
+    _state = next;
+    _stateCtrl.add(next);
+  }
 
   @override
-  TripperConnectionState get currentState => TripperConnectionState.connected;
+  TripperConnectionState get currentState => _state;
 
   @override
   bool get isNavScreenActive => false;
@@ -271,6 +277,149 @@ void main() {
       expect(pipelineLogs, contains('extra:waze.nav.state(Bundle)'));
       expect(pipelineLogs, contains('contentView'));
       expect(correlatedLogs, contains('extra:waze.nav.state(Bundle)'));
+    });
+
+    test('Eliminar una notificación secundaria con otra key NO resetea ni re-dispara el handshake 0x45', () async {
+      final ble = _FakeHandshakeBle();
+      final source = BridgeNavigationSource(
+        arbiter: AutoNavigationSourceArbiter(),
+      );
+      final bridge = NavigationInstructionBridge(
+        navigationSource: source,
+        bleService: ble,
+        sessionHandshakeDuration: const Duration(milliseconds: 80),
+      );
+      bridge.start();
+      addTearDown(() async {
+        bridge.dispose();
+        source.dispose();
+        await ble.dispose();
+      });
+
+      final t0 = DateTime(2026, 12, 30, 13, 0, 0);
+
+      // 1. Notificación principal dispara handshake 0x45
+      source.processNotificationEvent(
+        BridgeNotificationEvent(
+          source: BridgeSourceType.waze,
+          title: 'Waze',
+          text: 'Waze',
+          notificationKey: '0|com.waze|100|nav',
+          isOngoing: true,
+          timestamp: t0,
+        ),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(ble.sentRawPackets.length, equals(1));
+
+      // 2. Se elimina una notificación auxiliar con OTRA clave -> NO debe resetear
+      source.processNotificationEvent(
+        BridgeNotificationEvent(
+          source: BridgeSourceType.waze,
+          notificationKey: '0|com.waze|999|promo',
+          isRemoved: true,
+          timestamp: t0.add(const Duration(seconds: 1)),
+        ),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(bridge.handshakeSentForCurrentSession, isTrue);
+
+      // 3. Nueva actualización de Waze sin giro -> NO dispara un segundo 0x45
+      source.processNotificationEvent(
+        BridgeNotificationEvent(
+          source: BridgeSourceType.waze,
+          title: 'Waze',
+          text: 'Waze',
+          notificationKey: '0|com.waze|100|nav',
+          isOngoing: true,
+          timestamp: t0.add(const Duration(seconds: 2)),
+        ),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(ble.sentRawPackets.length, equals(1));
+    });
+
+    test('Desconectar BLE durante la ventana del handshake cancela el timer y evita stopNavigation tardío al reconectar', () async {
+      final ble = _FakeHandshakeBle();
+      final source = BridgeNavigationSource(
+        arbiter: AutoNavigationSourceArbiter(),
+      );
+      final bridge = NavigationInstructionBridge(
+        navigationSource: source,
+        bleService: ble,
+        sessionHandshakeDuration: const Duration(milliseconds: 90),
+      );
+      bridge.start();
+      addTearDown(() async {
+        bridge.dispose();
+        source.dispose();
+        await ble.dispose();
+      });
+
+      source.processNotificationEvent(
+        BridgeNotificationEvent(
+          source: BridgeSourceType.waze,
+          title: 'Waze',
+          text: 'Waze',
+          notificationKey: '0|com.waze|100|nav',
+          isOngoing: true,
+          timestamp: DateTime(2026, 12, 30, 14, 0, 0),
+        ),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(ble.sentRawPackets.length, equals(1));
+
+      // Usuario desconecta el Tripper y vuelve a conectar antes de los 90 ms
+      ble.setState(TripperConnectionState.disconnected);
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      ble.setState(TripperConnectionState.connected);
+
+      // Esperar más allá de los 90 ms originales -> el timer cancelado NO debe disparar stopNavigation
+      await Future<void>.delayed(const Duration(milliseconds: 110));
+      expect(ble.stopNavigationCalls, equals(0));
+    });
+
+    test('Parser Waze Colombia reconoce "mantén la derecha/izquierda", "sigue por la derecha/izquierda" y "gira/dobla en U"', () async {
+      final source = BridgeNavigationSource(
+        arbiter: AutoNavigationSourceArbiter(),
+      );
+      addTearDown(source.dispose);
+
+      final received = <ManeuverType>[];
+      source.instructions.listen((i) => received.add(i.maneuverType));
+
+      final t0 = DateTime(2026, 12, 30, 15, 0, 0);
+      final phrases = [
+        'En 300 m, mantén la derecha',
+        'En 250 m, mantén la izquierda',
+        'En 400 m, sigue por la derecha',
+        'En 180 m, sigue por la izquierda',
+        'En 100 m, gira en U',
+        'En 120 m, dobla en U',
+      ];
+      for (int idx = 0; idx < phrases.length; idx++) {
+        source.processNotificationEvent(
+          BridgeNotificationEvent(
+            source: BridgeSourceType.waze,
+            title: 'Waze',
+            text: phrases[idx],
+            timestamp: t0.add(Duration(seconds: idx * 5)),
+          ),
+        );
+      }
+
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(
+        received,
+        equals([
+          ManeuverType.slightRight,
+          ManeuverType.slightLeft,
+          ManeuverType.slightRight,
+          ManeuverType.slightLeft,
+          ManeuverType.uTurn,
+          ManeuverType.uTurn,
+        ]),
+      );
     });
   });
 }

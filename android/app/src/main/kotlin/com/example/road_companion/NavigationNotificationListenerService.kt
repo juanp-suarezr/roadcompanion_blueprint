@@ -44,7 +44,23 @@ class NavigationNotificationListenerService : NotificationListenerService() {
             "package",
             "packageName",
             "android.support.action",
-            "android.originatingUserId"
+            "android.originatingUserId",
+            "android.showWhen",
+            "android.showChronometer",
+            "android.chronometerCountDown",
+            "android.icon",
+            "android.largeIcon",
+            "android.largeIcon.big",
+            "android.picture",
+            "android.pictureIcon",
+            "android.progress",
+            "android.progressMax",
+            "android.progressIndeterminate",
+            "android.colorized",
+            "android.isGroupConversation",
+            "android.remoteInputHistory",
+            "android.wearable.EXTENSIONS",
+            "android.car.EXTENSIONS"
         )
 
         // Paquete de navegación seleccionado por el usuario para el viaje actual.
@@ -275,8 +291,27 @@ class NavigationNotificationListenerService : NotificationListenerService() {
             ?.filter { it.isNotEmpty() }
             ?.joinToString(" — ")
 
-        // Inventario seguro de claves no vacías presentes en Notification.extras (sin datos personales)
+        // Inventario seguro de claves no vacías presentes en Notification.extras (sin datos personales).
+        // Prioridad: banderas/errores de RemoteViews primero para que nunca queden recortados en diagnósticos.
         val presentExtras = mutableListOf<String>()
+        @Suppress("DEPRECATION")
+        if (notification.contentView != null) presentExtras.add("contentView")
+        @Suppress("DEPRECATION")
+        if (notification.bigContentView != null) presentExtras.add("bigContentView")
+        @Suppress("DEPRECATION")
+        if (notification.headsUpContentView != null) presentExtras.add("headsUpContentView")
+
+        // Extraer textos visibles de RemoteViews personalizados (usando contexto de paquete y recoverBuilder)
+        val remoteViewErrors = mutableListOf<String>()
+        val remoteViewTexts = extractTextsFromRemoteViews(
+            packageName = packageName,
+            notification = notification,
+            errorsOut = remoteViewErrors
+        )
+        for (err in remoteViewErrors) {
+            presentExtras.add("remoteViewsError:$err")
+        }
+
         if (!rawTitleExtra.isNullOrBlank()) presentExtras.add(Notification.EXTRA_TITLE)
         if (!titleBig.isNullOrBlank()) presentExtras.add(Notification.EXTRA_TITLE_BIG)
         if (!rawText.isNullOrBlank()) presentExtras.add(Notification.EXTRA_TEXT)
@@ -322,24 +357,6 @@ class NavigationNotificationListenerService : NotificationListenerService() {
                 }
             }
         } catch (_: Throwable) {}
-
-        @Suppress("DEPRECATION")
-        if (notification.contentView != null) presentExtras.add("contentView")
-        @Suppress("DEPRECATION")
-        if (notification.bigContentView != null) presentExtras.add("bigContentView")
-        @Suppress("DEPRECATION")
-        if (notification.headsUpContentView != null) presentExtras.add("headsUpContentView")
-
-        // Extraer textos visibles de RemoteViews personalizados (usando el contexto de paquete seguro)
-        val remoteViewErrors = mutableListOf<String>()
-        val remoteViewTexts = extractTextsFromRemoteViews(
-            packageName = packageName,
-            notification = notification,
-            errorsOut = remoteViewErrors
-        )
-        for (err in remoteViewErrors) {
-            presentExtras.add("remoteViewsError:$err")
-        }
 
         fun isUsefulText(candidate: String?): Boolean =
             !candidate.isNullOrBlank() &&
@@ -398,19 +415,26 @@ class NavigationNotificationListenerService : NotificationListenerService() {
         val isEmptyText = title.isNullOrBlank() && text.isNullOrBlank() && effectiveSubText.isNullOrBlank()
 
         val combinedCheck = "${title ?: ""} ${text ?: ""}"
-        if (!isEmptyText && !isGenericRunningBanner(combinedCheck)) {
+        val isOnlyAppPlaceholder =
+            (title.isNullOrBlank() || isAppNameOnly(title)) &&
+                (text.isNullOrBlank() || isAppNameOnly(text)) &&
+                effectiveSubText.isNullOrBlank()
+        if (!isEmptyText && !isGenericRunningBanner(combinedCheck) && !isOnlyAppPlaceholder) {
             activeNavNotificationIdByPackage[packageName] = sbn.id
             activeNavNotificationKeyByPackage[packageName] = notificationKey
         }
 
-        // 4. Deduplicación de eventos consecutivos idénticos
+        // 4. Deduplicación de eventos consecutivos idénticos (incluye isOngoing, category y availableExtras)
         val payloadHash = (
             packageName + "|" +
                 notificationKey + "|" +
+                notificationCategory + "|" +
+                sbn.isOngoing + "|" +
                 (title ?: "") + "|" +
                 (text ?: "") + "|" +
                 (effectiveSubText ?: "") + "|" +
-                remoteViewTexts.joinToString(",")
+                remoteViewTexts.joinToString(",") + "|" +
+                presentExtras.joinToString(",")
             ).hashCode()
         val previousHash = lastPayloadHashByPackage[packageName]
         if (!isActiveSync && previousHash == payloadHash) {
@@ -535,33 +559,47 @@ class NavigationNotificationListenerService : NotificationListenerService() {
         @Suppress("DEPRECATION")
         notification.headsUpContentView?.let { candidates.add(it) }
 
-        // En Android 12+ / NotificationCompat, contentView/bigContentView suelen ser null;
-        // recoverBuilder permite inspeccionar la vista real renderizada cuando no hay RemoteViews directos.
-        if (candidates.isEmpty() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+        fun inflateAndCollect(views: List<android.widget.RemoteViews>, phasePrefix: String) {
+            for (rv in views) {
+                try {
+                    val container = FrameLayout(pkgContext)
+                    val inflated: View = try {
+                        rv.apply(pkgContext, container)
+                    } catch (_: Throwable) {
+                        rv.apply(applicationContext, FrameLayout(applicationContext))
+                    }
+                    collectTextViews(inflated, result)
+                } catch (e: Throwable) {
+                    errorsOut.add("$phasePrefix${e.javaClass.simpleName}")
+                }
+            }
+        }
+
+        if (candidates.isNotEmpty()) {
+            inflateAndCollect(candidates, "")
+        }
+
+        // En Android 12–16 / One UI, contentView/bigContentView pueden ser null o no contener texto útil;
+        // intentar Notification.Builder.recoverBuilder(this, notification) también cuando result sigue vacío.
+        if (result.isEmpty() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            val recoveredViews = mutableListOf<android.widget.RemoteViews>()
             try {
-                val builder = Notification.Builder.recoverBuilder(pkgContext, notification)
-                builder.createBigContentView()?.let { candidates.add(it) }
-                builder.createContentView()?.let { candidates.add(it) }
-                builder.createHeadsUpContentView()?.let { candidates.add(it) }
+                val builder = try {
+                    Notification.Builder.recoverBuilder(this, notification)
+                } catch (_: Throwable) {
+                    Notification.Builder.recoverBuilder(pkgContext, notification)
+                }
+                builder.createBigContentView()?.let { recoveredViews.add(it) }
+                builder.createContentView()?.let { recoveredViews.add(it) }
+                builder.createHeadsUpContentView()?.let { recoveredViews.add(it) }
             } catch (e: Throwable) {
                 errorsOut.add("recover:${e.javaClass.simpleName}")
             }
-        }
-        if (candidates.isEmpty()) return emptyList()
-
-        for (rv in candidates) {
-            try {
-                val container = FrameLayout(pkgContext)
-                val inflated: View = try {
-                    rv.apply(pkgContext, container)
-                } catch (_: Throwable) {
-                    rv.apply(applicationContext, FrameLayout(applicationContext))
-                }
-                collectTextViews(inflated, result)
-            } catch (e: Throwable) {
-                errorsOut.add(e.javaClass.simpleName)
+            if (recoveredViews.isNotEmpty()) {
+                inflateAndCollect(recoveredViews, "recoverInflate:")
             }
         }
+
         return result.distinct()
     }
 

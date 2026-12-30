@@ -51,6 +51,7 @@ class BridgeNavigationSource {
   bool _hasNoRecentUpdates = false;
   bool _sessionHandshakeEmitted = false;
   bool _realManeuverSeenInSession = false;
+  String? _handshakeNotificationKey;
 
   BridgeNavigationSource({
     BridgeNativeChannel? nativeChannel,
@@ -175,6 +176,7 @@ class BridgeNavigationSource {
     _hasNoRecentUpdates = false;
     _sessionHandshakeEmitted = false;
     _realManeuverSeenInSession = false;
+    _handshakeNotificationKey = null;
     if (!_sessionResetController.isClosed) {
       _sessionResetController.add(null);
     }
@@ -211,6 +213,7 @@ class BridgeNavigationSource {
     _hasNoRecentUpdates = false;
     _sessionHandshakeEmitted = false;
     _realManeuverSeenInSession = false;
+    _handshakeNotificationKey = null;
     _subscription?.cancel();
     _subscription = null;
   }
@@ -352,6 +355,7 @@ class BridgeNavigationSource {
           _hasNoRecentUpdates = false;
           _sessionHandshakeEmitted = false;
           _realManeuverSeenInSession = false;
+          _handshakeNotificationKey = null;
           final stale = arbiterResult.instruction ??
               _lastInstruction?.asStale(
                 discardReason: arbiterResult.reason,
@@ -362,11 +366,18 @@ class BridgeNavigationSource {
             _instructionController.add(stale);
           }
         } else if (_sessionHandshakeEmitted && !_realManeuverSeenInSession) {
-          // Si solo se había enviado handshake (sin giro real) y se cerró la notificación,
-          // resetear la bandera para la próxima sesión de navegación.
-          _sessionHandshakeEmitted = false;
-          if (!_sessionResetController.isClosed) {
-            _sessionResetController.add(null);
+          // Solo resetear el handshake si la notificación eliminada coincide con la que
+          // lo disparó (evita re-disparos repetidos de 0x45 por cierre de notificaciones auxiliares).
+          final isSameHandshakeKey =
+              _handshakeNotificationKey == null ||
+              event.notificationKey == null ||
+              event.notificationKey == _handshakeNotificationKey;
+          if (isSameHandshakeKey) {
+            _sessionHandshakeEmitted = false;
+            _handshakeNotificationKey = null;
+            if (!_sessionResetController.isClosed) {
+              _sessionResetController.add(null);
+            }
           }
         }
         return;
@@ -393,6 +404,7 @@ class BridgeNavigationSource {
       _hasNoRecentUpdates = false;
       _sessionHandshakeEmitted = false;
       _realManeuverSeenInSession = false;
+      _handshakeNotificationKey = null;
       if (!_sessionResetController.isClosed) {
         _sessionResetController.add(null);
       }
@@ -512,6 +524,7 @@ class BridgeNavigationSource {
         !_sessionHandshakeEmitted &&
         _shouldEmitSessionHandshake(event, instruction)) {
       _sessionHandshakeEmitted = true;
+      _handshakeNotificationKey = event.notificationKey;
       if (!_sessionDetectedController.isClosed) {
         _sessionDetectedController.add(event.source);
       }
