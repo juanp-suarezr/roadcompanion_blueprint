@@ -1595,14 +1595,17 @@ class FlutterBluePlusTripperService implements TripperBleService {
           _log(
             'HECHO OBSERVADO: Sin lectura RSSI (reconexión directa por MAC, dispositivo posiblemente apagado o fuera de rango).',
           );
+          _log(
+            'HIPÓTESIS 1 (Reconexión directa por MAC sin lectura RSSI): Al conectar directo por MAC no hay medición previa de señal RF; es habitual si el Tripper está apagado o fuera de alcance.',
+          );
         } else {
           _log(
             'HECHO OBSERVADO: Nivel RSSI registrado: ${device.rssi} dBm (atenuación severa frente a -37 dBm de pruebas en proximidad directa).',
           );
+          _log(
+            'HIPÓTESIS 1 (Atenuación RF o distancia física): A -85 dBm la relación señal/ruido se degrada drásticamente, incrementando la pérdida de paquetes (PER) cerca del umbral de sensibilidad (-90 dBm).',
+          );
         }
-        _log(
-          'HIPÓTESIS 1 (Atenuación RF o distancia física): A -85 dBm la relación señal/ruido se degrada drásticamente, incrementando la pérdida de paquetes (PER) cerca del umbral de sensibilidad (-90 dBm).',
-        );
         _log(
           'HIPÓTESIS 2 (Publicidad intermitente / Apagado): El periférico no estaba emitiendo paquetes conectables (ADV_IND) o se apagó durante la solicitud.',
         );
@@ -1633,15 +1636,15 @@ class FlutterBluePlusTripperService implements TripperBleService {
       _isGattBusyOrCompromised = false;
 
       // Si venimos de una sesión previamente conectada (ej. apagado de moto / código 8)
-      // y el reintento culmina en timeout 147, degradar a estado neutro disconnected
-      // sin dejar un banner de error rojo pegado en la UI.
-      if (isTimeout147 && _hadConnectedSession) {
+      // o de una reconexión directa por MAC en frío (RSSI == 0) y el reintento culmina
+      // en timeout 147, degradar a estado neutro disconnected sin banner de error rojo.
+      if (isTimeout147 && (_hadConnectedSession || device.rssi == 0)) {
         _lastErrorStage = null;
         _lastErrorDetail = null;
         _lastScanError = null;
         _currentConnectionPhase = 'fuera_de_alcance';
         _log(
-          '[BLE-STATE] Moto apagada o Tripper fuera de alcance tras timeout 147 posterior a sesión activa -> pasando a estado neutro disconnected.',
+          '[BLE-STATE] Moto apagada o Tripper fuera de alcance tras timeout 147 (hadConnected=$_hadConnectedSession, rssi=${device.rssi}) -> pasando a estado neutro disconnected.',
         );
         _setState(TripperConnectionState.disconnected);
       } else {

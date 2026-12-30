@@ -134,6 +134,29 @@ void main() {
         isTrue,
       );
       expect(logs.any((l) => l.contains('atenuación severa')), isFalse);
+      expect(logs.any((l) => l.contains('A -85 dBm')), isFalse);
+    });
+
+    test('Arranque en frío con moto apagada (sin sesión previa, RSSI == 0, código 147) pasa a disconnected neutro sin error rojo', () async {
+      bleService.resetDisconnectSessionFlagsForTesting();
+      bleService.testDeviceConnector = (dev) async {
+        throw FlutterBluePlusException(
+          ErrorPlatform.android,
+          'connect',
+          147,
+          'GATT_CONNECTION_TIMEOUT',
+        );
+      };
+
+      final ok = await bleService.connectByDeviceId(
+        '00:60:37:C8:F3:AD',
+        displayName: 'RE_DISP',
+      );
+      expect(ok, isFalse);
+      expect(bleService.currentState, equals(TripperConnectionState.disconnected));
+      expect(bleService.lastErrorStage, isNull);
+      expect(bleService.lastErrorDetail, isNull);
+      expect(bleService.diagnosticLogs.any((l) => l.contains('A -85 dBm')), isFalse);
     });
 
     test('Código 19 solo afirma "antes de emitir tramas de aplicación" cuando no hubo tráfico previo', () {
