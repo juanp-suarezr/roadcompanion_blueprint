@@ -102,12 +102,35 @@ void main() {
 
     test('Tabla de códigos TripperAlertMappings verifica 111 / 222 / 777 / 999 m', () {
       expect(TripperAlertMappings.incomingCall.distanceCodeMeters, equals(111));
+      expect(
+        TripperAlertMappings.incomingCall.maneuverOpcode,
+        equals(TripperProtocol.maneuverReRouting), // 0x1C
+      );
       expect(TripperAlertMappings.priorityMessage.distanceCodeMeters, equals(222));
+      expect(
+        TripperAlertMappings.priorityMessage.maneuverOpcode,
+        equals(TripperProtocol.maneuverReRouting), // 0x1C unificado
+      );
       expect(TripperAlertMappings.severeWeather.distanceCodeMeters, equals(777));
+      expect(
+        TripperAlertMappings.severeWeather.maneuverOpcode,
+        equals(TripperAlertMappings.severeWeatherOpcode), // 0x42
+      );
+      expect(
+        TripperAlertMappings.severeWeather.byte6Intensity,
+        equals(0x40),
+      );
+      expect(
+        TripperAlertMappings.severeWeather.nextManeuverOpcode,
+        equals(TripperProtocol.nextManeuverNone), // 0xFF
+      );
 
       final hazard = TripperAlertMappings.roadHazard;
       expect(hazard.distanceCodeMeters, equals(999));
-      expect(hazard.maneuverOpcode, equals(TripperProtocol.maneuverReRouting)); // 0x1C
+      expect(
+        hazard.maneuverOpcode,
+        equals(TripperProtocol.maneuverRouteStarted), // 0x45 ondas/señal roja
+      );
       expect(hazard.byte6Intensity, equals(0x50)); // 4 barras + destello
       expect(hazard.nextManeuverOpcode, equals(TripperProtocol.nextManeuverRadar)); // 0x3C
 
@@ -115,7 +138,7 @@ void main() {
       expect(pkt.length, equals(20));
       expect(pkt[0], equals(0x10));
       expect(pkt[1], equals(0x11));
-      expect(pkt[2], equals(0x1C));
+      expect(pkt[2], equals(0x45));
       expect(
         TripperAlertMappings.decodeDistanceMetersFromNavPacket(pkt),
         equals(999),

@@ -79,7 +79,7 @@ void main() {
 
       final t0 = DateTime(2026, 12, 30, 10, 0, 0);
 
-      // 1. Waze activo sin giro aún -> dispara 1 sola trama de handshake 0x45
+      // 1. Waze activo sin giro aún -> dispara 1 sola trama de handshake 0x41 (brújula completa)
       source.processNotificationEvent(
         BridgeNotificationEvent(
           source: BridgeSourceType.waze,
@@ -93,12 +93,16 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 20));
       expect(ble.sentRawPackets.length, equals(1));
       final pkt = ble.sentRawPackets.first;
-      expect(pkt[2], equals(TripperProtocol.maneuverRouteStarted)); // 0x45
+      expect(pkt[2], equals(0x41));
+      expect(
+        TripperProtocol.toHexString(pkt),
+        equals('10 11 41 00 00 00 00 FF 00 00 00 FF FF FF 10 00 00 00 94 76'),
+      );
       expect(
         TripperAlertMappings.decodeDistanceMetersFromNavPacket(pkt),
-        equals(0), // No usa 111, 222, 777 ni 999
+        isNull, // Modo brújula (sin distancia ni códigos de alerta 111/222/777/999)
       );
-      expect(pkt[6], equals(0x10)); // 1 barra baja sólida, sin destello
+      expect(pkt[6], equals(0x00));
       expect(pkt[7], equals(TripperProtocol.nextManeuverNone)); // 0xFF
 
       // 2. Segunda notificación sin giro -> NO repite handshake
@@ -131,7 +135,7 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 20));
       expect(bridge.handshakeSentForCurrentSession, isFalse);
 
-      // 5. Nueva sesión -> vuelve a emitir 1 única confirmación 0x45
+      // 5. Nueva sesión -> vuelve a emitir 1 única confirmación 0x41 (brújula)
       source.processNotificationEvent(
         BridgeNotificationEvent(
           source: BridgeSourceType.googleMaps,
@@ -142,7 +146,11 @@ void main() {
       );
       await Future<void>.delayed(const Duration(milliseconds: 20));
       expect(ble.sentRawPackets.length, equals(2));
-      expect(ble.sentRawPackets.last[2], equals(0x45));
+      expect(ble.sentRawPackets.last[2], equals(0x41));
+      expect(
+        TripperProtocol.toHexString(ble.sentRawPackets.last),
+        equals('10 11 41 00 00 00 00 FF 00 00 00 FF FF FF 10 00 00 00 94 76'),
+      );
     });
 
     test('Si ya llega una maniobra real con giro y distancia primero, NO envía handshake 0x45', () async {

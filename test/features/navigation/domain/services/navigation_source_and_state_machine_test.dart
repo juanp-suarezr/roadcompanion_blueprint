@@ -15,6 +15,7 @@ import 'package:road_companion/features/navigation/domain/entities/tripper_maneu
 import 'package:road_companion/features/navigation/domain/services/navigation_diagnostic_logger.dart';
 import 'package:road_companion/features/navigation/domain/services/navigation_source.dart';
 import 'package:road_companion/features/navigation/domain/services/tripper_ble_service.dart';
+import 'package:road_companion/features/navigation/domain/services/tripper_protocol.dart';
 import 'package:road_companion/features/navigation/infrastructure/services/navigation_instruction_bridge.dart';
 
 class _MockTripperBleService implements TripperBleService {
@@ -580,7 +581,7 @@ void main() {
 
           final t0 = DateTime(2026, 10, 29, 16, 30, 0);
 
-          // 1. Starting navigation -> emite una única trama breve de handshake visual (0x45, 0 m, sin destello)
+          // 1. Starting navigation -> emite una única trama breve de handshake visual (0x41 brújula completa)
           bridgeSource.processNotificationEvent(
             BridgeNotificationEvent(
               source: BridgeSourceType.googleMaps,
@@ -599,8 +600,13 @@ void main() {
           );
           await Future<void>.delayed(const Duration(milliseconds: 20));
           expect(mockBle.sentRawPackets.length, equals(1));
-          expect(mockBle.sentRawPackets.first[2], equals(0x45));
-          expect(mockBle.sentRawPackets.first[6], equals(0x10));
+          expect(mockBle.sentRawPackets.first[2], equals(0x41));
+          expect(
+            TripperProtocol.toHexString(mockBle.sentRawPackets.first),
+            equals(
+              '10 11 41 00 00 00 00 FF 00 00 00 FF FF FF 10 00 00 00 94 76',
+            ),
+          );
 
           // 3. Turn right — 600 m -> única maniobra giro a giro auténtica -> envía trama 0x10 0x11 con opcode 0x15
           bridgeSource.processNotificationEvent(

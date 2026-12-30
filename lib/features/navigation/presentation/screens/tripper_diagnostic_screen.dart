@@ -35,6 +35,7 @@ import '../widgets/background_tracking_info_dialog.dart';
 import '../widgets/navigation_simulation_panel.dart';
 import '../widgets/tripper_connected_badge.dart';
 import '../widgets/tripper_quick_reconnect_card.dart';
+import '../widgets/tripper_signage_guide_sheet.dart';
 
 /// Pantalla de laboratorio y diagnóstico experimental para GPS en segundo plano,
 /// audio TTS y comunicación BLE con el Royal Enfield Tripper Pod.
@@ -1612,6 +1613,15 @@ class _TripperDiagnosticScreenState extends State<TripperDiagnosticScreen> {
               padding: EdgeInsets.only(right: 4),
               child: Center(child: TripperConnectedBadge()),
             ),
+          IconButton(
+            key: const Key('tripper_signage_guide_help_btn'),
+            icon: Icon(
+              Icons.help_outline_rounded,
+              color: _c.accent,
+            ),
+            tooltip: '¿Qué significa cada símbolo en mi Tripper?',
+            onPressed: () => TripperSignageGuideSheet.show(context),
+          ),
           IconButton(
             icon: Icon(
               Icons.info_outline_rounded,

@@ -71,8 +71,11 @@ void main() {
       final weatherPkt = TripperAlertMappings.buildAlertPacket(
         TripperAlertType.severeWeather,
       );
+      final hazardPkt = TripperAlertMappings.buildAlertPacket(
+        TripperAlertType.roadHazard,
+      );
 
-      for (final pkt in [callPkt, msgPkt, weatherPkt]) {
+      for (final pkt in [callPkt, msgPkt, weatherPkt, hazardPkt]) {
         expect(pkt.length, equals(20));
         expect(pkt[0], equals(0x10));
         expect(pkt[1], equals(0x11));
@@ -81,20 +84,27 @@ void main() {
         expect(actualCrc, equals(expectedCrc));
       }
 
-      expect(callPkt[2], equals(TripperProtocol.maneuverReRouting));
+      expect(callPkt[2], equals(TripperProtocol.maneuverReRouting)); // 0x1C
       expect(
         TripperAlertMappings.decodeDistanceMetersFromNavPacket(callPkt),
         equals(111),
       );
-      expect(msgPkt[2], equals(TripperProtocol.maneuverRouteStarted));
+      expect(msgPkt[2], equals(TripperProtocol.maneuverReRouting)); // 0x1C unificado
       expect(
         TripperAlertMappings.decodeDistanceMetersFromNavPacket(msgPkt),
         equals(222),
       );
-      expect(weatherPkt[2], equals(TripperProtocol.maneuverDepart));
+      expect(weatherPkt[2], equals(TripperAlertMappings.severeWeatherOpcode)); // 0x42
       expect(
         TripperAlertMappings.decodeDistanceMetersFromNavPacket(weatherPkt),
         equals(777),
+      );
+      expect(weatherPkt[6], equals(0x40));
+      expect(weatherPkt[7], equals(TripperProtocol.nextManeuverNone)); // 0xFF
+      expect(hazardPkt[2], equals(TripperProtocol.maneuverRouteStarted)); // 0x45
+      expect(
+        TripperAlertMappings.decodeDistanceMetersFromNavPacket(hazardPkt),
+        equals(999),
       );
     });
 

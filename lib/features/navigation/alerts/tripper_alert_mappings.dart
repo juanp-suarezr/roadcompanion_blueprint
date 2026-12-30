@@ -45,13 +45,14 @@ class TripperAlertDisplayProfile {
 /// Constantes centralizadas de alertas temporales en el Tripper Pod.
 ///
 /// ### Tabla oficial de códigos de alerta REstelar (Bytes `[2]`, `[3..5]`, `[6]`, `[7]`):
-/// - **`111 m`** — Llamada entrante (`0x1C`, byte6 `0x50` 4 barras + destello, next `0x3C`).
-/// - **`222 m`** — Mensaje prioritario (`0x45`, byte6 `0x30` 3 barras, next `0xFF`, cooldown 2 min).
-/// - **`777 m`** — Lluvia fuerte / tormenta (`0x3C`, byte6 `0x40` 4 barras sólidas, next `0x3C`).
-/// - **`999 m`** — Accidente / peligro en la vía (`0x1C`, byte6 `0x50` 4 barras + destello,
+/// Validados físicamente en Royal Enfield Meteor 350 (Tripper Pod `RE_DISP`):
+/// - **`111 m`** — Llamada entrante (`0x1C` brújula aguja roja, byte6 `0x50` 4 barras + destello, next `0x3C`).
+/// - **`222 m`** — Mensaje prioritario / WhatsApp (`0x1C` brújula aguja roja unificada para notificaciones de teléfono, byte6 `0x30` 3 barras, next `0xFF`, cooldown 2 min).
+/// - **`777 m`** — Lluvia fuerte / tormenta (`0x42`, byte6 `0x40` 4 barras sólidas, next `0xFF`).
+/// - **`999 m`** — Accidente / peligro en la vía (`0x45` ondas/señal roja, byte6 `0x50` 4 barras + destello,
 ///   next `0x3C`, cooldown 3 min, jamás pisa giros `< 150 m`).
-/// - **Radares Waze/Maps** — No interrumpen la flecha; encienden la seta superior
-///   `TripperProtocol.nextManeuverRadar` (`0x3C` en byte `[7]`) sobre la trama activa.
+/// - **`911 m`** — Policía / Radar Waze (`0x43` solo número sin flecha de giro, byte6 `0x40`, next `0xFF`).
+/// - **Inicio de ruta** — Handshake visual breve (`0x41` brújula completa con norte y lados, 3.5 s).
 ///
 /// Todos los íconos, códigos numéricos, umbrales y tiempos están aquí para
 /// facilitar el ajuste fino tras pruebas físicas en ruta real sin tocar
@@ -92,11 +93,11 @@ class TripperAlertMappings {
         shortLabel: 'Llamada (111 m)',
       );
 
-  /// Perfil para mensaje prioritario (`222 m` + 3 barras, máximo 3 s en navegación).
+  /// Perfil para mensaje prioritario (`222 m` + brújula aguja roja `0x1C` + 3 barras, máximo 3 s en navegación).
   static const TripperAlertDisplayProfile priorityMessage =
       TripperAlertDisplayProfile(
         type: TripperAlertType.priorityMessage,
-        maneuverOpcode: TripperProtocol.maneuverRouteStarted, // 0x45
+        maneuverOpcode: TripperProtocol.maneuverReRouting, // 0x1C (unificado con Llamada)
         distanceCodeMeters: 222,
         byte6Intensity: 0x30, // 3 barras
         nextManeuverOpcode: TripperProtocol.nextManeuverNone, // 0xFF
@@ -105,26 +106,29 @@ class TripperAlertMappings {
         shortLabel: 'Mensaje (222 m)',
       );
 
-  /// Perfil para alerta de mal clima (`777 m` + 4 barras fijas + alerta superior).
+  /// Opcode confirmado físicamente para Lluvia fuerte / Clima (`0x42`).
+  static const int severeWeatherOpcode = 0x42;
+
+  /// Perfil para alerta de mal clima (`777 m` + opcode confirmado `0x42` + 4 barras sólidas).
   static const TripperAlertDisplayProfile severeWeather =
       TripperAlertDisplayProfile(
         type: TripperAlertType.severeWeather,
-        maneuverOpcode: TripperProtocol.maneuverDepart, // 0x3C
+        maneuverOpcode: severeWeatherOpcode, // 0x42
         distanceCodeMeters: 777,
         byte6Intensity: 0x40, // 4 barras sólidas
-        nextManeuverOpcode: TripperProtocol.nextManeuverRadar, // 0x3C
+        nextManeuverOpcode: TripperProtocol.nextManeuverNone, // 0xFF
         navigationDuration: Duration(seconds: 5),
         standbyDuration: Duration(seconds: 7),
         shortLabel: 'Clima adverso (777 m)',
       );
 
-  /// Perfil para alerta de accidente o peligro en la vía (`999 m` + 4 barras + destello).
+  /// Perfil para alerta de accidente o peligro en la vía (`999 m` + ondas/señal roja `0x45` + 4 barras + destello).
   ///
   /// Solo se emite cuando NO hay maniobra de giro inminente (`< 150 m`) y con cooldown de 3 min.
   static const TripperAlertDisplayProfile roadHazard =
       TripperAlertDisplayProfile(
         type: TripperAlertType.roadHazard,
-        maneuverOpcode: TripperProtocol.maneuverReRouting, // 0x1C
+        maneuverOpcode: TripperProtocol.maneuverRouteStarted, // 0x45 (ondas/señal roja)
         distanceCodeMeters: 999,
         byte6Intensity: 0x50, // 4 barras + destello
         nextManeuverOpcode: TripperProtocol.nextManeuverRadar, // 0x3C
@@ -183,20 +187,27 @@ class TripperAlertMappings {
     );
   }
 
-  /// Construye una trama de prueba de 20 bytes con el indicador superior de
-  /// Policía / Radar Waze (`Byte [7] = 0x3C`) y distancia clara para validación
-  /// física en el Tripper Pod.
+  /// Opcode confirmado para Policía / Radar Waze (solo número, sin flecha de giro).
+  static const int policeRadarOpcode = 0x43;
+
+  /// Código numérico fijo mostrado en el Tripper para Policía / Radar (`911 m` -> `03 8F 01`).
+  static const int policeRadarDistanceCodeMeters = 911;
+
+  /// Intensidad fija para Policía / Radar (4 barras sólidas).
+  static const int policeRadarByte6 = 0x40;
+
+  /// Construye la trama BLE de 20 bytes para Policía / Radar Waze:
+  /// `Byte [2] = 0x43` (solo número, sin flecha), distancia `911 m` (`03 8F 01`),
+  /// `Byte [6] = 0x40` y `Byte [7] = 0xFF`.
   static Uint8List buildRadarTestPacket({
-    int distanceMeters = 555,
-    int radarDistanceMeters = 333,
+    int distanceMeters = policeRadarDistanceCodeMeters,
     bool nightMode = false,
   }) {
-    final effectiveByte6 = (0x40 + (nightMode ? 1 : 0)) & 0xFF;
+    final effectiveByte6 = (policeRadarByte6 + (nightMode ? 1 : 0)) & 0xFF;
     return TripperProtocol.buildNavPacket(
-      maneuver: TripperProtocol.maneuverStraight, // 0x09
+      maneuver: policeRadarOpcode, // 0x43 (solo número, sin flecha)
       distanceMeters: distanceMeters,
-      nextManeuver: TripperProtocol.nextManeuverRadar, // 0x3C
-      nextDistanceMeters: radarDistanceMeters,
+      nextManeuver: TripperProtocol.nextManeuverNone, // 0xFF
       byte6: effectiveByte6,
       nightMode: nightMode,
     );

@@ -18,6 +18,7 @@ import 'package:road_companion/features/navigation/domain/services/tripper_ble_s
 import 'package:road_companion/features/navigation/domain/services/tripper_protocol.dart';
 import 'package:road_companion/features/navigation/presentation/screens/tripper_diagnostic_screen.dart';
 import 'package:road_companion/features/navigation/presentation/widgets/admin_tripper_signage_test_panel.dart';
+import 'package:road_companion/features/navigation/presentation/widgets/tripper_signage_guide_sheet.dart';
 
 class _InMemoryPairedRepo implements PairedDeviceRepository {
   @override
@@ -207,22 +208,21 @@ void main() {
       );
     });
 
-    test('buildRadarTestPacket construye trama válida de 20B con Byte[7]=0x3C y distancia radar', () {
-      final pkt = TripperAlertMappings.buildRadarTestPacket(
-        distanceMeters: 555,
-        radarDistanceMeters: 333,
-      );
+    test('buildRadarTestPacket construye trama válida de 20B con 0x43, 911 m (03 8F 01), Byte[6]=0x40 y Byte[7]=0xFF', () {
+      final pkt = TripperAlertMappings.buildRadarTestPacket();
       expect(pkt.length, equals(20));
       expect(pkt[0], equals(0x10));
       expect(pkt[1], equals(0x11));
-      expect(pkt[2], equals(TripperProtocol.maneuverStraight));
+      expect(pkt[2], equals(0x43));
+      expect(pkt[3], equals(0x03));
+      expect(pkt[4], equals(0x8F));
+      expect(pkt[5], equals(0x01));
       expect(
         TripperAlertMappings.decodeDistanceMetersFromNavPacket(pkt),
-        equals(555),
+        equals(911),
       );
       expect(pkt[6], equals(0x40));
-      expect(pkt[7], equals(TripperProtocol.nextManeuverRadar));
-      expect(((pkt[8] << 8) | pkt[9]), equals(333));
+      expect(pkt[7], equals(TripperProtocol.nextManeuverNone)); // 0xFF
     });
 
     testWidgets('TripperDiagnosticScreen OCULTA el panel para otros correos y sesiones cerradas', (tester) async {
@@ -360,16 +360,120 @@ void main() {
       await tester.pump(const Duration(seconds: 3));
       expect(ble.sentPackets.length, equals(2));
 
-      // Enviar Policía / Radar (555 m) y verificar byte[7] == 0x3C
+      // Enviar Mensaje / WA (222 m) -> unificado en 0x1C (brújula aguja roja)
+      await tester.tap(find.byKey(const Key('admin_signage_btn_message')));
+      await tester.pump();
+      expect(ble.sentPackets.last[2], equals(TripperProtocol.maneuverReRouting));
+      expect(
+        TripperAlertMappings.decodeDistanceMetersFromNavPacket(ble.sentPackets.last),
+        equals(222),
+      );
+
+      // Enviar Lluvia / Clima (777 m · 0x42) y verificar opcode 0x42, 0x40, 0xFF
+      await tester.tap(find.byKey(const Key('admin_signage_btn_weather')));
+      await tester.pump();
+      expect(ble.sentPackets.last[2], equals(0x42));
+      expect(
+        TripperAlertMappings.decodeDistanceMetersFromNavPacket(ble.sentPackets.last),
+        equals(777),
+      );
+      expect(ble.sentPackets.last[6], equals(0x40));
+      expect(ble.sentPackets.last[7], equals(TripperProtocol.nextManeuverNone));
+
+      // Enviar Accidente / Peligro (999 m) -> 0x45 (ondas/señal roja)
+      await tester.tap(find.byKey(const Key('admin_signage_btn_hazard')));
+      await tester.pump();
+      expect(
+        ble.sentPackets.last[2],
+        equals(TripperProtocol.maneuverRouteStarted),
+      );
+      expect(
+        TripperAlertMappings.decodeDistanceMetersFromNavPacket(ble.sentPackets.last),
+        equals(999),
+      );
+
+      // Enviar Policía / Radar (911 m · 0x43) y verificar solo número sin flecha
       await tester.tap(find.byKey(const Key('admin_signage_btn_radar')));
       await tester.pump();
-      expect(ble.sentPackets.last[7], equals(TripperProtocol.nextManeuverRadar));
+      expect(ble.sentPackets.last[2], equals(0x43));
+      expect(ble.sentPackets.last[3], equals(0x03));
+      expect(ble.sentPackets.last[4], equals(0x8F));
+      expect(
+        TripperAlertMappings.decodeDistanceMetersFromNavPacket(ble.sentPackets.last),
+        equals(911),
+      );
+      expect(ble.sentPackets.last[6], equals(0x40));
+      expect(ble.sentPackets.last[7], equals(TripperProtocol.nextManeuverNone));
 
       // Pulsar Volver a reloj -> envía CMD_SET_TIME (0x50) y stopNavigation()
       await tester.tap(find.byKey(const Key('admin_signage_btn_clock')));
       await tester.pump();
       expect(ble.sentPackets.last[0], equals(0x50));
       expect(ble.stopNavigationCalls, equals(1));
+    });
+
+    testWidgets('Explorador de íconos (Buscar Policía/Radar) recorre opcodes no-flecha, envía 555 m y retiene 10 s', (tester) async {
+      final ble = _FakeSignageBleService(
+        initialState: TripperConnectionState.connected,
+      );
+      addTearDown(ble.dispose);
+
+      tester.view.physicalSize = const Size(900, 1400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: AdminTripperSignageTestPanel(
+                currentUserEmail: 'jpsuarez40@gmail.com',
+                bleService: ble,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Abrir panel admin y luego desplegar el Explorador de íconos
+      await tester.tap(find.text('Pruebas de Señalética Tripper (Solo Admin)'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Explorador de íconos (Buscar Policía/Radar)'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Byte [2] = 0x3A'), findsOneWidget);
+      expect(find.text('unconfirmed_0x3A'), findsOneWidget);
+
+      // Enviar opcode actual (0x3A con 555 m)
+      await tester.tap(find.byKey(const Key('admin_opcode_send_btn')));
+      await tester.pump();
+      expect(ble.sentPackets.length, equals(1));
+      expect(ble.sentPackets.last[2], equals(0x3A));
+      expect(
+        TripperAlertMappings.decodeDistanceMetersFromNavPacket(ble.sentPackets.last),
+        equals(555),
+      );
+      expect(find.text('ACTIVA (10 s)'), findsOneWidget);
+
+      // Avanzar con Siguiente -> 0x3B y transmisión inmediata
+      await tester.tap(find.byKey(const Key('admin_opcode_next_btn')));
+      await tester.pump();
+      expect(find.text('Byte [2] = 0x3B'), findsOneWidget);
+      expect(ble.sentPackets.last[2], equals(0x3B));
+
+      // Retroceder con Anterior -> vuelve a 0x3A
+      await tester.tap(find.byKey(const Key('admin_opcode_prev_btn')));
+      await tester.pump();
+      expect(find.text('Byte [2] = 0x3A'), findsOneWidget);
+      expect(ble.sentPackets.last[2], equals(0x3A));
+
+      // Verificar que tras 10 s la retención expira sin dejar timers activos
+      await tester.pump(const Duration(seconds: 11));
+      expect(find.text('ACTIVA (10 s)'), findsNothing);
     });
 
     testWidgets('Sin Tripper Pod conectado muestra aviso "Conecta el Tripper Pod primero"', (tester) async {
@@ -397,6 +501,65 @@ void main() {
 
       expect(find.text('Conecta el Tripper Pod primero'), findsOneWidget);
       expect(ble.sentPackets, isEmpty);
+    });
+
+    testWidgets('TripperSignageGuideSheet renderiza las 6 señales con diales circulares y nota explicativa', (tester) async {
+      tester.view.physicalSize = const Size(900, 1400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      final ble = _FakeSignageBleService(
+        initialState: TripperConnectionState.connected,
+      );
+      addTearDown(ble.dispose);
+      final auth = await _buildAuthWithEmail('rider@gmail.com');
+      addTearDown(auth.dispose);
+      final prefs = await SharedPreferences.getInstance();
+      final settings = AppSettingsState(AppSettingsService(prefs));
+
+      await tester.pumpWidget(
+        AppSettingsScope(
+          settings: settings,
+          child: MaterialApp(
+            home: TripperDiagnosticScreen(
+              bleService: ble,
+              authService: auth,
+              autoCheckHardware: false,
+              developerModeOverride: false,
+              pairedDeviceRepository: _InMemoryPairedRepo(),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Abrir guía desde el botón de ayuda (?) en el AppBar
+      final helpBtn = find.byKey(const Key('tripper_signage_guide_help_btn'));
+      expect(helpBtn, findsOneWidget);
+      await tester.tap(helpBtn);
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('tripper_signage_guide_sheet')), findsOneWidget);
+      expect(
+        find.text('¿Qué significa cada símbolo en mi Tripper?'),
+        findsOneWidget,
+      );
+      expect(find.byType(TripperPodMiniDial), findsNWidgets(6));
+      expect(find.text('Inicio de ruta'), findsOneWidget);
+      expect(find.text('Accidente / Peligro'), findsOneWidget);
+      expect(find.text('Llamada'), findsOneWidget);
+      expect(find.text('Mensaje / WhatsApp'), findsOneWidget);
+      expect(find.text('Lluvia / Clima'), findsOneWidget);
+      expect(find.text('Policía / Radar'), findsOneWidget);
+      expect(find.text('911'), findsOneWidget);
+      expect(find.text('Aviso de policía o radar en vía (código 911)'), findsOneWidget);
+      expect(
+        find.text(TripperSignageGuideSheet.explanationFootnote),
+        findsOneWidget,
+      );
     });
   });
 }

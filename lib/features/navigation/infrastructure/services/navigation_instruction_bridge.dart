@@ -66,16 +66,11 @@ class NavigationInstructionBridge {
   /// Indica sin instanciar perezosamente si [bridge] corresponde al singleton global.
   static bool isGlobalInstance(NavigationInstructionBridge bridge) =>
       identical(_instance, bridge);
-  /// Construye la trama breve de handshake visual (0x45 `maneuverRouteStarted`,
-  /// distancia `0 m`, 1 barra baja sólida `0x10` sin destello, sin códigos de alerta).
+  /// Construye la trama breve de handshake visual (0x41 brújula completa con norte
+  /// y lados confirmada físicamente en Meteor 350:
+  /// `10 11 41 00 00 00 00 FF 00 00 00 FF FF FF 10 00 00 00 94 76`).
   static Uint8List buildSessionHandshakePacket({bool nightMode = false}) {
-    return TripperProtocol.buildNavPacket(
-      maneuver: TripperProtocol.maneuverRouteStarted, // 0x45
-      distanceMeters: 0, // Evita códigos de alertas (111, 222, 777, 999)
-      nextManeuver: TripperProtocol.nextManeuverNone, // 0xFF
-      byte6: (0x10 + (nightMode ? 1 : 0)) & 0xFF, // 1 barra baja sólida, sin destello
-      nightMode: nightMode,
-    );
+    return TripperProtocol.buildCompassPacket(0, nightMode);
   }
 
   final BridgeNavigationSource _navigationSource;
@@ -238,7 +233,7 @@ class NavigationInstructionBridge {
       stage: DiagnosticPipelineStage.l4BleTx,
       source: source.displayName,
       summary:
-          '[SESSION-HANDSHAKE] Enviando confirmación visual única (0x45, 0 m, 1 barra sólida) | hex=$hex',
+          '[SESSION-HANDSHAKE] Enviando confirmación visual única (0x41 brújula completa) | hex=$hex',
     );
 
     bool sent = false;
@@ -246,7 +241,7 @@ class NavigationInstructionBridge {
       if (_bleService is FlutterBluePlusTripperService) {
         sent = await _bleService.sendOverlayPacketDirect(
           packet,
-          description: 'SESSION_HANDSHAKE_0x45 (${source.displayName})',
+          description: 'SESSION_HANDSHAKE_0x41 (${source.displayName})',
         );
       } else {
         sent = await _bleService.sendRawPacket(packet);

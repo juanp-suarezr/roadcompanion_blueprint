@@ -21,6 +21,7 @@ import '../../../features/navigation/domain/services/voice_navigation_service.da
 import '../../../features/navigation/infrastructure/services/flutter_blue_plus_tripper_service.dart';
 import '../../../features/navigation/infrastructure/services/flutter_tts_voice_navigation_service.dart';
 import '../../../features/navigation/presentation/screens/tripper_diagnostic_screen.dart';
+import '../../../features/navigation/presentation/widgets/tripper_signage_guide_sheet.dart';
 import '../../bridge/infrastructure/services/bridge_native_channel.dart';
 import '../../bridge/presentation/screens/bridge_diagnostic_screen.dart';
 
@@ -1181,7 +1182,7 @@ class _SettingsScreenState extends State<SettingsScreen>
                         ),
                       ),
                       subtitle: Text(
-                        'Avisos breves en Pod: llamadas (111 m), mensajes (222 m), clima (777 m), accidentes/peligros (999 m, sin pisar giros < 150 m) y radares.',
+                        'Avisos breves en Pod: llamadas (111 m), mensajes (222 m), clima (777 m), accidentes/peligros (999 m, sin pisar giros < 150 m) y policía/radar (911 m).',
                         style: TextStyle(
                           fontSize: 12.5,
                           color: isDark
@@ -1194,6 +1195,44 @@ class _SettingsScreenState extends State<SettingsScreen>
                       onChanged: (value) {
                         unawaited(settings.setEnableTripperAlerts(value));
                       },
+                    ),
+                    const Divider(height: 12),
+                    InkWell(
+                      key: const Key('settings_tripper_signage_guide_btn'),
+                      borderRadius: BorderRadius.circular(10),
+                      onTap: () => TripperSignageGuideSheet.show(context),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6.0,
+                          vertical: 10.0,
+                        ),
+                        child: Row(
+                          children: [
+                            const Icon(
+                              Icons.help_outline_rounded,
+                              size: 19,
+                              color: AppColors.cyanLuminous,
+                            ),
+                            const SizedBox(width: 10),
+                            const Expanded(
+                              child: Text(
+                                '¿Qué significa cada símbolo en mi Tripper?',
+                                style: TextStyle(
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                            Icon(
+                              Icons.chevron_right_rounded,
+                              size: 20,
+                              color: isDark
+                                  ? AppColors.secondaryTextDark
+                                  : AppColors.secondaryTextLight,
+                            ),
+                          ],
+                        ),
+                      ),
                     ),
                   ],
                 ),

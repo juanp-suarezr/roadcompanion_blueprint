@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import '../../../../app/theme/app_colors.dart';
 import '../../domain/entities/paired_tripper_device.dart';
 import '../../infrastructure/services/tripper_reconnection_coordinator.dart';
+import 'tripper_signage_guide_sheet.dart';
 
 /// Tarjeta destacada de reconexión rápida (1 toque) hacia el último Tripper Pod
 /// emparejado, evitando el escaneo BLE general de dispositivos cercanos.
@@ -82,6 +83,16 @@ class TripperQuickReconnectCard extends StatelessWidget {
                     ),
                   ],
                 ),
+              ),
+              IconButton(
+                key: const Key('tripper_card_signage_guide_btn'),
+                tooltip: '¿Qué significa cada símbolo en mi Tripper?',
+                icon: Icon(
+                  Icons.help_outline_rounded,
+                  size: 20,
+                  color: isDark ? AppColors.cyanLuminous : AppColors.deepBlue,
+                ),
+                onPressed: () => TripperSignageGuideSheet.show(context),
               ),
             ],
           ),
