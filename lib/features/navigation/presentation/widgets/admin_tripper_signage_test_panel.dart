@@ -78,9 +78,10 @@ class AdminTripperSignageTestPanel extends StatefulWidget {
       statusTag: 'documented · retorno CCW',
     ),
     TripperOpcodeProbeEntry(
-      opcode: 0x3E,
-      protocolName: 'unconfirmed_0x3E',
-      statusTag: 'unconfirmed · rango 0x3A–0x4A',
+      opcode: TripperAlertMappings.severeWeatherOpcode, // 0x3E
+      protocolName: 'severeWeather_0x3E',
+      statusTag: 'confirmed · ferry/barco rojo sobre olas (Lluvia 777 m)',
+      probeDistanceMeters: 777,
     ),
     TripperOpcodeProbeEntry(
       opcode: 0x3F,
@@ -99,10 +100,9 @@ class AdminTripperSignageTestPanel extends StatefulWidget {
       probeDistanceMeters: null,
     ),
     TripperOpcodeProbeEntry(
-      opcode: TripperAlertMappings.severeWeatherOpcode, // 0x42
-      protocolName: 'severeWeather_0x42',
-      statusTag: 'confirmed · Lluvia / Clima (777 m)',
-      probeDistanceMeters: 777,
+      opcode: 0x42,
+      protocolName: 'unconfirmed_0x42',
+      statusTag: 'unconfirmed · rango 0x40–0x4A',
     ),
     TripperOpcodeProbeEntry(
       opcode: TripperAlertMappings.policeRadarOpcode, // 0x43
@@ -474,12 +474,12 @@ class _AdminTripperSignageTestPanelState
                 _buildTestButton(
                   key: const Key('admin_signage_btn_weather'),
                   icon: Icons.thunderstorm_rounded,
-                  label: 'Lluvia / Clima (777 m · 0x42)',
+                  label: 'Lluvia / Clima (777 m · 0x3E)',
                   accent: c.accent,
                   onPressed: () => _sendSignageTest(
-                    label: 'Lluvia fuerte / Clima (0x42)',
+                    label: 'Lluvia fuerte / Clima (Ferry rojo sobre olas)',
                     codeSummary:
-                        '777 m · Byte[2]=0x42 · Byte[6]=0x40 (4 sólidas) · Byte[7]=0xFF',
+                        '777 m · Byte[2]=0x3E (ferry rojo sobre olas) · Byte[6]=0x40 (4 sólidas) · Byte[7]=0xFF',
                     packet: TripperAlertMappings.buildAlertPacket(
                       TripperAlertType.severeWeather,
                     ),

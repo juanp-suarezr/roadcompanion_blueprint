@@ -114,7 +114,7 @@ void main() {
       expect(TripperAlertMappings.severeWeather.distanceCodeMeters, equals(777));
       expect(
         TripperAlertMappings.severeWeather.maneuverOpcode,
-        equals(TripperAlertMappings.severeWeatherOpcode), // 0x42
+        equals(0x3E),
       );
       expect(
         TripperAlertMappings.severeWeather.byte6Intensity,

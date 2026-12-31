@@ -369,10 +369,10 @@ void main() {
         equals(222),
       );
 
-      // Enviar Lluvia / Clima (777 m · 0x42) y verificar opcode 0x42, 0x40, 0xFF
+      // Enviar Lluvia / Clima (777 m · 0x3E ferry rojo sobre olas) y verificar 0x3E, 0x40, 0xFF
       await tester.tap(find.byKey(const Key('admin_signage_btn_weather')));
       await tester.pump();
-      expect(ble.sentPackets.last[2], equals(0x42));
+      expect(ble.sentPackets.last[2], equals(0x3E));
       expect(
         TripperAlertMappings.decodeDistanceMetersFromNavPacket(ble.sentPackets.last),
         equals(777),
@@ -553,6 +553,12 @@ void main() {
       expect(find.text('Llamada'), findsOneWidget);
       expect(find.text('Mensaje / WhatsApp'), findsOneWidget);
       expect(find.text('Lluvia / Clima'), findsOneWidget);
+      expect(
+        find.text(
+          'Representa lluvia o agua en la vía (ícono de ferry/embarcación del Tripper).',
+        ),
+        findsOneWidget,
+      );
       expect(find.text('Policía / Radar'), findsOneWidget);
       expect(find.text('911'), findsOneWidget);
       expect(find.text('Aviso de policía o radar en vía (código 911)'), findsOneWidget);

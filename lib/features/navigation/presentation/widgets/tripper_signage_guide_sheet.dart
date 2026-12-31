@@ -5,12 +5,12 @@ import 'package:flutter/material.dart';
 /// Tipo visual fiel a los 6 símbolos confirmados en el display redondo del
 /// Royal Enfield Tripper Pod (`RE_DISP`, Meteor 350).
 enum TripperSignageVisualType {
-  routeStartCompass, // 0x41 · Brújula completa (norte + dos lados)
-  accidentWaves, // 0x45 · Ondas / señal roja + 999 m
-  incomingCallNeedle, // 0x1C · Brújula circular con aguja roja + 111 m
-  messageNeedle, // 0x1C · Brújula circular con aguja roja + 222 m
-  weatherPin, // 0x42 · Clima / lluvia + 777 m (confirmado físicamente)
-  policeRadarNumber, // 0x43 · Solo número 911 (sin flecha)
+  routeStartCompass, // 0x41 · Brújula completa (norte + dos lados, sin número)
+  accidentWaves, // 0x45 · 4 ondas rojas invertidas sin número
+  incomingCallNeedle, // 0x1C · Brújula circular con aguja roja sin número
+  messageNeedle, // 0x1C · Brújula circular con aguja roja sin número
+  weatherPin, // 0x3E · Ferry/barco rojo sobre olas + 777 M
+  policeRadarNumber, // 0x43 · Solo 911 M sin flecha
 }
 
 /// Modelo inmutable de cada elemento de la guía visual de señalética Tripper.
@@ -51,33 +51,31 @@ class TripperSignageGuideSheet extends StatelessWidget {
       visualType: TripperSignageVisualType.accidentWaves,
       title: 'Accidente / Peligro',
       opcodeHex: '0x45',
-      codeBadge: '999 m',
+      codeBadge: '4 ondas',
       subtitle: 'Alerta de peligro o accidente en vía',
-      dialNumber: '999 m',
     ),
     TripperSignageGuideItem(
       visualType: TripperSignageVisualType.incomingCallNeedle,
       title: 'Llamada',
       opcodeHex: '0x1C',
-      codeBadge: '111 m',
+      codeBadge: 'Aguja roja',
       subtitle: 'Llamada entrante',
-      dialNumber: '111 m',
     ),
     TripperSignageGuideItem(
       visualType: TripperSignageVisualType.messageNeedle,
       title: 'Mensaje / WhatsApp',
       opcodeHex: '0x1C',
-      codeBadge: '222 m',
+      codeBadge: 'Aguja roja',
       subtitle: 'Mensaje o notificación del celular',
-      dialNumber: '222 m',
     ),
     TripperSignageGuideItem(
       visualType: TripperSignageVisualType.weatherPin,
       title: 'Lluvia / Clima',
-      opcodeHex: '0x42',
-      codeBadge: '777 m',
-      subtitle: 'Aviso de lluvia fuerte en tu ruta (señal 0x42)',
-      dialNumber: '777 m',
+      opcodeHex: '0x3E',
+      codeBadge: '777 M',
+      subtitle:
+          'Representa lluvia o agua en la vía (ícono de ferry/embarcación del Tripper).',
+      dialNumber: '777 M',
     ),
     TripperSignageGuideItem(
       visualType: TripperSignageVisualType.policeRadarNumber,
@@ -387,17 +385,14 @@ class _TripperPodMiniDialPainter extends CustomPainter {
       case TripperSignageVisualType.routeStartCompass:
         _paintFullCompass(canvas, center, radius);
       case TripperSignageVisualType.accidentWaves:
-        _paintRedSignalWaves(canvas, center, radius);
-        _paintBottomNumber(canvas, center, radius, dialNumber ?? '999 m');
+        _paintInvertedRedWaves(canvas, center, radius);
       case TripperSignageVisualType.incomingCallNeedle:
         _paintRedNeedleCompass(canvas, center, radius, highIntensity: true);
-        _paintBottomNumber(canvas, center, radius, dialNumber ?? '111 m');
       case TripperSignageVisualType.messageNeedle:
         _paintRedNeedleCompass(canvas, center, radius, highIntensity: false);
-        _paintBottomNumber(canvas, center, radius, dialNumber ?? '222 m');
       case TripperSignageVisualType.weatherPin:
-        _paintWeatherSignal0x42(canvas, center, radius);
-        _paintBottomNumber(canvas, center, radius, dialNumber ?? '777 m');
+        _paintRedFerryOnWaves(canvas, center, radius);
+        _paintBottomNumber(canvas, center, radius, dialNumber ?? '777 M');
       case TripperSignageVisualType.policeRadarNumber:
         _paintSoloNumber(canvas, center, radius, dialNumber ?? '911');
     }
@@ -458,27 +453,18 @@ class _TripperPodMiniDialPainter extends CustomPainter {
     );
   }
 
-  /// 0x45: Ondas / señal roja en la parte superior del display.
-  void _paintRedSignalWaves(Canvas canvas, Offset center, double r) {
-    final waveCenter = Offset(center.dx, center.dy - r * 0.02);
-    canvas.drawCircle(
-      Offset(waveCenter.dx, waveCenter.dy + r * 0.08),
-      r * 0.09,
-      Paint()..color = _redAccent,
-    );
-
-    for (final factor in [0.24, 0.40, 0.56]) {
-      final rect = Rect.fromCircle(
-        center: Offset(waveCenter.dx, waveCenter.dy + r * 0.08),
-        radius: r * factor,
-      );
+  /// 0x45: 4 ondas rojas invertidas centradas sin número (fiel a la foto real del Pod).
+  void _paintInvertedRedWaves(Canvas canvas, Offset center, double r) {
+    final origin = Offset(center.dx, center.dy - r * 0.42);
+    for (final factor in [0.22, 0.40, 0.58, 0.76]) {
+      final rect = Rect.fromCircle(center: origin, radius: r * factor);
       canvas.drawArc(
         rect,
-        -math.pi * 0.80,
-        math.pi * 0.60,
+        math.pi * 0.22,
+        math.pi * 0.56,
         false,
         Paint()
-          ..color = _redAccent.withValues(alpha: factor > 0.5 ? 0.65 : 0.95)
+          ..color = _redAccent.withValues(alpha: factor > 0.65 ? 0.72 : 0.96)
           ..style = PaintingStyle.stroke
           ..strokeWidth = 2.2
           ..strokeCap = StrokeCap.round,
@@ -486,41 +472,40 @@ class _TripperPodMiniDialPainter extends CustomPainter {
     }
   }
 
-  /// 0x1C: Brújula circular con aguja roja (Llamada 111 m / Mensaje 222 m).
+  /// 0x1C: Brújula circular con aguja roja centrada sin número (Llamada / Mensaje).
   void _paintRedNeedleCompass(
     Canvas canvas,
     Offset center,
     double r, {
     required bool highIntensity,
   }) {
-    final dialCenter = Offset(center.dx, center.dy - r * 0.16);
-    final ringRadius = r * 0.36;
+    final ringRadius = r * 0.54;
 
     canvas.drawCircle(
-      dialCenter,
+      center,
       ringRadius,
       Paint()
-        ..color = Colors.white.withValues(alpha: highIntensity ? 0.92 : 0.68)
+        ..color = Colors.white.withValues(alpha: highIntensity ? 0.92 : 0.72)
         ..style = PaintingStyle.stroke
-        ..strokeWidth = highIntensity ? 2.0 : 1.5,
+        ..strokeWidth = highIntensity ? 2.2 : 1.7,
     );
 
     // Aguja roja inclinada en diagonal superior derecha
     canvas.save();
-    canvas.translate(dialCenter.dx, dialCenter.dy);
+    canvas.translate(center.dx, center.dy);
     canvas.rotate(math.pi / 5);
 
     final redTip = Path()
-      ..moveTo(0, -ringRadius * 0.82)
-      ..lineTo(-ringRadius * 0.28, 0)
-      ..lineTo(ringRadius * 0.28, 0)
+      ..moveTo(0, -ringRadius * 0.80)
+      ..lineTo(-ringRadius * 0.26, 0)
+      ..lineTo(ringRadius * 0.26, 0)
       ..close();
     canvas.drawPath(redTip, Paint()..color = _redAccent);
 
     final tail = Path()
       ..moveTo(0, ringRadius * 0.72)
-      ..lineTo(-ringRadius * 0.24, 0)
-      ..lineTo(ringRadius * 0.24, 0)
+      ..lineTo(-ringRadius * 0.22, 0)
+      ..lineTo(ringRadius * 0.22, 0)
       ..close();
     canvas.drawPath(
       tail,
@@ -529,55 +514,83 @@ class _TripperPodMiniDialPainter extends CustomPainter {
     canvas.restore();
   }
 
-  /// 0x42: Señal visual confirmada para Lluvia / Clima + 777 m abajo (4 barras sólidas 0x40).
-  void _paintWeatherSignal0x42(Canvas canvas, Offset center, double r) {
-    // Arco de 4 barras sólidas (0x40) en el borde superior del dial
-    final arcRect = Rect.fromCircle(center: center, radius: r * 0.80);
-    canvas.drawArc(
-      arcRect,
-      -math.pi * 0.78,
-      math.pi * 0.56,
-      false,
-      Paint()
-        ..color = _cyanAccent.withValues(alpha: 0.75)
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 2.2
-        ..strokeCap = StrokeCap.round,
-    );
-
-    // Nube limpia + 3 gotas diagonales en cian/blanco (representación clara de lluvia fuerte)
-    final cloudY = center.dy - r * 0.22;
-    final cloudPaint = Paint()..color = Colors.white.withValues(alpha: 0.92);
-    canvas.drawCircle(Offset(center.dx - r * 0.16, cloudY), r * 0.14, cloudPaint);
-    canvas.drawCircle(Offset(center.dx + r * 0.02, cloudY - r * 0.06), r * 0.17, cloudPaint);
-    canvas.drawCircle(Offset(center.dx + r * 0.19, cloudY + r * 0.01), r * 0.12, cloudPaint);
-    canvas.drawRRect(
-      RRect.fromRectAndRadius(
-        Rect.fromLTRB(
-          center.dx - r * 0.28,
-          cloudY - r * 0.02,
-          center.dx + r * 0.29,
-          cloudY + r * 0.14,
-        ),
-        Radius.circular(r * 0.08),
-      ),
-      cloudPaint,
-    );
-
-    final dropPaint = Paint()
-      ..color = _cyanAccent
+  /// 0x3E: Ícono rojo de ferry/barco sobre olas + 777 M debajo (fiel a la foto real).
+  void _paintRedFerryOnWaves(Canvas canvas, Offset center, double r) {
+    final redFill = Paint()..color = _redAccent;
+    final redStroke = Paint()
+      ..color = _redAccent
+      ..style = PaintingStyle.stroke
       ..strokeWidth = 2.0
       ..strokeCap = StrokeCap.round;
-    for (final dx in [-0.15, 0.0, 0.15]) {
-      canvas.drawLine(
-        Offset(center.dx + r * dx, cloudY + r * 0.22),
-        Offset(center.dx + r * (dx - 0.05), cloudY + r * 0.36),
-        dropPaint,
+
+    // Chimenea y cabina superior del ferry
+    canvas.drawRect(
+      Rect.fromCenter(
+        center: Offset(center.dx, center.dy - r * 0.44),
+        width: r * 0.16,
+        height: r * 0.13,
+      ),
+      redFill,
+    );
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromCenter(
+          center: Offset(center.dx, center.dy - r * 0.28),
+          width: r * 0.42,
+          height: r * 0.22,
+        ),
+        Radius.circular(r * 0.05),
+      ),
+      redFill,
+    );
+    // Ventanas oscuras discretas en la cabina
+    final winPaint = Paint()..color = _podBlack;
+    for (final wx in [-0.10, 0.10]) {
+      canvas.drawRect(
+        Rect.fromCenter(
+          center: Offset(center.dx + r * wx, center.dy - r * 0.28),
+          width: r * 0.10,
+          height: r * 0.09,
+        ),
+        winPaint,
       );
     }
+
+    // Casco trapezoidal del barco
+    final hull = Path()
+      ..moveTo(center.dx - r * 0.34, center.dy - r * 0.14)
+      ..lineTo(center.dx + r * 0.34, center.dy - r * 0.14)
+      ..lineTo(center.dx + r * 0.24, center.dy + r * 0.06)
+      ..lineTo(center.dx - r * 0.24, center.dy + r * 0.06)
+      ..close();
+    canvas.drawPath(hull, redFill);
+
+    // Olas bajo el barco
+    final waveY = center.dy + r * 0.17;
+    final waves = Path()
+      ..moveTo(center.dx - r * 0.42, waveY)
+      ..quadraticBezierTo(
+        center.dx - r * 0.28,
+        waveY - r * 0.08,
+        center.dx - r * 0.14,
+        waveY,
+      )
+      ..quadraticBezierTo(
+        center.dx,
+        waveY + r * 0.08,
+        center.dx + r * 0.14,
+        waveY,
+      )
+      ..quadraticBezierTo(
+        center.dx + r * 0.28,
+        waveY - r * 0.08,
+        center.dx + r * 0.42,
+        waveY,
+      );
+    canvas.drawPath(waves, redStroke);
   }
 
-  /// 0x43: Solo número grande "911" centrado sin flecha de giro.
+  /// 0x43: Solo número grande "911 M" centrado sin flecha de giro.
   void _paintSoloNumber(Canvas canvas, Offset center, double r, String text) {
     // Arco sutil de barras de estado (4 barras sólidas 0x40) en el borde inferior
     final arcRect = Rect.fromCircle(center: center, radius: r * 0.80);
@@ -596,18 +609,18 @@ class _TripperPodMiniDialPainter extends CustomPainter {
     _drawCenteredText(
       canvas,
       text,
-      Offset(center.dx, center.dy - r * 0.06),
-      fontSize: r * 0.54,
+      Offset(center.dx, center.dy - r * 0.08),
+      fontSize: r * 0.52,
       color: Colors.white,
       weight: FontWeight.w900,
     );
     _drawCenteredText(
       canvas,
-      'm',
+      'M',
       Offset(center.dx, center.dy + r * 0.36),
-      fontSize: r * 0.26,
+      fontSize: r * 0.25,
       color: const Color(0xFF94A3B8),
-      weight: FontWeight.w700,
+      weight: FontWeight.w800,
     );
   }
 

@@ -94,7 +94,8 @@ void main() {
         TripperAlertMappings.decodeDistanceMetersFromNavPacket(msgPkt),
         equals(222),
       );
-      expect(weatherPkt[2], equals(TripperAlertMappings.severeWeatherOpcode)); // 0x42
+      expect(weatherPkt[2], equals(TripperAlertMappings.severeWeatherOpcode)); // 0x3E
+      expect(weatherPkt[2], equals(0x3E));
       expect(
         TripperAlertMappings.decodeDistanceMetersFromNavPacket(weatherPkt),
         equals(777),

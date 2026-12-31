@@ -48,7 +48,7 @@ class TripperAlertDisplayProfile {
 /// Validados físicamente en Royal Enfield Meteor 350 (Tripper Pod `RE_DISP`):
 /// - **`111 m`** — Llamada entrante (`0x1C` brújula aguja roja, byte6 `0x50` 4 barras + destello, next `0x3C`).
 /// - **`222 m`** — Mensaje prioritario / WhatsApp (`0x1C` brújula aguja roja unificada para notificaciones de teléfono, byte6 `0x30` 3 barras, next `0xFF`, cooldown 2 min).
-/// - **`777 m`** — Lluvia fuerte / tormenta (`0x42`, byte6 `0x40` 4 barras sólidas, next `0xFF`).
+/// - **`777 m`** — Lluvia fuerte / tormenta (`0x3E` ferry/embarcación roja sobre olas, byte6 `0x40` 4 barras sólidas, next `0xFF`).
 /// - **`999 m`** — Accidente / peligro en la vía (`0x45` ondas/señal roja, byte6 `0x50` 4 barras + destello,
 ///   next `0x3C`, cooldown 3 min, jamás pisa giros `< 150 m`).
 /// - **`911 m`** — Policía / Radar Waze (`0x43` solo número sin flecha de giro, byte6 `0x40`, next `0xFF`).
@@ -106,14 +106,14 @@ class TripperAlertMappings {
         shortLabel: 'Mensaje (222 m)',
       );
 
-  /// Opcode confirmado físicamente para Lluvia fuerte / Clima (`0x42`).
-  static const int severeWeatherOpcode = 0x42;
+  /// Opcode confirmado físicamente para Lluvia fuerte / Clima (`0x3E`: ferry/embarcación roja sobre olas).
+  static const int severeWeatherOpcode = 0x3E;
 
-  /// Perfil para alerta de mal clima (`777 m` + opcode confirmado `0x42` + 4 barras sólidas).
+  /// Perfil para alerta de mal clima (`777 m` + ferry rojo sobre olas `0x3E` + 4 barras sólidas).
   static const TripperAlertDisplayProfile severeWeather =
       TripperAlertDisplayProfile(
         type: TripperAlertType.severeWeather,
-        maneuverOpcode: severeWeatherOpcode, // 0x42
+        maneuverOpcode: severeWeatherOpcode, // 0x3E (ferry/embarcación roja sobre olas)
         distanceCodeMeters: 777,
         byte6Intensity: 0x40, // 4 barras sólidas
         nextManeuverOpcode: TripperProtocol.nextManeuverNone, // 0xFF
